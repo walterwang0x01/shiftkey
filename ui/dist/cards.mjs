@@ -54,11 +54,6 @@ function ReminderLines(props) {
     items.push(h("div", { key: "drift", className: "kf-reminder bad", "data-testid": "drift-reminder" },
       "切换没有生效"));
   }
-  const autoLabels = { error: "自动切换出错", all_full: "全都快满了", waiting: "等空下来再切" };
-  if (auto && autoLabels[auto.status]) {
-    items.push(h("div", { key: "auto", className: "kf-reminder " + (auto.status === "waiting" ? "warn" : "bad"),
-      "data-testid": "auto-reminder" }, autoLabels[auto.status] + (auto.detail ? "：" + auto.detail : "")));
-  }
   return items.length ? h("div", { className: "kf-reminders", "data-testid": "reminders" }, items) : null;
 }
 
@@ -109,7 +104,7 @@ function CurrentCard(props) {
 }
 
 function NextCard(props) {
-  const { next, enabled, busy, onSwitch } = props;
+  const { next, busy, onSwitch } = props;
   const r = next && next.reading;
   return h("section", { className: "kf-card kf-next", "data-testid": "next-card" },
     h("div", { className: "kf-card-label" }, "下一个",
@@ -123,10 +118,7 @@ function NextCard(props) {
             h(Btn, { disabled: busy, onClick: () => onSwitch(next), "data-testid": "next-switch" }, "切过去")),
           readingSummary(r) ? h("div", { className: "kf-fine", "data-testid": "next-meta" },
             readingSummary(r)) : null)
-      : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, "没有可用的格"),
-    h("div", { className: "kf-fine" }, enabled
-      ? "自动切换开着，到 95% 会切到这里"
-      : "自动切换关着，到 95% 也不会自己切"));
+      : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, "没有可用的格"));
 }
 
 function CrewLine(props) {

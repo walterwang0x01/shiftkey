@@ -142,7 +142,7 @@ class PoolCase(TempCase):
                      token_text("OLD-B-ACCESS", "B-REFRESH", EXPIRED), devreg_text("CID-B"))
         self.api = FakeApi()
         self.notes = []
-        self.auto = auto_switch.AutoSwitch(self.store, "kiro-cli", None, None, root=self.tmp,
+        self.auto = auto_switch.AutoSwitch(self.store, "kiro-cli", None, root=self.tmp,
                                            clock=lambda: self.now, today="2026-11-25",
                                            notifier=self.notes.append)
         self.pool = pool_credits.PoolCredits(self.store, self.auto, api=self.api,
@@ -173,7 +173,7 @@ class NotifyGuardTests(TempCase):
     """默认 notifier 必须是「构造时再取」，否则测试换不掉真的 osascript。"""
 
     def test_default_notifier_is_resolved_at_construction_time(self):
-        auto = auto_switch.AutoSwitch(self.store, "kiro-cli", None, None, root=self.tmp)
+        auto = auto_switch.AutoSwitch(self.store, "kiro-cli", None, root=self.tmp)
         try:
             with self.assertRaises(AssertionError):
                 auto.notifier("额度提醒：测试")
@@ -314,7 +314,7 @@ class ReadTests(PoolCase):
 
 
 class ReadCurrentTests(PoolCase):
-    """自动切换读 kiro-cli 现在这一格：直接问接口，用 kiro-cli 自己的登录，不开 kiro-cli。"""
+    """账号池读 kiro-cli 现在这一格：直接问接口，用 kiro-cli 自己的登录，不开 kiro-cli。"""
 
     def test_reads_the_current_cell_with_kiro_clis_own_token(self):
         self.api.pct[(A, EU_ARN)] = 42.0
@@ -541,11 +541,6 @@ class EndpointTests(ServerCase):
             status, body = self.post("/api/use", {"name": "other.user"})
         self.assertTrue(body["ok"], body)
         self.assertEqual(self.pool.started, 1)
-
-    def test_auto_switch_reads_credits_through_the_pool(self):
-        # 不再开 kiro-cli 聊天读 /usage：读额度走账号池的接口
-        self.assertEqual(server.auto_instance().usage_reader(), (False, "测试里不读额度", None))
-
 
 if __name__ == "__main__":
     unittest.main()

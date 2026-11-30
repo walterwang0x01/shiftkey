@@ -25,10 +25,8 @@ class UseSlotTests(ServerCase):
         self.fake = FakeStore()
         self.picker = FakePicker(self.fake)
         self.auto = auto_switch.AutoSwitch(
-            self.fake, "kiro-cli", self.picker,
-            lambda: (False, "测试里不读额度", None), busy=lambda: "",
-            root=self.tmp, clock=lambda: 1000, today="2026-11-25",
-            notifier=lambda text: None)
+            self.fake, "kiro-cli", self.picker, root=self.tmp,
+            clock=lambda: 1000, today="2026-11-25", notifier=lambda text: None)
         data = auto_switch.load(self.tmp)
         for email in ("a@example.com", "b@example.com"):
             data["profiles"][email] = [US, EU]
@@ -116,7 +114,7 @@ class UseSlotTests(ServerCase):
 
         self.assertEqual(status, 409)
         self.assertTrue(body["busy"])
-        self.assertEqual(body["msg"], auto_switch.CHECK_IN_PROGRESS)
+        self.assertEqual(body["msg"], auto_switch.SWITCH_BUSY)
         self.assertEqual(self.fake.used, [])
 
     def test_apply_failure_does_not_refresh_pool(self):

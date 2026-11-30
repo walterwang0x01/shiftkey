@@ -23,7 +23,7 @@ function Page() {
   const [modal, setModal] = useState(null);
   const [menu, setMenu] = useState(null);
   const [toast, setToast] = useState(null);
-  const [autoOpen, setAutoOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const [filter, setFilter] = useState("all");
   const toastTimer = useRef(null);
 
@@ -43,7 +43,7 @@ function Page() {
   const loadCrew = useCallback(() => api("/crew-account").then((r) =>
     setCrew(r && typeof r.available === "boolean" ? r : null)), []);
   const reloadAuto = useCallback(() => api("/auto-switch").then((r) =>
-    setAuto(r && typeof r.enabled === "boolean" ? r : null)), []);
+    setAuto(r && Array.isArray(r.slots) ? r : null)), []);
 
   useEffect(() => {
     refresh();
@@ -65,7 +65,7 @@ function Page() {
     if (!poolBusy) return undefined;
     const t = setInterval(() => {
       api("/auto-switch").then((r) => {
-        if (r && typeof r.enabled === "boolean") setAuto(r);
+        if (r && Array.isArray(r.slots)) setAuto(r);
         if (r && r.pool_refreshing === false) loadCredits();
       });
     }, 2000);
@@ -125,25 +125,10 @@ function Page() {
     if (type === "remove") setModal({ type: "remove", name: account.name });
   };
 
-  const toggleAuto = () => api("/auto-switch", { enabled: !(auto && auto.enabled) }).then((r) => {
-    flash(r.msg || (r.ok ? "完成" : "操作失败"), !!r.ok);
-    if (r.state) setAuto(r.state);
-    setTimeout(reloadAuto, 3000);
-  });
-  const checkAuto = () => api("/auto-switch/check", {}).then((r) => {
-    flash(r.msg || "开始检查", !!r.ok);
-    setTimeout(reloadAuto, 3000);
-  });
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
     flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
     setTimeout(reloadAuto, 800);
   });
-
-  const autoStatus = {
-    ok: ["good", "额度够用"], off: ["", "没打开"], waiting: ["warn", "等空下来再切"],
-    switched: ["good", "刚切换过"], all_full: ["bad", "全都快满了"], error: ["bad", "检查出错"],
-  };
-  const st = auto && autoStatus[auto.status];
 
   return h(React.Fragment, null,
     h("style", null, CSS),
@@ -164,7 +149,7 @@ function Page() {
         onRelogin: (a) => onAction("relogin", a), onAttention: () => setFilter("attention") }),
       h("div", { className: "kf-cards kf-overview" },
         h(CurrentCard, { data, credits, currentSlot, crew: crewSameSlot ? crew : null }),
-        h(NextCard, { next: auto && auto.next, enabled: !!(auto && auto.enabled), busy, onSwitch: requestSwitch })),
+        h(NextCard, { next: auto && auto.next, busy, onSwitch: requestSwitch })),
       crewSameSlot ? null : h(CrewLine, { crew }),
       menu ? h("div", { style: { position: "fixed", inset: 0, zIndex: 25 },
         onClick: () => setMenu(null) }) : null,
@@ -177,26 +162,14 @@ function Page() {
         h(Btn, { onClick: () => setModal({ type: "import" }) }, "导入"),
         h(Btn, { onClick: () => setModal({ type: "export" }) }, "导出"),
         h(Btn, { onClick: () => setModal({ type: "diagnose" }), "data-testid": "diagnose-open" }, "自检"),
-        h(Btn, { quiet: true, onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-details",
-          "aria-expanded": autoOpen }, "自动切换：" + (auto && auto.enabled ? "开" : "关") + (autoOpen ? " ▾" : " ▸"))),
-      autoOpen ? h("section", { className: "kf-card kf-auto", "data-testid": "auto-switch-card" },
-        h("div", { className: "kf-auto-head" },
-          h("div", { className: "kf-card-label" }, "额度用完自动切换（kiro-cli）",
-            st ? h("span", { className: "kf-pill " + st[0] }, st[1]) : null,
-            auto && auto.checking ? h("span", { className: "kf-pill" }, "检查中…") : null),
-          h("div", { className: "kf-actions" },
-            h(Btn, { disabled: !auto || auto.checking, onClick: checkAuto, "data-testid": "auto-check" }, "现在检查一次"),
-            h(Btn, { solid: !(auto && auto.enabled), disabled: !auto, onClick: toggleAuto,
-              "data-testid": "auto-switch-toggle" }, auto && auto.enabled ? "关掉" : "打开"))),
+        h(Btn, { quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
+          "aria-expanded": alertsOpen }, "提醒" + (alertsOpen ? " ▾" : " ▸"))),
+      alertsOpen ? h("section", { className: "kf-card kf-alerts", "data-testid": "alerts-card" },
+        h("div", { className: "kf-card-label" }, "提醒"),
         h("div", { className: "kf-fine" },
-          "打开后每 10 分钟查一次 kiro-cli 的额度，用到 95% 就按列表顺序换到下一个还有额度的账号或区域。终端里开着 kiro-cli 聊天、或 Kiro Crew 有任务在跑时先不切，等空下来再切。定时任务和工作流查不到，不算在内。"),
-        h("div", { className: "kf-fine" }, "账号池每个账号、每个区域分开算，后台每 10 分钟读一次，不用切换，也不花额度。"),
-        auto && auto.detail ? h("div", { className: auto.status === "error" || auto.status === "all_full" ? "kf-warn" : "kf-fine",
-          "data-testid": "auto-result" }, auto.detail + (auto.last_check ? "（" + fmtSeen(auto.last_check) + "）" : "")) : null,
-        h("div", { className: "kf-fine", "data-testid": "pool-alert-note" },
-          "用到 95%、用完或开始超额时弹系统通知，每格每个周期只提醒一次。"),
+          "每 10 分钟读一次额度。某一格到 95%、用完或开始超额时，在 Kiro Crew 右上角的铃铛里提醒你；推送不出去时改用系统通知。"),
         auto && auto.log && auto.log.length
-          ? h("div", { className: "kf-autolog", "data-testid": "auto-log" },
+          ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
               auto.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))
           : null) : null,
       h("div", { className: "kf-foot" },

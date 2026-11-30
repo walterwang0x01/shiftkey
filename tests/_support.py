@@ -274,7 +274,7 @@ class ServerCase(TempCase):
         patcher = mock.patch.object(server, "STORE_OBJ", self.store)
         patcher.start()
         self.addCleanup(patcher.stop)
-        # 自动切换和账号池的记录也放进临时目录，别写到真实的 ~/.shiftkey；
+        # 账号池的记录也放进临时目录，别写到真实的 ~/.shiftkey；
         # 账号池默认换成不联网的假的，要测它的用例自己再换
         import auto_switch
         for target, name, value in ((auto_switch, "ROOT", self.tmp), (server, "AUTO", None),

@@ -7,8 +7,8 @@
 只有 AWS 真的换了刷新令牌，才把新的写回原处（不写回，那份登录以后就刷新不了）；
 写之前核对原处还是读出来的那份，被别人改过就不动。2026-11-26 实测这家公司的刷新令牌不会换。
 
-结果并进 autoswitch.json，和自动切换用的是同一份读数：每格带读取时间，读不到的记下原因。
-每 10 分钟刷新一次，页面上也能点「刷新全部额度」。读额度不花额度。
+结果并进账号池状态文件：每格带读取时间，读不到的记下原因。
+每 10 分钟刷新一次，页面上也能点「刷新」。读额度不花额度。
 """
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ class PoolCredits:
     def read_current(self):
         """kiro-cli 现在这个账号、这个区域的额度。直接问 Kiro 的接口，几秒就好，不开 kiro-cli。
 
-        自动切换用它判断要不要切、切过去以后还有没有。返回 (ok, 说明, 读数)，读数和账号池的一个样子。"""
+        返回 (ok, 说明, 读数)，读数和账号池的一个样子。"""
         email = self.store.current_for_display().get("email") or ""
         arn = self.store.current_profile()["arn"]
         if not email or not arn:

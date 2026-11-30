@@ -220,19 +220,9 @@ class ErrorKindTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.store = FakeStore()
         self.auto = auto_switch.AutoSwitch(
-            self.store, "kiro-cli", FakePicker(self.store), self.read,
-            busy=lambda: "", root=self.tmp, clock=lambda: 1000, today="2026-11-25",
+            self.store, "kiro-cli", FakePicker(self.store),
+            root=self.tmp, clock=lambda: 1000, today="2026-11-25",
             notifier=lambda text: None)
-        self.read_error = pool_credits.ErrorText("登录已过期", "auth")
-
-    def read(self):
-        return False, self.read_error, None
-
-    def test_current_read_error_keeps_kind(self):
-        data = self.auto.check_once(force=True)
-        key = auto_switch.slot_key("a@example.com", US)
-        self.assertEqual(data["errors"][key]["text"], "登录已过期")
-        self.assertEqual(data["errors"][key]["kind"], "auth")
 
     def test_pool_errors_keep_kind_and_accept_legacy_text(self):
         self.auto.record_pool([{

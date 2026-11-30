@@ -38,7 +38,7 @@ class Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.notes = []
         self.auto = auto_switch.AutoSwitch(
-            Store(), "kiro-cli", None, None, busy=lambda: "", root=self.tmp,
+            Store(), "kiro-cli", None, root=self.tmp,
             clock=lambda: 1_800_000_000, today="2027-01-10", notifier=self.notes.append)
 
     def pool(self, cells, resets=RESETS):

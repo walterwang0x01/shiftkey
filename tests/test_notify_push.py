@@ -119,7 +119,7 @@ class DeliveryTests(TempCase):
         self.pushes = []
         self.store = FakeStore()
         self.auto = auto_switch.AutoSwitch(
-            self.store, "kiro-cli", FakePicker(self.store), None, busy=lambda: "",
+            self.store, "kiro-cli", FakePicker(self.store),
             root=self.tmp, clock=lambda: 1000, today="2026-11-25",
             notifier=self.notes.append,
             pusher=lambda title, body, key, url: (

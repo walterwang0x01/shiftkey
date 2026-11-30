@@ -94,7 +94,7 @@ function slotWarning(slot) {
   if (!slot) return "";
   const r = slot.reading;
   if (slot.error || !r) return "这格这次没读到额度";
-  if (slot.level === "near") return "这格已用 " + fmtPct(r.percentage) + "，很快会被自动切换换走";
+  if (slot.level === "near") return "这格已用 " + fmtPct(r.percentage) + "，快用完了";
   if (slot.level === "full") return "这格已用完，切过去也用不了";
   if (slot.level === "over") {
     return Number(slot.overage) > 0 ? "这格已超额，继续用要另外付钱" : "继续用要另外付钱";
