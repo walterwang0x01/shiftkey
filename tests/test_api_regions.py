@@ -125,13 +125,13 @@ class RegionApiTests(ServerCase):
 
     # ---------- 备份当前 / 更新备份 ----------
     def test_backup_current_updates_the_same_accounts_backup(self):
-        self.store.save_account("walter", whoami_text(EMAIL, EU_ARN))
+        self.store.save_account("alice", whoami_text(EMAIL, EU_ARN))
         set_profile(self.db, US_ARN)
         self.store.cli_runner = fake_cli(whoami_text(EMAIL, US_ARN))
         status, body = self.post("/api/save", {})
         self.assertTrue(body["ok"], body)
-        self.assertEqual(body["name"], "walter")
-        self.assertEqual(self.store.names(), ["walter"])
+        self.assertEqual(body["name"], "alice")
+        self.assertEqual(self.store.names(), ["alice"])
 
     def test_update_of_another_accounts_backup_is_refused(self):
         self.store.save_account("other", whoami_text(OTHER, EU_ARN))

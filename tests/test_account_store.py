@@ -373,16 +373,16 @@ class KiroRegionStoreTests(TempCase):
 
 
 class SameAccountTests(TempCase):
-    """和 2026-11-07 Walter 机器上一样：同一个账号存了三份，现在用的是美国区域。"""
+    """同一个账号存了三份，现在用的是美国区域。"""
 
-    def build(self, last_switch="walter-2"):
-        self.store.save_account("walter", whoami_text(EMAIL, EU_ARN))
-        self.store.save_account("walter-2", whoami_text(EMAIL, EU_ARN))
+    def build(self, last_switch="alice-2"):
+        self.store.save_account("alice", whoami_text(EMAIL, EU_ARN))
+        self.store.save_account("alice-2", whoami_text(EMAIL, EU_ARN))
         _support.set_profile(self.db, "")                       # 登上了、还没选区域时存的
-        self.store.save_account("walter-us", whoami_text(EMAIL))
+        self.store.save_account("alice-us", whoami_text(EMAIL))
         _support.set_profile(self.db, US_ARN)                   # 后来在终端选了美国
         self.store.cli_runner = fake_cli(whoami_text(EMAIL, US_ARN))
-        for i, name in enumerate(("walter", "walter-2", "walter-us")):
+        for i, name in enumerate(("alice", "alice-2", "alice-us")):
             path = os.path.join(self.root, name, "whoami.json")
             os.utime(path, (1_700_000_000 + i, 1_700_000_000 + i))
         if last_switch:
@@ -395,42 +395,42 @@ class SameAccountTests(TempCase):
     def test_only_one_row_is_in_use(self):
         self.build()
         rows = self.rows()
-        self.assertEqual([n for n, a in rows.items() if a["current"]], ["walter-2"])
-        self.assertEqual(rows["walter"]["duplicate_of"], "walter-2")
-        self.assertEqual(rows["walter-us"]["duplicate_of"], "walter-2")
-        self.assertEqual(rows["walter-2"]["duplicate_of"], "")
+        self.assertEqual([n for n, a in rows.items() if a["current"]], ["alice-2"])
+        self.assertEqual(rows["alice"]["duplicate_of"], "alice-2")
+        self.assertEqual(rows["alice-us"]["duplicate_of"], "alice-2")
+        self.assertEqual(rows["alice-2"]["duplicate_of"], "")
         self.assertTrue(all(a["same_login"] for a in rows.values()))
 
     def test_rows_show_the_kiro_region_not_the_login_region(self):
         self.build()
         data = self.store.list_accounts()
         rows = {a["name"]: a for a in data["accounts"]}
-        self.assertEqual(rows["walter-2"]["kiro_label"], "美国 us-east-1", "使用中那一行显示现在真正用的区域")
-        self.assertEqual(rows["walter"]["kiro_label"], "欧洲 eu-central-1")
-        self.assertEqual(rows["walter"]["region"], "us-east-1", "登录区域还在，只是页面不显示")
+        self.assertEqual(rows["alice-2"]["kiro_label"], "美国 us-east-1", "使用中那一行显示现在真正用的区域")
+        self.assertEqual(rows["alice"]["kiro_label"], "欧洲 eu-central-1")
+        self.assertEqual(rows["alice"]["region"], "us-east-1", "登录区域还在，只是页面不显示")
         self.assertEqual(data["current_kiro_label"], "美国 us-east-1")
-        self.assertEqual(rows["walter-2"]["uin"], "123456789012")
+        self.assertEqual(rows["alice-2"]["uin"], "123456789012")
 
     def test_backup_without_a_region_is_flagged(self):
         self.build()
-        row = self.rows()["walter-us"]
+        row = self.rows()["alice-us"]
         self.assertTrue(row["no_region"])
         self.assertEqual(row["kiro_label"], "")
-        self.assertFalse(self.rows()["walter"]["no_region"])
+        self.assertFalse(self.rows()["alice"]["no_region"])
 
     def test_without_a_last_switch_the_newest_backup_with_a_region_counts(self):
         self.build(last_switch="")
         rows = self.rows()
-        self.assertEqual([n for n, a in rows.items() if a["current"]], ["walter-2"],
-                         "walter-us 最新，但没选区域")
+        self.assertEqual([n for n, a in rows.items() if a["current"]], ["alice-2"],
+                         "alice-us 最新，但没选区域")
 
     def test_duplicates_of_the_login_in_use_cannot_relogin(self):
         self.build()
         self.store.save_account("other", whoami_text("other.person@example.com", EU_ARN))
         rows = self.rows()
-        self.assertFalse(rows["walter-2"]["can_relogin"], "使用中的那一行不从这里重新登录")
-        self.assertFalse(rows["walter"]["can_relogin"], "同一登录的重复备份也点不了")
-        self.assertFalse(rows["walter-us"]["can_relogin"])
+        self.assertFalse(rows["alice-2"]["can_relogin"], "使用中的那一行不从这里重新登录")
+        self.assertFalse(rows["alice"]["can_relogin"], "同一登录的重复备份也点不了")
+        self.assertFalse(rows["alice-us"]["can_relogin"])
         self.assertTrue(rows["other"]["can_relogin"])
 
     def test_other_accounts_are_neither_duplicates_nor_in_use(self):
@@ -457,14 +457,14 @@ class SaveCurrentTests(TempCase):
         self.store.cli_runner = fake_cli(whoami_text(EMAIL, US_ARN))
 
     def test_existing_account_is_updated_not_copied(self):
-        self.store.save_account("walter", whoami_text(EMAIL, EU_ARN))
+        self.store.save_account("alice", whoami_text(EMAIL, EU_ARN))
         self.live_us()
         ok, msg, name = self.store.save_current()
         self.assertTrue(ok, msg)
-        self.assertEqual(name, "walter")
-        self.assertIn("已更新「walter」", msg)
-        self.assertEqual(self.store.names(), ["walter"])
-        self.assertEqual(self.store.backup_profile("walter")["arn"], US_ARN)
+        self.assertEqual(name, "alice")
+        self.assertIn("已更新「alice」", msg)
+        self.assertEqual(self.store.names(), ["alice"])
+        self.assertEqual(self.store.backup_profile("alice")["arn"], US_ARN)
 
     def test_new_account_gets_its_own_backup(self):
         ok, msg, name = self.store.save_current()
@@ -472,12 +472,12 @@ class SaveCurrentTests(TempCase):
         self.assertEqual((name, self.store.names()), ("test.user", ["test.user"]))
 
     def test_a_name_taken_by_another_account_is_not_overwritten(self):
-        other = whoami_text("test.user@other.example", EU_ARN)
+        other = whoami_text("someone.else@example.com", EU_ARN)
         self.store.save_account("test.user", other)
         ok, msg, name = self.store.save_current()
         self.assertTrue(ok, msg)
         self.assertEqual(name, "test.user-2")
-        self.assertEqual(self.store.backup_email("test.user"), "test.user@other.example")
+        self.assertEqual(self.store.backup_email("test.user"), "someone.else@example.com")
 
     def test_a_login_without_a_region_is_refused(self):
         _support.set_profile(self.db, "")
