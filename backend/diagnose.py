@@ -17,7 +17,7 @@ import time
 import urllib.parse
 
 import account_store
-import auto_switch
+import pool_state
 import crew_account
 import kiro_api
 import running_check
@@ -224,7 +224,7 @@ def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
 
 def check_permissions(root=None):
     """只读取 ~/.shiftkey 的目录与文件权限：目录 700、文件 600，不 chmod。"""
-    root = root or auto_switch.ROOT
+    root = root or pool_state.ROOT
     if not os.path.isdir(root):
         return _item("permissions", "配置目录权限", "problem", "配置目录不存在",
                      "先保存一次账号或打开一次页面，让配置目录建好。")
@@ -250,7 +250,7 @@ def check_permissions(root=None):
 
 def expired_backup_count(store, root=None):
     """按持久化的 auth 错误类型数出登录过期的备份行数。"""
-    errors = auto_switch.load(root or auto_switch.ROOT)["errors"]
+    errors = pool_state.load(root or pool_state.ROOT)["errors"]
     emails = {str(key).split("|", 1)[0].lower()
               for key, error in errors.items()
               if isinstance(error, dict) and error.get("kind") == "auth"}
@@ -304,7 +304,7 @@ def run(store, root=None, cli_runner=None, connector=socket_connect,
         gateway_env=None, gateway_opener=None, clock=time.monotonic,
         total_limit=TOTAL_LIMIT, runner=run_checks):
     """组装并运行七项只读自检；测试可以注入假命令、连接和网关。"""
-    root = root or auto_switch.ROOT
+    root = root or pool_state.ROOT
     cli_runner = cli_runner or (lambda *args: "")
     specs = [
         {"key": "cli", "label": "kiro-cli 命令", "limit": ITEM_LIMIT,

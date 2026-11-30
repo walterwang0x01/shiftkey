@@ -18,7 +18,7 @@ function Page() {
   const [today, setToday] = useState(null);
   const [credits, setCredits] = useState(null);
   const [crew, setCrew] = useState(null);
-  const [auto, setAuto] = useState(null);
+  const [poolView, setPoolView] = useState(null);
   const [regionList, setRegionList] = useState({ regions: [], current: "" });
   const [modal, setModal] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -42,30 +42,30 @@ function Page() {
     setCredits(r && typeof r.available === "boolean" ? r : null)), []);
   const loadCrew = useCallback(() => api("/crew-account").then((r) =>
     setCrew(r && typeof r.available === "boolean" ? r : null)), []);
-  const reloadAuto = useCallback(() => api("/auto-switch").then((r) =>
-    setAuto(r && Array.isArray(r.slots) ? r : null)), []);
+  const reloadPoolView = useCallback(() => api("/pool").then((r) =>
+    setPoolView(r && Array.isArray(r.slots) ? r : null)), []);
 
   useEffect(() => {
     refresh();
     api("/regions").then((r) => { if (r && r.regions) setRegionList(r); });
     loadCredits();
     loadCrew();
-    reloadAuto();
+    reloadPoolView();
     const t = setInterval(refresh, 8000);
-    const w = setInterval(() => { loadCrew(); reloadAuto(); loadCredits(); }, 15000);
+    const w = setInterval(() => { loadCrew(); reloadPoolView(); loadCredits(); }, 15000);
     return () => {
       clearInterval(t);
       clearInterval(w);
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [refresh, loadCredits, loadCrew, reloadAuto]);
+  }, [refresh, loadCredits, loadCrew, reloadPoolView]);
 
-  const poolBusy = !!(auto && auto.pool_refreshing);
+  const poolBusy = !!(poolView && poolView.pool_refreshing);
   useEffect(() => {
     if (!poolBusy) return undefined;
     const t = setInterval(() => {
-      api("/auto-switch").then((r) => {
-        if (r && Array.isArray(r.slots)) setAuto(r);
+      api("/pool").then((r) => {
+        if (r && Array.isArray(r.slots)) setPoolView(r);
         if (r && r.pool_refreshing === false) loadCredits();
       });
     }, 2000);
@@ -73,7 +73,7 @@ function Page() {
   }, [poolBusy, loadCredits]);
 
   const accounts = data.accounts || [];
-  const slots = (auto && auto.slots) || [];
+  const slots = (poolView && poolView.slots) || [];
   const currentSlot = slots.find((s) => s.current) || null;
   const busy = !!running.busy;
   const last = data.last_switch || {};
@@ -89,7 +89,7 @@ function Page() {
     return r;
   });
 
-  const afterSwitch = () => { refresh(); reloadAuto(); loadCredits(); loadCrew(); };
+  const afterSwitch = () => { refresh(); reloadPoolView(); loadCredits(); loadCrew(); };
   const handleSwitchReply = (r) => {
     if (r.ok) { flash(r.notice || r.msg || RESTART_NOTICE, true); afterSwitch(); }
     else if (r.busy) {
@@ -127,7 +127,7 @@ function Page() {
 
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
     flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
-    setTimeout(reloadAuto, 800);
+    setTimeout(reloadPoolView, 800);
   });
 
   return h(React.Fragment, null,
@@ -145,17 +145,17 @@ function Page() {
         h(Btn, { solid: true, "data-testid": "login-new",
           onClick: () => setModal({ type: "login", region: regionList.current || data.current_region || "" }) },
           "＋ 登录新账号")),
-      h(ReminderLines, { accounts, slots, auto, running, drift,
+      h(ReminderLines, { accounts, slots, poolView, running, drift,
         onRelogin: (a) => onAction("relogin", a), onAttention: () => setFilter("attention") }),
       h("div", { className: "kf-cards kf-overview" },
         h(CurrentCard, { data, credits, currentSlot, crew: crewSameSlot ? crew : null }),
-        h(NextCard, { next: auto && auto.next, busy, onSwitch: requestSwitch })),
+        h(NextCard, { next: poolView && poolView.next, busy, onSwitch: requestSwitch })),
       crewSameSlot ? null : h(CrewLine, { crew }),
       menu ? h("div", { style: { position: "fixed", inset: 0, zIndex: 25 },
         onClick: () => setMenu(null) }) : null,
       h(AccountTable, { accounts, listed, slots, busy, onSwitch: requestSwitch,
         menu, setMenu, onAction, filter, setFilter,
-        auto, today, poolBusy, onRefresh: refreshPool }),
+        poolView, today, poolBusy, onRefresh: refreshPool }),
       h("div", { className: "kf-toolbar", "data-testid": "tools" },
         h(Btn, { onClick: () => act("/save", {}) }, "备份当前"),
         h(Btn, { disabled: !data.current_email, onClick: openRegions }, "切换区域"),
@@ -168,9 +168,9 @@ function Page() {
         h("div", { className: "kf-card-label" }, "提醒"),
         h("div", { className: "kf-fine" },
           "每 10 分钟读一次额度。某一格到 95%、用完或开始超额时，在 Kiro Crew 右上角的铃铛里提醒你；推送不出去时改用系统通知。"),
-        auto && auto.log && auto.log.length
+        poolView && poolView.log && poolView.log.length
           ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
-              auto.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))
+              poolView.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))
           : null) : null,
       h("div", { className: "kf-foot" },
         h("div", null, "切换改的是 kiro-cli 的登录。Kiro Crew 跟着 kiro-cli 时也会一起换，上面的卡片能看到 Crew 现在用的是谁。"),

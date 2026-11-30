@@ -16,10 +16,10 @@ from unittest import mock
 
 import _support
 from _support import WHOAMI, ServerCase
-from test_auto_switch import FakeStore
+from test_pool_state import FakeStore
 
 import account_store
-import auto_switch
+import pool_state
 import diagnose
 import running_check
 import server
@@ -96,7 +96,7 @@ class Case(unittest.TestCase):
 
     def good_file(self):
         """在临时配置目录里放一个 0600 文件，使权限检查为正常。"""
-        path = os.path.join(self.tmp, "autoswitch.json")
+        path = os.path.join(self.tmp, "pool.json")
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("{}")
         os.chmod(path, 0o600)
@@ -228,17 +228,17 @@ class Case(unittest.TestCase):
             good = diagnose.check_permissions(self.tmp)
         self.assertEqual(good["status"], "ok")
         chmod.assert_not_called()
-        os.chmod(os.path.join(self.tmp, "autoswitch.json"), 0o644)
+        os.chmod(os.path.join(self.tmp, "pool.json"), 0o644)
         with mock.patch.object(diagnose.os, "chmod") as chmod:
             bad = diagnose.check_permissions(self.tmp)
         self.assertEqual(bad["status"], "problem")
         chmod.assert_not_called()
 
     def test_expired_backups_are_counted_and_point_to_relogin(self):
-        data = auto_switch.load(self.tmp)
-        data["errors"][auto_switch.slot_key("a@example.com", "arn:test")] = {
+        data = pool_state.load(self.tmp)
+        data["errors"][pool_state.slot_key("a@example.com", "arn:test")] = {
             "at": 1, "text": "登录过期", "kind": "auth"}
-        auto_switch.save(data, self.tmp)
+        pool_state.save(data, self.tmp)
         result = diagnose.check_expired_backups(self.store, self.tmp)
         self.assertEqual(result["status"], "problem")
         self.assertIn("1 个备份登录过期", result["detail"])

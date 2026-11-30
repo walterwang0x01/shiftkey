@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-import auto_switch
+import pool_state
 import keychain
 import kiro_api
 import profile_picker
@@ -82,9 +82,9 @@ class _Creds:
 
 
 class PoolCredits:
-    def __init__(self, store, auto, api=kiro_api, clock=time.time):
+    def __init__(self, store, pool_state, api=kiro_api, clock=time.time):
         self.store = store
-        self.auto = auto
+        self.pool_state = pool_state
         self.api = api
         self.clock = clock
         self.lock = threading.Lock()
@@ -99,10 +99,10 @@ class PoolCredits:
         try:
             now = self.clock()
             self._fresh = {k: v for k, v in self._fresh.items() if v[1] - now > MARGIN}
-            known = auto_switch.load(self.auto.root)["profiles"]
+            known = pool_state.load(self.pool_state.root)["profiles"]
             results = [self._one(acc, known.get(acc["email"].lower()) or [])
                        for acc in self._accounts()]
-            return self.auto.record_pool(results, self.clock())
+            return self.pool_state.record_pool(results, self.clock())
         finally:
             self.lock.release()
 

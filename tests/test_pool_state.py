@@ -6,7 +6,7 @@ import unittest
 
 import _support  # noqa: F401  把 backend 加进 sys.path
 
-import auto_switch
+import pool_state
 
 US = "arn:aws:codewhisperer:us-east-1:123456789012:profile/AAAA"
 EU = "arn:aws:codewhisperer:eu-central-1:123456789012:profile/BBBB"
@@ -75,19 +75,19 @@ class ViewTests(unittest.TestCase):
         self.store = FakeStore()
         self.picker = FakePicker(self.store)
         self.notes = []
-        self.auto = auto_switch.AutoSwitch(
+        self.pool_state = pool_state.PoolState(
             self.store, "kiro-cli", self.picker, root=self.root, clock=lambda: 1000,
             today="2026-11-25", notifier=self.notes.append)
 
     def seed_profiles(self, emails=("a@example.com", "b@example.com")):
-        data = auto_switch.load(self.root)
+        data = pool_state.load(self.root)
         for email in emails:
             data["profiles"][email] = [US, EU]
-        auto_switch.save(data, self.root)
+        pool_state.save(data, self.root)
 
     def test_view_lists_every_slot_and_current(self):
         self.seed_profiles()
-        view = self.auto.view()
+        view = self.pool_state.view()
         names = [(s["name"], s["arn"]) for s in view["slots"]]
         self.assertIn(("a", US), names)
         self.assertIn(("a", EU), names)
@@ -102,60 +102,60 @@ class ViewTests(unittest.TestCase):
         self.store.accounts.append({"name": "c", "email": "c@example.com"})
         self.store.backups["c"] = US
         self.store.arn = EU
-        data = auto_switch.load(self.root)
-        data["errors"][auto_switch.slot_key("b@example.com", US)] = {
+        data = pool_state.load(self.root)
+        data["errors"][pool_state.slot_key("b@example.com", US)] = {
             "kind": "auth", "text": "expired credential"}
-        auto_switch.save(data, self.root)
+        pool_state.save(data, self.root)
 
-        view = self.auto.view()
+        view = self.pool_state.view()
         self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("c", US))
 
     def test_next_starts_after_current_instead_of_at_pool_beginning(self):
         self.store.arn = EU
-        data = auto_switch.load(self.root)
+        data = pool_state.load(self.root)
         data["profiles"]["a@example.com"] = [US, EU]
-        auto_switch.save(data, self.root)
+        pool_state.save(data, self.root)
 
-        view = self.auto.view()
+        view = self.pool_state.view()
         self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("b", US))
 
     def test_next_is_null_when_all_slots_are_full_or_logins_expired(self):
-        data = auto_switch.load(self.root)
+        data = pool_state.load(self.root)
         for email in ("a@example.com", "b@example.com"):
             data["profiles"][email] = [US, EU]
             for arn in (US, EU):
-                data["readings"][auto_switch.slot_key(email, arn)] = {
+                data["readings"][pool_state.slot_key(email, arn)] = {
                     "used": 100, "limit": 100, "remaining": 0, "percentage": 100,
                     "resets": "2026-12-01", "overage": "disabled"}
-        auto_switch.save(data, self.root)
-        self.assertIsNone(self.auto.view()["next"])
+        pool_state.save(data, self.root)
+        self.assertIsNone(self.pool_state.view()["next"])
 
-        data = auto_switch.load(self.root)
+        data = pool_state.load(self.root)
         data["readings"] = {}
         data["errors"] = {
-            auto_switch.slot_key("a@example.com", US): {"kind": "auth", "text": "expired"},
-            auto_switch.slot_key("b@example.com", EU): {"kind": "auth", "text": "expired"}}
-        auto_switch.save(data, self.root)
-        self.assertIsNone(self.auto.view()["next"])
+            pool_state.slot_key("a@example.com", US): {"kind": "auth", "text": "expired"},
+            pool_state.slot_key("b@example.com", EU): {"kind": "auth", "text": "expired"}}
+        pool_state.save(data, self.root)
+        self.assertIsNone(self.pool_state.view()["next"])
 
     def test_view_slots_expose_alert_level_overage_and_next_shape(self):
-        data = auto_switch.load(self.root)
-        data["readings"][auto_switch.slot_key("a@example.com", US)] = {
+        data = pool_state.load(self.root)
+        data["readings"][pool_state.slot_key("a@example.com", US)] = {
             "used": 11234, "limit": 10000, "remaining": 0, "percentage": 112.34,
             "resets": "2026-12-01", "overage": "enabled", "overage_used": 1234}
-        auto_switch.save(data, self.root)
+        pool_state.save(data, self.root)
 
-        view = self.auto.view()
+        view = self.pool_state.view()
         slot = next(s for s in view["slots"] if s["name"] == "a" and s["arn"] == US)
-        self.assertEqual(slot["level"], auto_switch.OVER)
+        self.assertEqual(slot["level"], pool_state.OVER)
         self.assertEqual(slot["overage"], 1234)
         self.assertEqual(set(view["next"]), set(view["slots"][0]))
 
     def test_full_slot_counts_again_after_reset_date(self):
-        self.assertTrue(auto_switch.is_full({"percentage": 99, "resets": "2026-12-01"}, "2026-11-30"))
-        self.assertFalse(auto_switch.is_full({"percentage": 99, "resets": "2026-12-01"}, "2026-12-01"))
-        self.assertFalse(auto_switch.is_full({"percentage": 94, "resets": "2026-12-01"}, "2026-11-30"))
-        self.assertFalse(auto_switch.is_full(None))
+        self.assertTrue(pool_state.is_full({"percentage": 99, "resets": "2026-12-01"}, "2026-11-30"))
+        self.assertFalse(pool_state.is_full({"percentage": 99, "resets": "2026-12-01"}, "2026-12-01"))
+        self.assertFalse(pool_state.is_full({"percentage": 94, "resets": "2026-12-01"}, "2026-11-30"))
+        self.assertFalse(pool_state.is_full(None))
 
 
 class AlertTests(unittest.TestCase):
@@ -166,7 +166,7 @@ class AlertTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.store = FakeStore()
         self.notes = []
-        self.auto = auto_switch.AutoSwitch(
+        self.pool_state = pool_state.PoolState(
             self.store, "kiro-cli", FakePicker(self.store), root=self.root,
             clock=lambda: 1000, today="2026-11-25", notifier=self.notes.append)
 
@@ -180,7 +180,7 @@ class AlertTests(unittest.TestCase):
                                   "percentage": round(used / limit * 100, 2), "resets": resets,
                                   "plan": "KIRO PRO", "overage": overage,
                                   "overage_used": max(0.0, used - limit)}
-        return self.auto.record_pool(list(results.values()))
+        return self.pool_state.record_pool(list(results.values()))
 
     def test_below_95_is_quiet(self):
         self.pool({("a@example.com", US): (94.9, 100, "disabled")})
@@ -228,7 +228,7 @@ class AlertTests(unittest.TestCase):
         self.assertTrue(self.notes[0].startswith("额度提醒（2 条）："))
         self.assertIn("「a」", self.notes[0])
         self.assertIn("「b」", self.notes[0])
-        log = [e["text"] for e in auto_switch.load(self.root)["log"]]
+        log = [e["text"] for e in pool_state.load(self.root)["log"]]
         self.assertEqual(sum(1 for t in log if t.startswith("额度提醒：")), 2)
 
     def test_a_broken_alert_check_does_not_lose_the_readings(self):
@@ -237,35 +237,35 @@ class AlertTests(unittest.TestCase):
         self.store.list_accounts = broken
         self.pool({("a@example.com", US): (96, 100, "disabled")})
         self.assertEqual(self.notes, [])
-        key = auto_switch.slot_key("a@example.com", US)
-        self.assertEqual(auto_switch.load(self.root)["readings"][key]["used"], 96)
+        key = pool_state.slot_key("a@example.com", US)
+        self.assertEqual(pool_state.load(self.root)["readings"][key]["used"], 96)
 
     def test_levels(self):
-        level = auto_switch.alert_level
+        level = pool_state.alert_level
         self.assertEqual(level({"used": 94, "limit": 100, "percentage": 94}), "")
-        self.assertEqual(level({"used": 95, "limit": 100, "percentage": 95}), auto_switch.NEAR)
+        self.assertEqual(level({"used": 95, "limit": 100, "percentage": 95}), pool_state.NEAR)
         self.assertEqual(level({"used": 100, "limit": 100, "percentage": 100, "overage": "disabled"}),
-                         auto_switch.FULL)
-        self.assertEqual(level({"used": 100, "limit": 100, "percentage": 100}), auto_switch.FULL)
+                         pool_state.FULL)
+        self.assertEqual(level({"used": 100, "limit": 100, "percentage": 100}), pool_state.FULL)
         self.assertEqual(level({"used": 101, "limit": 100, "percentage": 101, "overage": "enabled"}),
-                         auto_switch.OVER)
+                         pool_state.OVER)
         for bad in (None, {}, {"used": "x", "limit": 1, "percentage": 1},
                     {"used": 1, "limit": 0, "percentage": 1}):
             self.assertEqual(level(bad), "", bad)
 
 
 class EndpointTests(_support.ServerCase):
-    """/api/auto-switch：只读账号池视图和签名检查。"""
+    """/api/pool：只读账号池视图和签名检查。"""
 
     def setUp(self):
         super().setUp()
         from unittest import mock
         import server
         self.fake = FakeStore()
-        self.auto = auto_switch.AutoSwitch(
+        self.pool_state = pool_state.PoolState(
             self.fake, "kiro-cli", FakePicker(self.fake), root=self.tmp,
             clock=lambda: 1000, today="2026-11-25", notifier=lambda t: None)
-        patcher = mock.patch.object(server, "AUTO", self.auto)
+        patcher = mock.patch.object(server, "POOL_STATE", self.pool_state)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -275,7 +275,7 @@ class EndpointTests(_support.ServerCase):
         return status, json.loads(raw)
 
     def test_read_only_pool_view_has_slots_without_switch_state(self):
-        status, body = self.get("/api/auto-switch")
+        status, body = self.get("/api/pool")
         self.assertEqual(status, 200)
         self.assertEqual(body["threshold"], 95)
         self.assertIsInstance(body["slots"], list)
@@ -285,11 +285,11 @@ class EndpointTests(_support.ServerCase):
             self.assertNotIn(removed, body)
 
     def test_post_is_not_available(self):
-        status, _ = self.post("/api/auto-switch", {"enabled": True})
+        status, _ = self.post("/api/pool", {"enabled": True})
         self.assertEqual(status, 404)
 
     def test_unsigned_request_is_refused(self):
-        status, _ = self.request("GET", "/api/auto-switch")
+        status, _ = self.request("GET", "/api/pool")
         self.assertEqual(status, 401)
 
 

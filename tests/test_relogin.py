@@ -11,11 +11,11 @@ from unittest import mock
 import _support
 import test_api_login as _api_login
 from _support import EU_ARN, START_URL, US_ARN, WHOAMI, ServerCase, fake_cli
-from test_auto_switch import FakePicker, FakeStore, US
+from test_pool_state import FakePicker, FakeStore, US
 from test_login_flow import NEW_EMAIL, ORIGINAL_EMAIL, FlowCase, whoami_for
 
 import account_store
-import auto_switch
+import pool_state
 import login_flow
 import pool_credits
 import server
@@ -219,22 +219,22 @@ class ErrorKindTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="shiftkey-error-kind-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.store = FakeStore()
-        self.auto = auto_switch.AutoSwitch(
+        self.pool_state = pool_state.PoolState(
             self.store, "kiro-cli", FakePicker(self.store),
             root=self.tmp, clock=lambda: 1000, today="2026-11-25",
             notifier=lambda text: None)
 
     def test_pool_errors_keep_kind_and_accept_legacy_text(self):
-        self.auto.record_pool([{
+        self.pool_state.record_pool([{
             "email": "a@example.com", "profiles": [US, "arn:legacy"],
             "readings": {},
             "errors": {US: pool_credits.ErrorText("网络断了", "network"),
                        "arn:legacy": "旧版错误"},
         }], now=1000)
-        data = auto_switch.load(self.tmp)
-        self.assertEqual(data["errors"][auto_switch.slot_key("a@example.com", US)]["kind"], "network")
-        self.assertEqual(data["errors"][auto_switch.slot_key("a@example.com", "arn:legacy")]["kind"], "")
-        self.assertEqual(data["errors"][auto_switch.slot_key("a@example.com", "arn:legacy")]["text"],
+        data = pool_state.load(self.tmp)
+        self.assertEqual(data["errors"][pool_state.slot_key("a@example.com", US)]["kind"], "network")
+        self.assertEqual(data["errors"][pool_state.slot_key("a@example.com", "arn:legacy")]["kind"], "")
+        self.assertEqual(data["errors"][pool_state.slot_key("a@example.com", "arn:legacy")]["text"],
                          "旧版错误")
 
 
@@ -249,12 +249,12 @@ class ExpiredListTests(ServerCase):
 
     def seed(self, kind=None, include_kind=True):
         self.store.save_account("expired", whoami_text=whoami_for(OLD))
-        data = auto_switch.load(self.tmp)
+        data = pool_state.load(self.tmp)
         error = {"at": 1000, "text": "读不到额度"}
         if include_kind:
             error["kind"] = kind
-        data["errors"][auto_switch.slot_key(OLD, EU_ARN)] = error
-        auto_switch.save(data, self.tmp)
+        data["errors"][pool_state.slot_key(OLD, EU_ARN)] = error
+        pool_state.save(data, self.tmp)
 
     def test_auth_kind_marks_the_backup_as_expired(self):
         self.seed("auth")

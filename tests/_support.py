@@ -27,7 +27,7 @@ if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
 
 import account_store  # noqa: E402
-import auto_switch  # noqa: E402
+import pool_state  # noqa: E402
 import keychain  # noqa: E402
 import proxy_guard  # noqa: E402
 import server  # noqa: E402
@@ -42,9 +42,9 @@ def _forbidden_notify(text):
     raise AssertionError("测试里调到了真的系统通知（osascript）：" + str(text)[:100])
 
 
-# 模块级替换：AutoSwitch 在构造时才取 auto_switch.notify，所以这里换掉就生效。
+# 模块级替换：PoolState 在构造时才取 pool_state.notify，所以这里换掉就生效。
 # 之前 notifier=notify 是默认参数，定义时就绑死了，只换模块里的名字挡不住。
-auto_switch.notify = _forbidden_notify
+pool_state.notify = _forbidden_notify
 
 # 测试里不连真的 Kiro Crew 网关：清掉网关地址后，默认的推送会立刻失败，
 # 通知照常走假 notifier。要测推送的用例自己传 env 和假 opener。
@@ -253,7 +253,7 @@ class IdlePool:
     def __init__(self):
         self.lock = threading.Lock()
         self.store = None
-        self.auto = None
+        self.pool_state = None
         self.started = 0
 
     def refresh_in_background(self):
@@ -276,8 +276,8 @@ class ServerCase(TempCase):
         self.addCleanup(patcher.stop)
         # 账号池的记录也放进临时目录，别写到真实的 ~/.shiftkey；
         # 账号池默认换成不联网的假的，要测它的用例自己再换
-        import auto_switch
-        for target, name, value in ((auto_switch, "ROOT", self.tmp), (server, "AUTO", None),
+        import pool_state
+        for target, name, value in ((pool_state, "ROOT", self.tmp), (server, "POOL_STATE", None),
                                     (server, "POOL", IdlePool())):
             p = mock.patch.object(target, name, value)
             p.start()

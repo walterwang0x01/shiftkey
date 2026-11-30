@@ -166,7 +166,7 @@ function attention(account, slots) {
 
 function AccountTable(props) {
   const { accounts, listed, slots, busy, onSwitch, menu, setMenu, onAction, filter, setFilter,
-    auto, today, poolBusy, onRefresh } = props;
+    poolView, today, poolBusy, onRefresh } = props;
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(null);
   const counts = {
@@ -197,7 +197,7 @@ function AccountTable(props) {
         h("span", { className: "kf-sec-title" }, "已保存的账号 ",
           h("span", { className: "kf-count" }, listed ? accounts.length : "…")),
         h("span", { className: "kf-table-note" }, "每个区域的额度分开算")),
-      h(PoolLine, { auto, slots, today, poolBusy, onRefresh })),
+      h(PoolLine, { poolView, slots, today, poolBusy, onRefresh })),
     h("div", { className: "kf-table", "data-testid": "accounts-table" },
       h("div", { className: "kf-table-head" },
         h("span", null, "账号"), h("span", null, "美国"), h("span", null, "欧洲"), h("span", null, "操作")),

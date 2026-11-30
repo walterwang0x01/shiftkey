@@ -10,9 +10,9 @@ import urllib.error
 
 import _support
 from _support import TempCase
-from test_auto_switch import FakePicker, FakeStore, US
+from test_pool_state import FakePicker, FakeStore, US
 
-import auto_switch
+import pool_state
 import notify_push
 
 
@@ -118,23 +118,23 @@ class DeliveryTests(TempCase):
         self.notes = []
         self.pushes = []
         self.store = FakeStore()
-        self.auto = auto_switch.AutoSwitch(
+        self.pool_state = pool_state.PoolState(
             self.store, "kiro-cli", FakePicker(self.store),
             root=self.tmp, clock=lambda: 1000, today="2026-11-25",
             notifier=self.notes.append,
             pusher=lambda title, body, key, url: (
                 self.pushes.append((title, body, key, url)) or result()))
-        return self.auto
+        return self.pool_state
 
     def pool(self, used=96.0):
         """像账号池刷新那样把一格 96% 的读数并进来，触发一次额度提醒。"""
-        self.auto.record_pool([{
+        self.pool_state.record_pool([{
             "email": "a@example.com", "profiles": [US],
             "readings": {US: {"used": used, "limit": 100.0, "remaining": 100.0 - used,
                               "percentage": used, "resets": "2026-12-01",
                               "plan": "KIRO PRO", "overage": "disabled", "overage_used": 0.0}},
             "errors": {}}])
-        return [e["text"] for e in auto_switch.load(self.tmp)["log"]]
+        return [e["text"] for e in pool_state.load(self.tmp)["log"]]
 
     def test_successful_push_does_not_touch_osascript(self):
         self.build(lambda: (True, ""))
@@ -144,8 +144,8 @@ class DeliveryTests(TempCase):
         title, body, key, url = self.pushes[0]
         self.assertEqual(title, "ShiftKey")
         self.assertEqual(body, "额度提醒：「a」美国 us-east-1 已用 96.0%（96 / 100）")
-        self.assertTrue(key.startswith(auto_switch.slot_key("a@example.com", US) + "|"), key)
-        self.assertTrue(key.endswith("|" + auto_switch.NEAR), key)
+        self.assertTrue(key.startswith(pool_state.slot_key("a@example.com", US) + "|"), key)
+        self.assertTrue(key.endswith("|" + pool_state.NEAR), key)
         self.assertEqual(url, notify_push.APP_URL)
         self.assertFalse([text for text in log if "没推出去" in text])
 

@@ -1,7 +1,7 @@
 """账号池状态、额度提醒和手动切换。
 
 池子：每个已保存的账号 × 它能用的每个 Kiro 区域算一格，按账号列表的顺序排。
-每格的额度各算各的，存在 ~/.shiftkey/autoswitch.json（只有数字，没有令牌）。
+每格的额度各算各的，存在 ~/.shiftkey/pool.json（只有数字，没有令牌）。
 
 页面读 pool() 和 view()；手动切换用 use_slot()。账号池每 10 分钟刷新一次额度，
 刷新时把读数、错误和提醒记录并进同一个状态文件。任何一格用到 95%、用完或开始
@@ -30,7 +30,7 @@ ROOT = os.path.expanduser("~/.shiftkey")
 
 
 def _path(root=None):
-    return os.path.join(root or ROOT, "autoswitch.json")
+    return os.path.join(root or ROOT, "pool.json")
 
 
 def _blank():
@@ -63,7 +63,7 @@ def save(data, root=None):
     path = _path(root)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     data["log"] = data.get("log", [])[-LOG_KEEP:]
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".autoswitch-")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pool-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
@@ -202,7 +202,7 @@ def notify(text):
 SWITCH_BUSY = "正在更新额度或正在切换，请几秒后再试"
 
 
-class AutoSwitch:
+class PoolState:
     def __init__(self, store, cli_path, picker, root=None, clock=time.time,
                  today=None, notifier=None, pusher=None):
         self.store = store
@@ -212,7 +212,7 @@ class AutoSwitch:
         self.clock = clock
         self.today = today
         # 用到时才取模块里的 notify：默认参数在函数定义时就把函数绑死了，
-        # 测试替换 auto_switch.notify 就挡不住真的 osascript。
+        # 测试替换 pool_state.notify 就挡不住真的 osascript。
         self.notifier = notifier if notifier is not None else notify
         # 同上：默认的推送函数也在构造时再取，测试才好整条换掉。
         self.pusher = pusher if pusher is not None else notify_push.push

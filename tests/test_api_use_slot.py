@@ -7,9 +7,9 @@ from unittest import mock
 
 import _support
 from _support import ServerCase
-from test_auto_switch import EU, US, FakePicker, FakeStore
+from test_pool_state import EU, US, FakePicker, FakeStore
 
-import auto_switch
+import pool_state
 import server
 
 
@@ -24,14 +24,14 @@ class UseSlotTests(ServerCase):
         super().setUp()
         self.fake = FakeStore()
         self.picker = FakePicker(self.fake)
-        self.auto = auto_switch.AutoSwitch(
+        self.pool_state = pool_state.PoolState(
             self.fake, "kiro-cli", self.picker, root=self.tmp,
             clock=lambda: 1000, today="2026-11-25", notifier=lambda text: None)
-        data = auto_switch.load(self.tmp)
+        data = pool_state.load(self.tmp)
         for email in ("a@example.com", "b@example.com"):
             data["profiles"][email] = [US, EU]
-        auto_switch.save(data, self.tmp)
-        for target, name, value in ((server, "AUTO", self.auto),
+        pool_state.save(data, self.tmp)
+        for target, name, value in ((server, "POOL_STATE", self.pool_state),
                                     (server, "STORE_OBJ", self.fake),
                                     (server, "RUNNING_CHECK", lambda: IDLE)):
             patcher = mock.patch.object(target, name, value)
@@ -49,7 +49,7 @@ class UseSlotTests(ServerCase):
         self.assertEqual(self.fake.used, ["b"])
         self.assertEqual(self.picker.selected, [EU])
         self.assertEqual(self.pool.started, 1)
-        self.assertFalse(self.auto.lock.locked())
+        self.assertFalse(self.pool_state.lock.locked())
 
     def test_current_slot_is_an_idempotent_success(self):
         status, body = self.post("/api/use-slot", {"name": "a", "arn": US})
@@ -66,7 +66,7 @@ class UseSlotTests(ServerCase):
         patcher = mock.patch.object(server, "RUNNING_CHECK", return_value=BUSY)
         patcher.start()
         self.addCleanup(patcher.stop)
-        with mock.patch.object(self.auto, "_apply", wraps=self.auto._apply) as apply:
+        with mock.patch.object(self.pool_state, "_apply", wraps=self.pool_state._apply) as apply:
             status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
 
         self.assertEqual(status, 409)
@@ -77,10 +77,10 @@ class UseSlotTests(ServerCase):
         self.assertEqual((self.fake.email, self.fake.arn), ("a@example.com", US))
 
     def test_any_auth_error_rejects_the_whole_account(self):
-        data = auto_switch.load(self.tmp)
-        data["errors"][auto_switch.slot_key("b@example.com", US)] = {
+        data = pool_state.load(self.tmp)
+        data["errors"][pool_state.slot_key("b@example.com", US)] = {
             "kind": "auth", "text": "expired credential"}
-        auto_switch.save(data, self.tmp)
+        pool_state.save(data, self.tmp)
 
         status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
 
@@ -105,20 +105,20 @@ class UseSlotTests(ServerCase):
                 self.assertFalse(body["ok"])
         self.assertEqual(self.fake.used, [])
 
-    def test_held_auto_switch_lock_rejects_without_waiting(self):
-        self.auto.lock.acquire()
+    def test_held_pool_state_lock_rejects_without_waiting(self):
+        self.pool_state.lock.acquire()
         try:
             status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
         finally:
-            self.auto.lock.release()
+            self.pool_state.lock.release()
 
         self.assertEqual(status, 409)
         self.assertTrue(body["busy"])
-        self.assertEqual(body["msg"], auto_switch.SWITCH_BUSY)
+        self.assertEqual(body["msg"], pool_state.SWITCH_BUSY)
         self.assertEqual(self.fake.used, [])
 
     def test_apply_failure_does_not_refresh_pool(self):
-        with mock.patch.object(self.auto, "_apply", return_value=(False, "换号失败")):
+        with mock.patch.object(self.pool_state, "_apply", return_value=(False, "换号失败")):
             status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
 
         self.assertEqual(status, 200)

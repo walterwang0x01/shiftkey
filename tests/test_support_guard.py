@@ -14,12 +14,12 @@ import threading
 import unittest
 
 import _support
-import auto_switch
+import pool_state
 
 
 class BackgroundLeak(_support.TempCase):
     def test_background_thread_calls_real_notify(self):
-        thread = threading.Thread(target=lambda: auto_switch.notify("background leak"))
+        thread = threading.Thread(target=lambda: pool_state.notify("background leak"))
         thread.start()
         thread.join()
 

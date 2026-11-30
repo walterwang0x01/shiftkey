@@ -17,7 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
-import auto_switch
+import pool_state
 import crew_account
 import diagnose
 import export_import
@@ -85,35 +85,35 @@ LOGIN_FLOW = None
 
 
 # 账号池的额度、提醒和下一格（测试会直接替换成假的）
-AUTO = None
+POOL_STATE = None
 
 # 账号池里每个账号 × 每个区域的额度（测试会直接替换成假的）
 POOL = None
 
 
-def auto_instance():
-    global AUTO
-    if AUTO is None:
-        AUTO = auto_switch.AutoSwitch(store(), KIRO_CLI, PROFILE_PICKER)
-    elif AUTO.store is not store():
-        AUTO.store = store()
-    return AUTO
+def pool_state_instance():
+    global POOL_STATE
+    if POOL_STATE is None:
+        POOL_STATE = pool_state.PoolState(store(), KIRO_CLI, PROFILE_PICKER)
+    elif POOL_STATE.store is not store():
+        POOL_STATE.store = store()
+    return POOL_STATE
 
 
 def pool_instance():
     global POOL
     if POOL is None:
-        POOL = pool_credits.PoolCredits(store(), auto_instance())
+        POOL = pool_credits.PoolCredits(store(), pool_state_instance())
     else:
         if POOL.store is not store():
             POOL.store = store()
-        if POOL.auto is not auto_instance():
-            POOL.auto = auto_instance()
+        if POOL.pool_state is not pool_state_instance():
+            POOL.pool_state = pool_state_instance()
     return POOL
 
 
-def auto_view():
-    state = auto_instance().view()
+def pool_view():
+    state = pool_state_instance().view()
     state["pool_refreshing"] = pool_instance().lock.locked()
     return state
 
@@ -121,7 +121,7 @@ def auto_view():
 def diagnose_state():
     """运行只读一键自检；测试可以替换本函数以避开任何真实命令或连接。"""
     return diagnose.run(
-        store=store(), root=auto_instance().root or auto_switch.ROOT,
+        store=store(), root=pool_state_instance().root or pool_state.ROOT,
         cli_runner=store().kiro_cli, connector=diagnose.socket_connect,
         gateway_env=os.environ, gateway_opener=running_check._default_open)
 
@@ -170,8 +170,8 @@ def current_credits():
     if not out["email"] or not arn:
         out["reason"] = "kiro-cli 现在没有登录，或者没选 Kiro 区域"
         return out
-    data = auto_switch.load(auto_instance().root)
-    key = auto_switch.slot_key(out["email"], arn)
+    data = pool_state.load(pool_state_instance().root)
+    key = pool_state.slot_key(out["email"], arn)
     reading, error = data["readings"].get(key), data["errors"].get(key)
     if reading:
         out.update(available=True, used=reading.get("used"), limit=reading.get("limit"),
@@ -187,8 +187,8 @@ def current_credits():
 
 def expired_login_emails():
     """按账号池持久化的 ApiError.kind 找出登录过期邮箱，绝不根据中文文案猜测。"""
-    errors = auto_switch.load(auto_instance().root)["errors"]
-    return auto_switch.expired_login_emails(errors)
+    errors = pool_state.load(pool_state_instance().root)["errors"]
+    return pool_state.expired_login_emails(errors)
 
 
 def crew_account_state():
@@ -292,11 +292,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": False, "msg": "当前没有登录", "profiles": []})
             ok, msg, items = PROFILE_PICKER.list_profiles(KIRO_CLI)
             current = store().current_profile()["arn"]
-            readings = auto_switch.load(auto_instance().root)["readings"]
+            readings = pool_state.load(pool_state_instance().root)["readings"]
             for item in items:
                 item["active"] = bool(item.get("active")) or item.get("arn") == current
                 # 每个区域的额度：账号池里这个账号这一格的读数
-                item["credits"] = readings.get(auto_switch.slot_key(who["email"], item.get("arn")))
+                item["credits"] = readings.get(pool_state.slot_key(who["email"], item.get("arn")))
             return self._json(200, {"ok": ok, "msg": msg, "profiles": items, "current_arn": current})
         if self._route() == "/api/running":
             return self._json(200, running_state())
@@ -306,8 +306,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, current_credits())
         if self._route() == "/api/crew-account":
             return self._json(200, crew_account_state())
-        if self._route() == "/api/auto-switch":
-            return self._json(200, auto_view())
+        if self._route() == "/api/pool":
+            return self._json(200, pool_view())
         if self._route() == "/api/regions":
             current = store().current_for_display()
             return self._json(200, {"regions": list(regions.REGIONS),
@@ -410,8 +410,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "msg": "账号名不合法"})
             if not profile_picker.ARN_RE.match(arn):
                 return self._json(400, {"ok": False, "msg": "不认识这个区域"})
-            auto = auto_instance()
-            slot = next((s for s in auto.pool()
+            source = pool_state_instance()
+            slot = next((s for s in source.pool()
                          if s["name"] == name and s["arn"] == arn), None)
             if slot is None:
                 return self._json(400, {"ok": False, "msg": "这一格不在账号池里"})
@@ -420,8 +420,8 @@ class Handler(BaseHTTPRequestHandler):
             state = running_state()
             if state.get("busy"):
                 return self._json(409, busy_reply(state))
-            ok, msg = auto.use_slot(name, arn)
-            if not ok and msg == auto_switch.SWITCH_BUSY:
+            ok, msg = source.use_slot(name, arn)
+            if not ok and msg == pool_state.SWITCH_BUSY:
                 return self._json(409, {"ok": False, "busy": True, "msg": msg,
                                         "reason": msg, "sessions": []})
             if ok:

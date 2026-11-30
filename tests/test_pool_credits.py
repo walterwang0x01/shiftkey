@@ -10,7 +10,7 @@ from unittest import mock
 import _support
 from _support import EU_ARN, START_URL, US_ARN, ServerCase, TempCase, make_db, read_kv, whoami_text
 
-import auto_switch
+import pool_state
 import kiro_api
 import pool_credits
 import profile_picker
@@ -142,38 +142,38 @@ class PoolCase(TempCase):
                      token_text("OLD-B-ACCESS", "B-REFRESH", EXPIRED), devreg_text("CID-B"))
         self.api = FakeApi()
         self.notes = []
-        self.auto = auto_switch.AutoSwitch(self.store, "kiro-cli", None, root=self.tmp,
+        self.pool_state = pool_state.PoolState(self.store, "kiro-cli", None, root=self.tmp,
                                            clock=lambda: self.now, today="2026-11-25",
                                            notifier=self.notes.append)
-        self.pool = pool_credits.PoolCredits(self.store, self.auto, api=self.api,
+        self.pool = pool_credits.PoolCredits(self.store, self.pool_state, api=self.api,
                                              clock=lambda: self.now)
 
     def data(self):
-        return auto_switch.load(self.tmp)
+        return pool_state.load(self.tmp)
 
     def reading(self, email, arn):
-        return self.data()["readings"].get(auto_switch.slot_key(email, arn))
+        return self.data()["readings"].get(pool_state.slot_key(email, arn))
 
     def error(self, email, arn):
-        e = self.data()["errors"].get(auto_switch.slot_key(email, arn))
+        e = self.data()["errors"].get(pool_state.slot_key(email, arn))
         return e["text"] if e else ""
 
     def error_kind(self, email, arn):
-        e = self.data()["errors"].get(auto_switch.slot_key(email, arn))
+        e = self.data()["errors"].get(pool_state.slot_key(email, arn))
         return e.get("kind", "") if isinstance(e, dict) else ""
 
     def seed(self, email, arn, pct, seen_at):
         data = self.data()
-        data["readings"][auto_switch.slot_key(email, arn)] = {"used": pct * 100, "limit": 10000.0,
+        data["readings"][pool_state.slot_key(email, arn)] = {"used": pct * 100, "limit": 10000.0,
                                                                "percentage": pct, "seen_at": seen_at}
-        auto_switch.save(data, self.tmp)
+        pool_state.save(data, self.tmp)
 
 
 class NotifyGuardTests(TempCase):
     """默认 notifier 必须是「构造时再取」，否则测试换不掉真的 osascript。"""
 
     def test_default_notifier_is_resolved_at_construction_time(self):
-        auto = auto_switch.AutoSwitch(self.store, "kiro-cli", None, root=self.tmp)
+        auto = pool_state.PoolState(self.store, "kiro-cli", None, root=self.tmp)
         try:
             with self.assertRaises(AssertionError):
                 auto.notifier("额度提醒：测试")
@@ -194,7 +194,7 @@ class ReadTests(PoolCase):
         self.assertEqual(self.reading(B, EU_ARN)["percentage"], 97.5)
         self.assertEqual(self.data()["profiles"][B], [US_ARN, EU_ARN])
         self.assertEqual(self.data()["pool_refreshed"], NOW)
-        view = self.auto.view()
+        view = self.pool_state.view()
         cells = {(s["email"], s["arn"]): s for s in view["slots"]}
         self.assertEqual(len(cells), 4)
         self.assertTrue(cells[(A, EU_ARN)]["current"])
@@ -255,7 +255,7 @@ class ReadTests(PoolCase):
     def test_one_unreachable_region_keeps_what_we_knew(self):
         data = self.data()
         data["profiles"][B] = [US_ARN, EU_ARN]
-        auto_switch.save(data, self.tmp)
+        pool_state.save(data, self.tmp)
         self.api.fail_list[(B, "eu-central-1")] = kiro_api.ApiError("network", kiro_api.OFFLINE)
         self.pool.refresh_all()
         self.assertEqual(self.data()["profiles"][B], [US_ARN, EU_ARN])
@@ -264,7 +264,7 @@ class ReadTests(PoolCase):
     def test_nothing_listed_keeps_profiles_and_says_why(self):
         data = self.data()
         data["profiles"][B] = [US_ARN, EU_ARN]
-        auto_switch.save(data, self.tmp)
+        pool_state.save(data, self.tmp)
         for region in kiro_api.REGIONS:
             self.api.fail_list[(B, region)] = kiro_api.ApiError("network", kiro_api.OFFLINE)
         self.pool.refresh_all()
@@ -307,7 +307,7 @@ class ReadTests(PoolCase):
     def test_tokens_never_land_in_the_saved_state(self):
         self.api.refresh_fail["B-REFRESH"] = kiro_api.ApiError("auth", kiro_api.RELOGIN)
         self.pool.refresh_all()
-        with open(os.path.join(self.tmp, "autoswitch.json"), encoding="utf-8") as f:
+        with open(os.path.join(self.tmp, "pool.json"), encoding="utf-8") as f:
             text = f.read()
         for secret in ("LIVE-ACCESS", "NEW-A", "A-REFRESH", "B-REFRESH", "S-CID"):
             self.assertNotIn(secret, text)
@@ -438,13 +438,13 @@ class EndpointTests(ServerCase):
         return status, json.loads(raw)
 
     def seed(self, email, arn, reading=None, error=None):
-        data = auto_switch.load(self.tmp)
-        key = auto_switch.slot_key(email, arn)
+        data = pool_state.load(self.tmp)
+        key = pool_state.slot_key(email, arn)
         if reading:
             data["readings"][key] = reading
         if error:
             data["errors"][key] = {"at": NOW, "text": error}
-        auto_switch.save(data, self.tmp)
+        pool_state.save(data, self.tmp)
 
     def test_top_card_shows_the_current_cell_of_the_pool(self):
         self.seed(A, EU_ARN, {"used": 1000.0, "limit": 2000.0, "remaining": 1000.0, "percentage": 50.0,
@@ -493,7 +493,7 @@ class EndpointTests(ServerCase):
     def test_pool_view_has_refresh_state_and_cell_errors(self):
         self.seed(A, EU_ARN, error=kiro_api.OFFLINE)
         write_backup(self.root, "test.user", A, EU_ARN, token_text("a", "b", FRESH), devreg_text("c"))
-        _, body = self.get("/api/auto-switch")
+        _, body = self.get("/api/pool")
         self.assertIs(body["pool_refreshing"], False)
         cell = next(s for s in body["slots"] if s["arn"] == EU_ARN)
         self.assertEqual(cell["error"]["text"], kiro_api.OFFLINE)
@@ -504,9 +504,9 @@ class EndpointTests(ServerCase):
                    "resets": "2027-02-01", "plan": "KIRO PRO", "overage": "disabled",
                    "overage_used": 0.0, "seen_at": now}
         self.seed(A, EU_ARN, reading)
-        usage_history.record(self.tmp, auto_switch.slot_key(A, EU_ARN), reading, now)
+        usage_history.record(self.tmp, pool_state.slot_key(A, EU_ARN), reading, now)
         write_backup(self.root, "test.user", A, EU_ARN, token_text("a", "b", FRESH), devreg_text("c"))
-        status, body = self.get("/api/auto-switch")
+        status, body = self.get("/api/pool")
         self.assertEqual(status, 200)
         cell = next(s for s in body["slots"] if s["arn"] == EU_ARN)
         self.assertEqual(cell["prediction"]["status"], "insufficient")
@@ -519,7 +519,7 @@ class EndpointTests(ServerCase):
                    "overage_used": 100.0, "seen_at": NOW}
         self.seed(A, EU_ARN, reading)
         write_backup(self.root, "test.user", A, EU_ARN, token_text("a", "b", FRESH), devreg_text("c"))
-        status, body = self.get("/api/auto-switch")
+        status, body = self.get("/api/pool")
         self.assertEqual(status, 200)
         self.assertEqual(body["overage_total"], 4.0)
         cell = next(s for s in body["slots"] if s["arn"] == EU_ARN)

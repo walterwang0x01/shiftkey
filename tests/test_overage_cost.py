@@ -7,7 +7,7 @@ import unittest
 
 import _support
 
-import auto_switch
+import pool_state
 
 A = "test.user@example.com"
 US = "arn:aws:codewhisperer:us-east-1:123456789012:profile/AAAA"
@@ -37,7 +37,7 @@ class Case(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="shiftkey-overage-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.notes = []
-        self.auto = auto_switch.AutoSwitch(
+        self.pool_state = pool_state.PoolState(
             Store(), "kiro-cli", None, root=self.tmp,
             clock=lambda: 1_800_000_000, today="2027-01-10", notifier=self.notes.append)
 
@@ -49,15 +49,15 @@ class Case(unittest.TestCase):
             result["readings"][arn] = {"used": used, "limit": limit, "remaining": max(0.0, limit - used),
                                        "percentage": round(used / limit * 100, 2), "resets": resets,
                                        "plan": "KIRO PRO", "overage": "enabled", "overage_used": over}
-        return self.auto.record_pool([result])
+        return self.pool_state.record_pool([result])
 
     def test_amount_and_price_cover_normal_error_and_boundary_cases(self):
         good = {"used": 10153.01, "limit": 10000, "overage": "enabled", "overage_used": 153.01}
-        self.assertAlmostEqual(auto_switch.overage_amount(good), 153.01)
-        self.assertAlmostEqual(auto_switch.overage_cost(good), 6.1204)
-        self.assertEqual(auto_switch.overage_cost({"used": 101, "limit": 100, "overage": "disabled"}), 0)
-        self.assertEqual(auto_switch.overage_cost({"used": "bad", "limit": 100, "overage": "enabled"}), 0)
-        self.assertEqual(auto_switch.overage_cost({"used": 100, "limit": 100, "overage": "enabled"}), 0)
+        self.assertAlmostEqual(pool_state.overage_amount(good), 153.01)
+        self.assertAlmostEqual(pool_state.overage_cost(good), 6.1204)
+        self.assertEqual(pool_state.overage_cost({"used": 101, "limit": 100, "overage": "disabled"}), 0)
+        self.assertEqual(pool_state.overage_cost({"used": "bad", "limit": 100, "overage": "enabled"}), 0)
+        self.assertEqual(pool_state.overage_cost({"used": 100, "limit": 100, "overage": "enabled"}), 0)
 
     def test_alert_text_includes_amount_price_and_disclaimer(self):
         self.pool({US: (10153.01, 10000)})
@@ -75,13 +75,13 @@ class Case(unittest.TestCase):
         self.assertIn("$20.00", self.notes[2])
 
     def test_legacy_alert_without_step_does_not_duplicate(self):
-        key = auto_switch.slot_key(A, US)
-        data = auto_switch._blank()
-        data["alerts"][key] = {"resets": RESETS, "level": auto_switch.OVER}
-        auto_switch.save(data, self.tmp)
+        key = pool_state.slot_key(A, US)
+        data = pool_state._blank()
+        data["alerts"][key] = {"resets": RESETS, "level": pool_state.OVER}
+        pool_state.save(data, self.tmp)
         self.pool({US: (10153.01, 10000)})
         self.assertEqual(self.notes, [])
-        self.assertEqual(auto_switch.load(self.tmp)["alerts"][key]["overage_step"], 0)
+        self.assertEqual(pool_state.load(self.tmp)["alerts"][key]["overage_step"], 0)
 
     def test_new_period_can_alert_again(self):
         self.pool({US: (10153.01, 10000)}, resets="2027-02-01")
@@ -90,7 +90,7 @@ class Case(unittest.TestCase):
 
     def test_view_sums_current_overage_cells(self):
         self.pool({US: (10153.01, 10000), EU: (10250, 10000)})
-        view = self.auto.view()
+        view = self.pool_state.view()
         self.assertEqual(view["overage_total"], 16.12)
         cells = {s["arn"]: s for s in view["slots"]}
         self.assertEqual(cells[US]["overage_cost"], 6.12)

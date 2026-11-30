@@ -22,12 +22,12 @@ function readingSummary(reading, over) {
 }
 
 function ReminderLines(props) {
-  const { accounts, slots, auto, running, drift, onRelogin, onAttention } = props;
+  const { accounts, slots, poolView, running, drift, onRelogin, onAttention } = props;
   const items = [];
   const overCount = slots.filter((s) => s.level === "over").length;
   if (overCount) {
     items.push(h("div", { key: "overage", className: "kf-reminder warn", "data-testid": "overage-reminder" },
-      "超额 " + overCount + " 格 · 本月约 " + fmtUSD(auto && auto.overage_total) + "（估算）"));
+      "超额 " + overCount + " 格 · 本月约 " + fmtUSD(poolView && poolView.overage_total) + "（估算）"));
   }
 
   const expired = accounts.filter((a) => a.login_expired);
@@ -166,7 +166,7 @@ function poolCounts(slots) {
 }
 
 function PoolLine(props) {
-  const { auto, slots, today, poolBusy, onRefresh } = props;
+  const { poolView, slots, today, poolBusy, onRefresh } = props;
   const counts = poolCounts(slots);
   const seen = slots.filter((s) => s.reading);
   const left = seen.reduce((sum, s) => sum + remainingOf(s.reading), 0);
@@ -181,8 +181,8 @@ function PoolLine(props) {
     h("span", { "data-testid": "pool-counts" }, parts.join(" · ")),
     h("span", null, "合计剩 " + fmtN(left)),
     h("span", null, "今天 Kiro Crew 用了 " + usedToday),
-    h("span", null, auto && auto.pool_refreshed ? fmtClock(auto.pool_refreshed) + " 刷新" : "还没刷新"),
-    h(Btn, { disabled: !auto || poolBusy, onClick: onRefresh, "data-testid": "pool-refresh" },
+    h("span", null, poolView && poolView.pool_refreshed ? fmtClock(poolView.pool_refreshed) + " 刷新" : "还没刷新"),
+    h(Btn, { disabled: !poolView || poolBusy, onClick: onRefresh, "data-testid": "pool-refresh" },
       poolBusy ? "刷新中…" : "刷新"));
 }
 

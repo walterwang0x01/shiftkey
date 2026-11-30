@@ -1,6 +1,6 @@
 """账号池额度采样与用完预测；只保存数字，不保存令牌。
 
-历史文件和 autoswitch.json 共用调用方传入的配置根目录。写入采用同目录临时文件
+历史文件和 pool.json 共用调用方传入的配置根目录。写入采用同目录临时文件
 加 os.replace，避免读取额度时看到半截 JSON。
 """
 from __future__ import annotations
