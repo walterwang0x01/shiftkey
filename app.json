@@ -1,0 +1,59 @@
+{
+  "name": "kiro-account-switch",
+  "version": "1.11.1",
+  "displayName": "KiroFather",
+  "description": "在 Kiro Crew 侧边栏里备份和切换多个 Kiro 账号，点一下就切，不用每次重新登录。灵感来自 WorkDaddy，但用的是官方 App 机制而非调试后门：把每个账号的完整登录状态（系统钥匙串凭证 + CLI 本地认证数据 + 身份配置）整套备份，切换时整套写回。只在本机运行，账号数据不上传。",
+  "author": "walter",
+  "iconPath": "assets/icon.svg",
+  "tags": [
+    "account",
+    "switch",
+    "productivity"
+  ],
+  "highlights": [
+    "侧边栏一个入口，点开就是账号列表，当前登录的账号高亮标出",
+    "点「切换到它」免扫码换账号，切换后登录状态完整无损",
+    "备份、切换、删除全在网页上点，不用敲命令",
+    "只操作本机，账号数据不上传"
+  ],
+  "defaultEnabled": false,
+  "platform": {
+    "os": [
+      "macos"
+    ]
+  },
+  "notifications": {
+    "channels": [
+      {
+        "id": "quota",
+        "name": "额度提醒"
+      }
+    ]
+  },
+  "permissions": {
+    "api": [
+      "/apps/kiro-account-switch/api",
+      "/api/chat/slots",
+      "/api/status",
+      "/api/sessions/usage"
+    ]
+  },
+  "ui": {
+    "entry": "dist/index.mjs",
+    "loading": {
+      "layout": "rail"
+    },
+    "pages": [
+      {
+        "route": "/apps/kiro-account-switch",
+        "label": "KiroFather",
+        "iconUrl": "assets/icon.svg"
+      }
+    ]
+  },
+  "backend": {
+    "entryPoint": "backend/server.py",
+    "port": "auto",
+    "healthCheck": "/health"
+  }
+}
