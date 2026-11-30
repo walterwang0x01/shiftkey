@@ -3,7 +3,7 @@
 为什么要无痕：平时的浏览器里一般还登着你现在的公司账号，直接打开验证链接，批准的就是现在
 这个号，加不了别的号。无痕窗口不带平时的登录记录，可以换另一个账号登录。
 
-为什么不用 `open -na ... --args --incognito`：KiroFather 的后台跑在 Kiro Crew 的沙箱里，
+为什么不用 `open -na ... --args --incognito`：ShiftKey 的后台跑在 Kiro Crew 的沙箱里，
 macOS 会把沙箱里 `open --args` 带的参数整个丢掉（实测：沙箱里用 open 起计算器带的参数，
 进程里看不到）。Chrome 收不到 --incognito 和网址，只是把已经开着的 Chrome 叫到前面。
 所以改用 Chrome 自带的 AppleScript：make new window with properties {mode:"incognito"}。
@@ -38,7 +38,7 @@ on run argv
         set w to make new window with properties {mode:"incognito"}
         if mode of w is not "incognito" then
             close w
-            error "kirofather: not incognito"
+            error "shiftkey: not incognito"
         end if
         set URL of active tab of w to theUrl
         activate

@@ -164,12 +164,12 @@ function ImportModal(props) {
       : h(React.Fragment, null,
           h("p", null, "同名账号不覆盖，会被跳过。"),
           h(Field, { label: "选择导出文件" },
-            h("input", { type: "file", accept: ".kfex", className: "kf-file", onChange: onFile })),
+            h("input", { type: "file", accept: ".skex", className: "kf-file", onChange: onFile })),
           fileName
             ? h("div", { className: "kf-hint" }, fileName + (fileSize ? " · " + Math.round(fileSize / 1024) + " KB" : ""))
             : null,
           h(Field, { label: "或者填文件路径（备用）" },
-            h("input", { className: "kf-input", value: path, placeholder: "~/Downloads/kirofather-….kfex",
+            h("input", { className: "kf-input", value: path, placeholder: "~/Downloads/shiftkey-….skex",
               onChange: (e) => setPath(e.target.value) })),
           h(Field, { label: "密码" },
             h("input", { className: "kf-input", type: "password", value: password,

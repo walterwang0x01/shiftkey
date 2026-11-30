@@ -66,11 +66,11 @@ class PushTests(unittest.TestCase):
         self.env = {"KIROCREW_GATEWAY_ORIGIN": self.origin,
                     "KIROCREW_PROXY_SECRET": self.secret,
                     "KIROCREW_GATEWAY_ORIGIN_PROOF": proof,
-                    "KIROCREW_APP_NAME": "kiro-account-switch"}
+                    "KIROCREW_APP_NAME": "shiftkey"}
 
     def test_push_posts_title_body_key_and_url(self):
         gateway = FakeGateway()
-        ok, why = notify_push.push("KiroFather", "额度提醒：测试", "a@example.com|arn|near",
+        ok, why = notify_push.push("ShiftKey", "额度提醒：测试", "a@example.com|arn|near",
                                    env=self.env, opener=gateway)
         self.assertTrue(ok, why)
         request = gateway.requests[-1]
@@ -79,33 +79,33 @@ class PushTests(unittest.TestCase):
         self.assertIn("token=FAKE-TOKEN", request.full_url)
         body = json.loads(request.data.decode("utf-8"))
         self.assertEqual(body["channel"], notify_push.CHANNEL)
-        self.assertEqual(body["title"], "KiroFather")
+        self.assertEqual(body["title"], "ShiftKey")
         self.assertEqual(body["body"], "额度提醒：测试")
         self.assertEqual(body["key"], "a@example.com|arn|near")
         self.assertEqual(body["group_key"], body["key"])
-        self.assertEqual(body["url"], "/apps/kiro-account-switch")
+        self.assertEqual(body["url"], "/apps/shiftkey")
         self.assertTrue(body["url"].startswith("/") and not body["url"].startswith("//"))
 
     def test_failures_are_reported_without_raising(self):
         for status in (500, 403, 429):
             gateway = FakeGateway(push_statuses=(status,))
-            ok, why = notify_push.push("KiroFather", "x", "k", env=self.env, opener=gateway)
+            ok, why = notify_push.push("ShiftKey", "x", "k", env=self.env, opener=gateway)
             self.assertFalse(ok)
             self.assertIn(str(status), why)
         gateway = FakeGateway(token_status=401)
-        ok, why = notify_push.push("KiroFather", "x", "k", env=self.env, opener=gateway)
+        ok, why = notify_push.push("ShiftKey", "x", "k", env=self.env, opener=gateway)
         self.assertFalse(ok)
         self.assertIn("401", why)
-        self.assertFalse(notify_push.push("KiroFather", "x", "k", env={}, opener=gateway)[0])
+        self.assertFalse(notify_push.push("ShiftKey", "x", "k", env={}, opener=gateway)[0])
         bad_proof = dict(self.env, KIROCREW_GATEWAY_ORIGIN_PROOF="wrong")
-        ok, why = notify_push.push("KiroFather", "x", "k", env=bad_proof, opener=gateway)
+        ok, why = notify_push.push("ShiftKey", "x", "k", env=bad_proof, opener=gateway)
         self.assertFalse(ok)
         self.assertEqual(why, "网关地址校验不通过")
         self.assertEqual(gateway.pushes, 0, "校验不过时一个推送都不该发出去")
 
     def test_one_retry_after_401(self):
         gateway = FakeGateway(push_statuses=(401, 200))
-        ok, why = notify_push.push("KiroFather", "x", "k", env=self.env, opener=gateway)
+        ok, why = notify_push.push("ShiftKey", "x", "k", env=self.env, opener=gateway)
         self.assertTrue(ok, why)
         self.assertEqual(gateway.tokens, 2)
         self.assertEqual(gateway.pushes, 2)
@@ -142,7 +142,7 @@ class DeliveryTests(TempCase):
         self.assertEqual(self.notes, [])
         self.assertEqual(len(self.pushes), 1)
         title, body, key, url = self.pushes[0]
-        self.assertEqual(title, "KiroFather")
+        self.assertEqual(title, "ShiftKey")
         self.assertEqual(body, "额度提醒：「a」美国 us-east-1 已用 96.0%（96 / 100）")
         self.assertTrue(key.startswith(auto_switch.slot_key("a@example.com", US) + "|"), key)
         self.assertTrue(key.endswith("|" + auto_switch.NEAR), key)
@@ -174,7 +174,7 @@ class ManifestTests(unittest.TestCase):
         ids = [channel.get("id") for channel in channels]
         self.assertIn(notify_push.CHANNEL, ids)
         self.assertTrue(all(channel.get("name") for channel in channels), channels)
-        self.assertEqual(notify_push.APP_URL, "/apps/kiro-account-switch")
+        self.assertEqual(notify_push.APP_URL, "/apps/shiftkey")
         self.assertNotIn("//", notify_push.APP_URL)
 
 

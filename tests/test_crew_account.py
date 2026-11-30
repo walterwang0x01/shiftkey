@@ -32,7 +32,7 @@ def env(**over):
         "KIROCREW_PROXY_SECRET": SECRET,
         "KIROCREW_GATEWAY_ORIGIN_PROOF": hmac.new(
             SECRET.encode(), ORIGIN.encode(), hashlib.sha256).hexdigest(),
-        "KIROCREW_APP_NAME": "kiro-account-switch",
+        "KIROCREW_APP_NAME": "shiftkey",
     }
     base.update(over)
     return {k: v for k, v in base.items() if v is not None}
@@ -67,7 +67,7 @@ class FakeGateway:
     def __call__(self, request, timeout=10):
         if isinstance(request, urllib.request.Request):
             # 唯一允许的 POST 是换令牌
-            assert request.full_url.endswith("/api/apps/kiro-account-switch/token"), request.full_url
+            assert request.full_url.endswith("/api/apps/shiftkey/token"), request.full_url
             self.token_calls += 1
             if self.token_code != 200:
                 raise urllib.error.HTTPError(request.full_url, self.token_code, "err", None, None)

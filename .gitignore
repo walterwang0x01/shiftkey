@@ -1,5 +1,5 @@
 # 账号备份含登录令牌，绝不进仓库
-.kiro-switch/
+.shiftkey/
 accounts/
 *.hex
 *.secret

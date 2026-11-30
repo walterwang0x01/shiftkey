@@ -188,7 +188,7 @@ class EndpointTests(ServerCase):
         self.assertEqual(status, 400)
 
     def test_import_missing_file(self):
-        status, body = self.post("/api/import", {"password": "pw", "path": "/nope/x.kfex"})
+        status, body = self.post("/api/import", {"password": "pw", "path": "/nope/x.skex"})
         self.assertEqual(status, 400)
 
     # ---------- 选文件导入（file_b64）----------
@@ -207,10 +207,10 @@ class EndpointTests(ServerCase):
         os.makedirs(self.root)
 
         status, body = self.post("/api/import", {
-            "password": "pw-123", "file_b64": payload, "file_name": "backup.kfex"})
+            "password": "pw-123", "file_b64": payload, "file_name": "backup.skex"})
         self.assertEqual(status, 200, body)
         self.assertEqual(body["imported"], ["work"])
-        self.assertIn("backup.kfex", body["msg"])
+        self.assertIn("backup.skex", body["msg"])
         self.assertEqual(snapshot(self.root), before)
 
     def test_bad_base64_is_400_and_writes_nothing(self):
@@ -251,7 +251,7 @@ class EndpointTests(ServerCase):
         shutil.rmtree(self.root)
         os.makedirs(self.root)
         status, body = self.post("/api/import", {
-            "password": "pw-123", "file_b64": payload, "path": "/nope/x.kfex"})
+            "password": "pw-123", "file_b64": payload, "path": "/nope/x.skex"})
         self.assertEqual(status, 200, body)
         self.assertEqual(body["imported"], ["work"])
 

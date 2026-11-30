@@ -1,7 +1,7 @@
 {
-  "name": "kiro-account-switch",
+  "name": "shiftkey",
   "version": "1.11.1",
-  "displayName": "KiroFather",
+  "displayName": "ShiftKey",
   "description": "在 Kiro Crew 侧边栏里备份和切换多个 Kiro 账号，点一下就切，不用每次重新登录。灵感来自 WorkDaddy，但用的是官方 App 机制而非调试后门：把每个账号的完整登录状态（系统钥匙串凭证 + CLI 本地认证数据 + 身份配置）整套备份，切换时整套写回。只在本机运行，账号数据不上传。",
   "author": "walter",
   "iconPath": "assets/icon.svg",
@@ -32,7 +32,7 @@
   },
   "permissions": {
     "api": [
-      "/apps/kiro-account-switch/api",
+      "/apps/shiftkey/api",
       "/api/chat/slots",
       "/api/status",
       "/api/sessions/usage"
@@ -45,8 +45,8 @@
     },
     "pages": [
       {
-        "route": "/apps/kiro-account-switch",
-        "label": "KiroFather",
+        "route": "/apps/shiftkey",
+        "label": "ShiftKey",
         "iconUrl": "assets/icon.svg"
       }
     ]

@@ -64,7 +64,7 @@ class FakeGateway:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="kirofather-diagnose-")
+        self.tmp = tempfile.mkdtemp(prefix="shiftkey-diagnose-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         os.chmod(self.tmp, 0o700)
         self.store = FakeStore()

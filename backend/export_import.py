@@ -2,7 +2,7 @@
 
 文件格式（二进制）：
 
-    b"KIROFATHER1\\n" | 4 字节大端头长度 | 头部 JSON | 密文
+    b"SHIFTKEY1\\n" | 4 字节大端头长度 | 头部 JSON | 密文
 
 头部 JSON 记录 KDF 参数、随机 salt 和 nonce，作为 AAD 一起参与认证 —— 改一个
 字节就解不开。密码不写进文件，只用来派生密钥。
@@ -20,7 +20,7 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-MAGIC = b"KIROFATHER1\n"
+MAGIC = b"SHIFTKEY1\n"
 FILES = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json")
 
 KDF_N = 2 ** 15
@@ -31,7 +31,7 @@ SALT_BYTES = 16
 NONCE_BYTES = 12
 KEY_BYTES = 32
 
-EXPORT_SUFFIX = ".kfex"
+EXPORT_SUFFIX = ".skex"
 
 
 class ExportError(Exception):
@@ -69,7 +69,7 @@ def decrypt(blob, password):
     if not password:
         raise ExportError("密码不能为空")
     if not blob or not blob.startswith(MAGIC):
-        raise ExportError("这不是 KiroFather 的导出文件")
+        raise ExportError("这不是 ShiftKey 的导出文件")
     rest = blob[len(MAGIC):]
     if len(rest) < 4:
         raise ExportError("导出文件已损坏")
@@ -124,7 +124,7 @@ class ExportImport:
         directory = directory or default_export_dir()
         os.makedirs(directory, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock()))
-        base = os.path.join(directory, f"kirofather-{stamp}")
+        base = os.path.join(directory, f"shiftkey-{stamp}")
         path = base + EXPORT_SUFFIX
         n = 2
         while os.path.exists(path):     # 绝不覆盖已有文件

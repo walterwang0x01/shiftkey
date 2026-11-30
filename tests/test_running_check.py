@@ -22,7 +22,7 @@ def env(**over):
         "KIROCREW_PROXY_SECRET": SECRET,
         "KIROCREW_GATEWAY_ORIGIN_PROOF": hmac.new(
             SECRET.encode(), ORIGIN.encode(), hashlib.sha256).hexdigest(),
-        "KIROCREW_APP_NAME": "kiro-account-switch",
+        "KIROCREW_APP_NAME": "shiftkey",
     }
     base.update(over)
     return {k: v for k, v in base.items() if v is not None}

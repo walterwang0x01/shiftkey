@@ -201,7 +201,7 @@ function Page() {
           : null) : null,
       h("div", { className: "kf-foot" },
         h("div", null, "切换改的是 kiro-cli 的登录。Kiro Crew 跟着 kiro-cli 时也会一起换，上面的卡片能看到 Crew 现在用的是谁。"),
-        h("div", null, "备份在 ", h("code", null, "~/.kiro-switch/accounts/"), "，含登录令牌，请像密码一样保管。"))),
+        h("div", null, "备份在 ", h("code", null, "~/.shiftkey/accounts/"), "，含登录令牌，请像密码一样保管。"))),
 
     toast ? h("div", { className: "kf-toast" }, toast.text) : null,
     modal && modal.type === "login"

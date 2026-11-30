@@ -7,7 +7,7 @@
 _fetch_usage_bg）。
 
 不再读 `GET /api/kas-login`：Crew 0.14 起它只给仪表盘主人，App 一律 403（owner_only）。
-改登录的接口同样只认主人，KiroFather 一个都不碰。
+改登录的接口同样只认主人，ShiftKey 一个都不碰。
 
 读不到就返回 available=False，页面显示「—」，绝不猜。
 """

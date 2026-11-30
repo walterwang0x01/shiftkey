@@ -76,7 +76,7 @@ class OpenPrivateTests(unittest.TestCase):
         script = private_browser.OPEN_SCRIPT
         self.assertLess(script.index('if mode of w is not "incognito"'), script.index("set URL of"),
                         "不是无痕窗口时，要在打开网址之前就关掉")
-        self.reply = _support.Proc(1, "", "execution error: kirofather: not incognito (-2700)")
+        self.reply = _support.Proc(1, "", "execution error: shiftkey: not incognito (-2700)")
         ok, msg, window = self.open()
         self.assertFalse(ok)
         self.assertIsNone(window)

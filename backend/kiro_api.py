@@ -37,9 +37,8 @@ _HOSTS = {
 _SVC = "com.amazon.aws.codewhisperer.runtime.AmazonCodeWhispererService"
 _LIST = _SVC + ".ListAvailableProfiles"
 _USAGE = _SVC + ".GetUsageLimits"
-# 读额度的接口只认 Kiro / Amazon Q 的客户端标识
-_USER_AGENT = "AmazonQ-For-CLI/1.24.0 ua/2.0 os/macos lang/rust KiroFather"
-_OIDC_USER_AGENT = "Kiro-CLI"
+_USER_AGENT = "ShiftKey/1.0.0 (+https://github.com/walterwang0x01/shiftkey)"
+_OIDC_USER_AGENT = "ShiftKey/1.0.0 (+https://github.com/walterwang0x01/shiftkey)"
 _IDC_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$")
 _AUTH_400 = ("AccessDeniedException", "UnauthorizedException")
 

@@ -216,7 +216,7 @@ class ReloginFlowTests(FlowCase):
 
 class ErrorKindTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="kirofather-error-kind-")
+        self.tmp = tempfile.mkdtemp(prefix="shiftkey-error-kind-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.store = FakeStore()
         self.auto = auto_switch.AutoSwitch(

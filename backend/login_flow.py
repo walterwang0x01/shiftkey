@@ -1,6 +1,6 @@
 """登录新账号，不碰当前账号。
 
-给 kiro-cli 一个单独的 HOME（在 ~/.kiro-switch/staging/ 下面），在那里跑
+给 kiro-cli 一个单独的 HOME（在 ~/.shiftkey/staging/ 下面），在那里跑
 `kiro-cli login --use-device-flow`（带 --identity-provider/--region，不带 --license），
 登上并选好 Kiro 区域后，把那里的登录存成备份，再删掉单独目录。实测 kiro-cli 的登录
 只存在 $HOME/Library/Application Support/kiro-cli/data.sqlite3 里（钥匙串那两条是

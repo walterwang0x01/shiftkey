@@ -71,7 +71,7 @@ class DriveTests(unittest.TestCase):
     """真开伪终端，跑假的 kiro-cli。"""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="kirofather-pty-")
+        self.tmp = tempfile.mkdtemp(prefix="shiftkey-pty-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.result = os.path.join(self.tmp, "result")
 

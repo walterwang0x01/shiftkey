@@ -13,6 +13,7 @@ import subprocess
 
 SERVICE_TOKEN = "kirocli:odic:token"
 SERVICE_DEVREG = "kirocli:odic:device-registration"
+# Keep the existing keychain account name for compatibility with kiro-cli credentials.
 KEYCHAIN_ACCOUNT = "kiro-switch"
 
 SECURITY = "/usr/bin/security"

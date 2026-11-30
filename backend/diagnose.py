@@ -1,4 +1,4 @@
-"""KiroFather 一键自检：只读、独立限时，不碰钥匙串、不触发 macOS 权限弹窗。
+"""ShiftKey 一键自检：只读、独立限时，不碰钥匙串、不触发 macOS 权限弹窗。
 
 七项检查都在守护线程里并行跑。每项有自己的截止时间，另有 20 秒总截止时间；
 卡住的一项只会被标成「有问题」，不会拖住其他项。连接性检查只建立 TCP 连接，
@@ -29,9 +29,9 @@ NETWORK_LIMIT = 12.0
 CONNECTION_ATTEMPTS = 3
 CONNECTION_TIMEOUT = 5.0
 CREW_KEY_EXPIRED = (
-    "KiroFather 后台的钥匙过期了，Kiro Crew 升级后常见。"
-    "在终端跑 kirocrew app disable kiro-account-switch，"
-    "再跑 kirocrew app enable kiro-account-switch。"
+    "ShiftKey 后台的钥匙过期了，Kiro Crew 升级后常见。"
+    "在终端跑 kirocrew app disable shiftkey，"
+    "再跑 kirocrew app enable shiftkey。"
 )
 LOGIN_ADVICE = "在终端跑 kiro-cli login"
 RELOGIN_ADVICE = "在那一行用「重新登录」"
@@ -193,12 +193,12 @@ def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
     app = env.get("KIROCREW_APP_NAME") or running_check.DEFAULT_APP_NAME
     if not origin or not secret:
         return _item("crew", "Kiro Crew 网关", "problem", "没有网关地址或应用密钥",
-                     "确认 KiroFather 后台是由 Kiro Crew 启动的。")
+                     "确认 ShiftKey 后台是由 Kiro Crew 启动的。")
     expected = hmac.new(secret.encode("utf-8"), origin.encode("utf-8"),
                         hashlib.sha256).hexdigest()
     if not proof or not hmac.compare_digest(expected, proof):
         return _item("crew", "Kiro Crew 网关", "problem", "网关地址校验不通过",
-                     "确认 KiroFather 后台是由 Kiro Crew 启动的。")
+                     "确认 ShiftKey 后台是由 Kiro Crew 启动的。")
     try:
         token = running_check._exchange_token(origin, app, secret, opener, timeout)
         code, _ = running_check._get_json(origin, crew_account.USAGE_PATH, None,
@@ -209,7 +209,7 @@ def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
             return _item("crew", "Kiro Crew 网关", "problem", "网关拒绝了请求（401 或 403）",
                          CREW_KEY_EXPIRED)
         return _item("crew", "Kiro Crew 网关", "problem", reason,
-                     "确认 KiroFather 后台是由 Kiro Crew 启动的，过一会再自检。")
+                     "确认 ShiftKey 后台是由 Kiro Crew 启动的，过一会再自检。")
     except Exception:
         return _item("crew", "Kiro Crew 网关", "problem", "网关调用出错",
                      "过一会再自检；一直不行请重启 Kiro Crew。")
@@ -223,7 +223,7 @@ def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
 
 
 def check_permissions(root=None):
-    """只读取 ~/.kiro-switch 的目录与文件权限：目录 700、文件 600，不 chmod。"""
+    """只读取 ~/.shiftkey 的目录与文件权限：目录 700、文件 600，不 chmod。"""
     root = root or auto_switch.ROOT
     if not os.path.isdir(root):
         return _item("permissions", "配置目录权限", "problem", "配置目录不存在",
@@ -244,7 +244,7 @@ def check_permissions(root=None):
                 bad.append(f"文件 {name} 是 {oct(fmode)}")
     if bad:
         return _item("permissions", "配置目录权限", "problem", "、".join(bad[:6]),
-                     "把 ~/.kiro-switch 设为 700，里面的文件设为 600；自检不会替你修改。")
+                     "把 ~/.shiftkey 设为 700，里面的文件设为 600；自检不会替你修改。")
     return _item("permissions", "配置目录权限", "ok", "只有自己能读", "不用处理。")
 
 

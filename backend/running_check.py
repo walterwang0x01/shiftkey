@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_APP_NAME = "kiro-account-switch"
+DEFAULT_APP_NAME = "shiftkey"
 
 # 任一会话行命中这些就算忙
 BOOL_KEYS = (

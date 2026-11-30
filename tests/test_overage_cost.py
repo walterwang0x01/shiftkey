@@ -34,7 +34,7 @@ class Store:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="kirofather-overage-")
+        self.tmp = tempfile.mkdtemp(prefix="shiftkey-overage-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.notes = []
         self.auto = auto_switch.AutoSwitch(

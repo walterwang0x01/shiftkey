@@ -3,7 +3,7 @@
 把一个 Kiro 账号的完整登录状态整套备份/还原，实现免扫码切换。
 一个账号 = 系统钥匙串两条凭证 + data.sqlite3 的 auth_kv 表 + state 身份键。
 
-Kiro Crew 会把 /apps/kiro-account-switch/api/* 的请求代理到本进程（前缀已剥掉），
+Kiro Crew 会把 /apps/shiftkey/api/* 的请求代理到本进程（前缀已剥掉），
 所以这里看到的路径是从根开始的：/health, /api/list, /api/save ...
 仅监听本机回环地址。
 """
@@ -31,12 +31,12 @@ import running_check
 import usage
 
 PORT = int(os.environ.get("PORT", 9100))
-APP_NAME = os.environ.get("KIROCREW_APP_NAME", "kiro-account-switch")
+APP_NAME = os.environ.get("KIROCREW_APP_NAME", "shiftkey")
 
 HOME = os.path.expanduser("~")
 APP_SUPPORT = os.path.join(HOME, "Library", "Application Support", "kiro-cli")
 DB = os.path.join(APP_SUPPORT, "data.sqlite3")
-STORE = os.path.join(HOME, ".kiro-switch", "accounts")
+STORE = os.path.join(HOME, ".shiftkey", "accounts")
 
 # 选文件导入时解码后的上限
 MAX_IMPORT_BYTES = 2 * 1024 * 1024

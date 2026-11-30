@@ -4,7 +4,7 @@
 登录时，Crew 也会换过去，所以 Crew 有任务在跑时也不切。
 
 池子：每个已保存的账号 × 它能用的每个 Kiro 区域算一格，按账号列表的顺序排。
-每格的额度各算各的，存在 ~/.kiro-switch/autoswitch.json（只有数字，没有令牌）。
+每格的额度各算各的，存在 ~/.shiftkey/autoswitch.json（只有数字，没有令牌）。
 
 规则：
 1. 开关默认关。开着时每 10 分钟读一次当前那格的额度。
@@ -37,7 +37,7 @@ LOG_KEEP = 50
 OVERAGE_PRICE = 0.04
 OVERAGE_ALERT_STEP = 10.0
 
-ROOT = os.path.expanduser("~/.kiro-switch")
+ROOT = os.path.expanduser("~/.shiftkey")
 
 
 def _path(root=None):
@@ -231,7 +231,7 @@ def notify(text):
     """尽量弹一条系统通知，弹不出来就算了。"""
     try:
         subprocess.run(["osascript", "-e", "on run argv", "-e",
-                        'display notification (item 1 of argv) with title "KiroFather"',
+                        'display notification (item 1 of argv) with title "ShiftKey"',
                         "-e", "end run", text], capture_output=True, timeout=10)
     except Exception:
         pass
@@ -540,7 +540,7 @@ class AutoSwitch:
     def _push(self, key, body):
         """推一条通知；返回 (成功, 原因)。推送本身出错也算失败，不影响提醒。"""
         try:
-            ok, why = self.pusher("KiroFather", body, key, notify_push.APP_URL)
+            ok, why = self.pusher("ShiftKey", body, key, notify_push.APP_URL)
         except Exception:
             return False, "推送出错"
         return bool(ok), str(why or "")

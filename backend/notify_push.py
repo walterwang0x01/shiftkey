@@ -1,4 +1,4 @@
-"""把提醒推到 Kiro Crew 的通知中心，点开落到 KiroFather 自己的页面。
+"""把提醒推到 Kiro Crew 的通知中心，点开落到 ShiftKey 自己的页面。
 
 osascript 弹的通知归在「脚本编辑器」名下，点开只会新建一个空文稿，没法指定去哪。
 Kiro Crew 给 App 的通知接口不一样：带上 App 令牌 POST /api/notifications/push，
@@ -27,7 +27,7 @@ CHANNEL = "quota"
 
 # 自己装的 App，页面在 /apps/:name（见 kiro_crew/docs/apps.md）。
 # /apps/detail/:name 是应用库里的介绍页，只有说明、截图和版本号，点开看不到账号。
-APP_URL = "/apps/kiro-account-switch"
+APP_URL = "/apps/shiftkey"
 
 PUSH_PATH = "/api/notifications/push"
 

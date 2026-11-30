@@ -74,6 +74,14 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(ctx.exception.kind, "auth")
             self.assertEqual(ctx.exception.msg, kiro_api.RELOGIN)
 
+    def test_refresh_and_usage_requests_identify_as_shiftkey(self):
+        post = FakePost((200, {"accessToken": "NEW", "expiresIn": 3600}),
+                        (200, USAGE))
+        kiro_api.refresh("us-east-1", "C", "S", "R", post=post)
+        kiro_api.get_usage("ACCESS", US, post=post)
+        for _url, headers, _body in post.calls:
+            self.assertTrue(headers["User-Agent"].startswith("ShiftKey/"))
+
     def test_server_trouble_is_try_later(self):
         with self.assertRaises(kiro_api.ApiError) as ctx:
             kiro_api.refresh("us-east-1", "C", "S", "R", post=FakePost((503, "")))
@@ -91,7 +99,7 @@ class ListProfileTests(unittest.TestCase):
         headers = post.calls[0][1]
         self.assertEqual(headers["Authorization"], "Bearer ACCESS")
         self.assertTrue(headers["X-Amz-Target"].endswith(".ListAvailableProfiles"))
-        self.assertTrue(headers["User-Agent"].startswith("AmazonQ-For-CLI/"))
+        self.assertTrue(headers["User-Agent"].startswith("ShiftKey/"))
         self.assertEqual(us, [{"arn": US, "name": "KiroProfile-us-east-1", "region": "us-east-1"}])
         self.assertEqual(eu[0]["region"], "eu-central-1")
 

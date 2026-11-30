@@ -1,4 +1,4 @@
-// KiroFather 账号页 —— 黑白极简，无 npm 构建。
+// ShiftKey 账号页 —— 黑白极简，无 npm 构建。
 // 平台通过 window.__kirocrew_modules 注入 React 实例，这里只用 createElement，
 // 不碰 document.createElement / appendChild。颜色全部走主题变量。
 
@@ -7,7 +7,7 @@ const React = mods.react || mods.React;
 const h = React.createElement;
 const { useState, useEffect, useCallback, useRef } = React;
 
-const API = "/apps/kiro-account-switch/api";
+const API = "/apps/shiftkey/api";
 const RESTART_NOTICE = "已切换。Kiro Crew 跟着 kiro-cli 用同一个登录时不用重启：新开的对话用新号，开着的对话发下一条消息时换过去。";
 const CRON_NOTICE = "定时任务和工作流查不到，切换前请确认它们没在跑。";
 
