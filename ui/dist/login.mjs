@@ -12,6 +12,8 @@ function LoginModal(props) {
   const known = props.regions || [];
   const [choice, setChoice] = useState(known.indexOf(presetRegion) >= 0 ? presetRegion : (presetRegion ? "__custom" : (known[0] || "__custom")));
   const [custom, setCustom] = useState(known.indexOf(presetRegion) >= 0 ? "" : presetRegion);
+  const [link, setLink] = useState("");
+  const [saved, setSaved] = useState("");   // 本机记住的公司登录链接
   const [session, setSession] = useState(null);
   const [err, setErr] = useState("");
   const [working, setWorking] = useState(false);
@@ -26,6 +28,28 @@ function LoginModal(props) {
   const stop = () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
 
   useEffect(() => stop, []);
+
+  // 打开框时读本机记住的公司登录链接（只在登录新账号时）
+  useEffect(() => {
+    if (isRelogin) return;
+    api("/login/company-link").then((r) => {
+      if (!r || !r.start_url) return;
+      setLink(r.start_url);
+      setSaved(r.start_url);
+      if (r.region) {
+        if (known.indexOf(r.region) >= 0) setChoice(r.region);
+        else { setChoice("__custom"); setCustom(r.region); }
+      }
+    });
+  }, []);
+
+  const forgetLink = () => {
+    api("/login/company-link/forget", {}).then((r) => {
+      if (r && r.ok) { setLink(""); setSaved(""); }
+    });
+  };
+
+  const loginBody = () => ({ region: region, mode: mode, name: targetName, start_url: link.trim() });
 
   // 处理「开始登录」的结果。后台说已经有一次同样的登录在等确认、并把它带回来时，
   // 直接接着用那一次，不当成出错（多半是上一次点了「开始登录」还没回来，又点了一次）
@@ -43,7 +67,7 @@ function LoginModal(props) {
   const start = () => {
     setErr("");
     setWorking(true);
-    api("/login/start", { region: region, mode: mode, name: targetName })
+    api("/login/start", loginBody())
       .then((r) => took(r))
       .finally(() => setWorking(false));
   };
@@ -112,7 +136,7 @@ function LoginModal(props) {
         return;
       }
       stop();
-      api("/login/start", { region: region, mode: mode, name: targetName }).then((r) => {
+      api("/login/start", loginBody()).then((r) => {
         took(r, s);
         done();
       });
@@ -150,6 +174,17 @@ function LoginModal(props) {
       h("p", null, isRelogin
         ? "给「" + targetName + "」重新登录一次，名字和原来的 Kiro 区域都不变。不会影响你现在的账号和正在跑的对话。"
         : "不会影响你现在的账号和正在跑的对话。登上后存成一份备份，要用时再点「切换」。"),
+      isRelogin ? null : h(React.Fragment, null,
+        h(Field, { label: "公司登录链接（可不填）" },
+          h("input", { className: "kf-input", value: link, "data-testid": "login-company-link-input",
+            placeholder: "https://你的公司.awsapps.com/start/",
+            onChange: (e) => setLink(e.target.value) })),
+        h("div", { className: "kf-hint" },
+          "公司分的号才要填，每家公司不一样。不知道的话问管理员，或在登着公司号的电脑上运行 kiro-cli whoami，括号里那串就是。不填和以前一样。"),
+        saved
+          ? h("div", { className: "kf-rowstart" },
+              h(Btn, { quiet: true, "data-testid": "login-company-link-clear", onClick: forgetLink }, "清除记住的链接"))
+          : null),
       h(Field, { label: "登录区域" },
         h("select", { className: "kf-select", value: choice, onChange: (e) => setChoice(e.target.value) },
           known.map((r) => h("option", { key: r, value: r }, r)),
