@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import threading
 import time
@@ -11,7 +12,9 @@ import _support
 from _support import FakeKeychain, TempCase, read_kv, read_state, fake_cli
 
 import account_store
+import diagnose
 import keychain
+import server
 
 
 class SaveTests(TempCase):
@@ -667,6 +670,73 @@ class KeychainTests(unittest.TestCase):
         kc = FakeKeychain()
         self.assertFalse(keychain.write_secret(keychain.SERVICE_TOKEN, b"", kc))
         self.assertEqual(kc.writes, [])
+
+
+class PermissionTests(TempCase):
+    """数据目录和文件的权限：目录 0700、文件 0600。机器 umask 是多少都要成立。"""
+
+    FILES = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json")
+
+    def setUp(self):
+        super().setUp()
+        # 机器 umask 是 077 时，普通 open 建出来也是 0600，就抓不到「没按 0600 写」的问题
+        previous = os.umask(0o022)
+        self.addCleanup(os.umask, previous)
+
+    @staticmethod
+    def mode(path):
+        return stat.S_IMODE(os.stat(path).st_mode)
+
+    def assert_private_files(self, d):
+        self.assertEqual(self.mode(d), 0o700, d)
+        for name in self.FILES:
+            path = os.path.join(d, name)
+            self.assertEqual(self.mode(path), 0o600, name)
+
+    def test_prepare_data_dirs_makes_both_dirs_private(self):
+        root = os.path.join(self.tmp, "dot-dir")
+        store_dir = os.path.join(root, "accounts")
+        server.prepare_data_dirs(root, store_dir)
+        self.assertEqual(self.mode(root), 0o700)
+        self.assertEqual(self.mode(store_dir), 0o700)
+
+    def test_prepare_data_dirs_tightens_an_existing_loose_root(self):
+        root = os.path.join(self.tmp, "loose")
+        os.makedirs(root)
+        os.chmod(root, 0o755)
+        server.prepare_data_dirs(root, os.path.join(root, "accounts"))
+        self.assertEqual(self.mode(root), 0o700)
+
+    def test_saved_account_dir_and_files_are_private(self):
+        ok, msg = self.store.save_account("acct")
+        self.assertTrue(ok, msg)
+        self.assert_private_files(os.path.join(self.root, "acct"))
+
+    def test_account_saved_from_a_staged_home_is_private(self):
+        home = os.path.join(self.tmp, "staged-home")
+        db = self.store.staged_db_path(home)
+        os.makedirs(os.path.dirname(db))
+        _support.make_db(db)
+        ok, msg = self.store.save_from_home("fresh", home, _support.whoami_text(EMAIL, US_ARN))
+        self.assertTrue(ok, msg)
+        self.assert_private_files(os.path.join(self.root, "fresh"))
+
+    def test_last_switch_file_is_private(self):
+        self.assertTrue(self.store.save_account("acct")[0])
+        ok, msg = self.store.use_account("acct")
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.mode(self.store.last_switch_path()), 0o600)
+
+    def test_permission_check_passes_on_the_dirs_this_code_creates(self):
+        root = os.path.join(self.tmp, "dot-dir")
+        store_dir = os.path.join(root, "accounts")
+        server.prepare_data_dirs(root, store_dir)
+        store = account_store.AccountStore(
+            root=store_dir, db_path=self.db, cli_path="/fake/kiro-cli",
+            cli_runner=self.cli, keychain_runner=self.kc)
+        ok, msg = store.save_account("acct")
+        self.assertTrue(ok, msg)
+        self.assertEqual(diagnose.check_permissions(root)["status"], "ok")
 
 
 if __name__ == "__main__":

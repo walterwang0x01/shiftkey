@@ -154,6 +154,12 @@ def _replace_file(path, text):
         raise
 
 
+def ensure_private_dir(path):
+    """建好目录并确保只有自己能进：已经存在的目录也会改成 0700。"""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+
+
 class AccountStore:
     def __init__(self, root, db_path, cli_path, cli_runner=None,
                  keychain_runner=None, sql_runner=None, sqlite_bin="sqlite3", timeout=30):
@@ -502,8 +508,7 @@ class AccountStore:
 
     # ---------- 写 ----------
     def _write_hex(self, path, raw):
-        with open(path, "w", encoding="utf-8") as f:
-            f.write((raw or b"").hex())
+        _replace_file(path, (raw or b"").hex())
 
     def save_account(self, name, whoami_text=None):
         """把当前登录状态整套备份成 <name>。"""
@@ -531,8 +536,7 @@ class AccountStore:
         kv, st = self._db_rows()
         self._write_rows(d, kv, st)
 
-        with open(os.path.join(d, "whoami.json"), "w", encoding="utf-8") as f:
-            f.write(who.strip())
+        _replace_file(os.path.join(d, "whoami.json"), who.strip())
 
         info = parse_whoami(who)
         return True, f"已备份「{name}」（{info['email'] or '未知邮箱'}）"
@@ -595,12 +599,10 @@ class AccountStore:
         return kv, st
 
     def _write_rows(self, d, kv, st):
-        with open(os.path.join(d, "auth_kv.tsv"), "w", encoding="utf-8") as f:
-            for k, v in kv:
-                f.write(f"{k}\t{v}\n")
-        with open(os.path.join(d, "state.tsv"), "w", encoding="utf-8") as f:
-            for k, v in st:
-                f.write(f"{k}\thex:{v}\n")
+        _replace_file(os.path.join(d, "auth_kv.tsv"),
+                      "".join(f"{k}\t{v}\n" for k, v in kv))
+        _replace_file(os.path.join(d, "state.tsv"),
+                      "".join(f"{k}\thex:{v}\n" for k, v in st))
 
     # ---------- 登录那几行（给读额度用） ----------
     def login_rows(self, name=None):
@@ -697,8 +699,7 @@ class AccountStore:
         self._write_hex(os.path.join(d, "devreg.hex"),
                         bytes.fromhex(values.get(keychain.SERVICE_DEVREG, "")))
         self._write_rows(d, kv, st)
-        with open(os.path.join(d, "whoami.json"), "w", encoding="utf-8") as f:
-            f.write(whoami_text.strip())
+        _replace_file(os.path.join(d, "whoami.json"), whoami_text.strip())
         return True, f"已备份「{name}」（{info['email']}）"
 
     def replace_from_home(self, name, home, whoami_text, expected_email, expected_arn):
@@ -812,10 +813,9 @@ class AccountStore:
 
         info = parse_whoami(self._read_text(os.path.join(d, "whoami.json")))
         try:
-            with open(self.last_switch_path(), "w", encoding="utf-8") as f:
-                json.dump({"name": name, "email": info["email"], "region": info["region"],
-                           "start_url": info["startUrl"], "arn": profile["arn"]},
-                          f, ensure_ascii=False)
+            _replace_file(self.last_switch_path(), json.dumps(
+                {"name": name, "email": info["email"], "region": info["region"],
+                 "start_url": info["startUrl"], "arn": profile["arn"]}, ensure_ascii=False))
         except Exception:
             pass
         return True, f"已切换到「{name}」"
@@ -839,8 +839,7 @@ class AccountStore:
         if last.get("name") == old:
             last["name"] = new
             try:
-                with open(self.last_switch_path(), "w", encoding="utf-8") as f:
-                    json.dump(last, f, ensure_ascii=False)
+                _replace_file(self.last_switch_path(), json.dumps(last, ensure_ascii=False))
             except Exception:
                 pass
         return True, f"已改名为「{new}」"

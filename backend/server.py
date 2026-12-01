@@ -506,8 +506,14 @@ def make_server(host="127.0.0.1", port=PORT):
     return Server((host, port), Handler)
 
 
+def prepare_data_dirs(root, store_dir):
+    """把数据目录建好并收紧权限：已经是 755 的老目录，启动一次也会变成 700。"""
+    account_store.ensure_private_dir(root)
+    account_store.ensure_private_dir(store_dir)
+
+
 if __name__ == "__main__":
-    os.makedirs(STORE, exist_ok=True)
+    prepare_data_dirs(pool_state.ROOT, STORE)
     store().recover_relogin_leftovers()
     # 一启动就在后台先查好当前账号：whoami 要联网，慢的时候要 20 秒，别让第一次打开页面干等
     threading.Thread(target=store().current_for_display, daemon=True).start()
