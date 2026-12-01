@@ -28,6 +28,12 @@ allow this before you use it. You use it at your own risk.
 - `kiro-cli`
 - Google Chrome
 
+"Log in a new account" has an optional company sign-in link. If your company
+gave you the account (IAM Identity Center), fill in the link, for example
+`https://your-company.awsapps.com/start/`, and its region. ShiftKey remembers
+them on this Mac (`~/.shiftkey/login.json`). You can clear them in the same
+box. For a personal account (AWS Builder ID), leave the link empty.
+
 "Log in a new account" and "Log in again" open a Chrome incognito window. The
 first time, macOS asks whether Kiro Crew may control Chrome. Choose OK. The
 interface is currently Chinese only. Kiro Crew runs the backend with its own
@@ -37,7 +43,7 @@ to be installed.
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.0.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.0.2
 kirocrew app enable shiftkey
 ```
 
@@ -57,6 +63,8 @@ kirocrew app update shiftkey
 
 - Backups live in `~/.shiftkey` (directory mode 700, files mode 600). They
   contain login credentials. Treat them like a password.
+- `~/.shiftkey/login.json` holds the company sign-in link and region you
+  entered. It is not a password.
 - Export files are encrypted with the password you set. Do not send them to
   anyone, and do not commit them to git.
 - ShiftKey reads and writes the local database of `kiro-cli`,
@@ -133,6 +141,11 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 - `kiro-cli`
 - Google Chrome
 
+「登录新账号」里有一个可不填的「公司登录链接」。公司分给你的号（IAM Identity
+Center）要填，比如 `https://your-company.awsapps.com/start/`，再选它的区域。
+ShiftKey 在这台 Mac 上记住它们（`~/.shiftkey/login.json`），在同一个框里可以清除。
+个人号（AWS Builder ID）留空。
+
 「登录新账号」和「重新登录」会打开 Chrome 无痕窗口。第一次 macOS 会问要不要让
 Kiro Crew 控制 Chrome，要点「好」。界面目前只有中文。后台由 Kiro Crew 用它自带
 的 Python 运行，里面已经有 `cryptography` 包，不用另外安装。
@@ -140,7 +153,7 @@ Kiro Crew 控制 Chrome，要点「好」。界面目前只有中文。后台由
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.0.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.0.2
 kirocrew app enable shiftkey
 ```
 
@@ -159,6 +172,7 @@ kirocrew app update shiftkey
 
 - 备份在 `~/.shiftkey`（目录权限 700，文件权限 600）。里面有登录凭证，要和密码
   一样保管。
+- `~/.shiftkey/login.json` 存的是你填的公司登录链接和区域，不是密码。
 - 导出文件用你设的密码加密。不要发给别人，也不要提交到 git。
 - ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
   `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro
