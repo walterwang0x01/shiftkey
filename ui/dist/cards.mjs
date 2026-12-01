@@ -1,7 +1,7 @@
 import { h, Btn } from "./core.mjs";
 import {
   fmtN, fmtSeen, fmtClock, fmtPct, fmtUSD, remainingOf,
-  regionText, regionShort, planText, predictionText,
+  regionText, regionShort, planText, predictionText, isNoKiro,
 } from "./format.mjs";
 
 function shortDate(value) {
@@ -106,7 +106,10 @@ function CurrentCard(props) {
 function NextCard(props) {
   const { next, busy, onSwitch } = props;
   const r = next && next.reading;
-  return h("section", { className: "kf-card kf-next", "data-testid": "next-card" },
+  const level = (next && next.level) || "";
+  const percentage = Number((r && r.percentage) || 0);
+  return h("section", { className: "kf-card kf-next" + (level ? " level-" + level : ""),
+      "data-testid": "next-card" },
     h("div", { className: "kf-card-label" }, "下一个",
       next ? h("span", { className: "kf-badge" }, next.name) : null,
       next ? h("span", { className: "kf-badge" }, regionShort(next)) : null),
@@ -116,6 +119,11 @@ function NextCard(props) {
             h("div", { className: "kf-big", "data-testid": "next-remaining" },
               "剩 ", fmtN(remainingOf(r)), h("small", null, " / " + (r ? fmtN(r.limit) : "—"))),
             h(Btn, { disabled: busy, onClick: () => onSwitch(next), "data-testid": "next-switch" }, "切过去")),
+          r ? h("div", { className: "kf-bar", role: "progressbar", "data-testid": "next-bar",
+              "aria-label": "额度已用 " + fmtPct(percentage),
+              "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.min(100, Math.round(percentage)) },
+            h("div", { className: "kf-bar-fill",
+              style: { width: Math.min(100, Math.max(0, percentage)) + "%" } })) : null,
           readingSummary(r) ? h("div", { className: "kf-fine", "data-testid": "next-meta" },
             readingSummary(r)) : null)
       : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, "没有可用的格"));
@@ -148,9 +156,11 @@ function CrewLine(props) {
 }
 
 function poolCounts(slots) {
-  const counts = { usable: 0, near: 0, usedUp: 0, over: 0, unread: 0 };
+  const counts = { usable: 0, near: 0, usedUp: 0, over: 0, unread: 0, noKiro: 0 };
   for (const slot of slots || []) {
-    if (!slot.reading) {
+    if (isNoKiro(slot)) {
+      counts.noKiro += 1;
+    } else if (!slot.reading) {
       counts.unread += 1;
     } else if (slot.level === "near") {
       counts.near += 1;
@@ -176,6 +186,7 @@ function PoolLine(props) {
   if (counts.near) parts.push("快满 " + counts.near);
   if (counts.usedUp) parts.push("已用完 " + counts.usedUp);
   if (counts.over) parts.push("超额 " + counts.over);
+  if (counts.noKiro) parts.push("没开通 " + counts.noKiro);
   if (counts.unread) parts.push("还没读到 " + counts.unread);
   return h("div", { className: "kf-pool-line", "data-testid": "pool-summary" },
     h("span", { "data-testid": "pool-counts" }, parts.join(" · ")),

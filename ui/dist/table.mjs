@@ -1,7 +1,7 @@
 import { React, h, useState, Btn } from "./core.mjs";
 import {
   fmtN, fmtSeen, fmtClock, fmtPct, fmtUSD, remainingOf,
-  regionShort, planText, slotFor, predictionText,
+  regionShort, planText, slotFor, predictionText, isNoKiro,
 } from "./format.mjs";
 import { PoolLine } from "./cards.mjs";
 
@@ -34,6 +34,10 @@ function SlotCell(props) {
   } else if (!slot) {
     text = "没开";
     title = "这个账号没开这个区域";
+    blocked = true;
+  } else if (isNoKiro(slot)) {
+    text = "没开通 Kiro";
+    title = "Kiro 说这个账号现在没开通 Kiro，切过去也用不了。去 Kiro 网站看看订阅。";
     blocked = true;
   } else if (account.login_expired) {
     text = oldReadingText(slot);
@@ -111,7 +115,7 @@ function ExpandedDetails(props) {
                     cost > 0 ? h("div", { className: "kf-credit-over" },
                       "超额约 " + fmtUSD(cost) + "（估算，以账单为准）") : null,
                     r.seen_at ? h("div", { className: "kf-fine" }, "读取时间 " + fmtSeen(r.seen_at)) : null)
-                : h("div", null, "还没读到"),
+                : h("div", null, isNoKiro(slot) ? "没开通 Kiro" : "还没读到"),
               forecast ? h("div", { className: "kf-fine", "data-testid": "slot-prediction" }, forecast) : null,
               prediction && typeof prediction.used_24h === "number"
                 ? h("div", { className: "kf-fine", "data-testid": "slot-usage-24h" },

@@ -29,6 +29,7 @@ MARGIN = 300            # 访问令牌还剩不到 5 分钟就当它过期了
 TOKEN_KEY = keychain.SERVICE_TOKEN
 DEVREG_KEY = keychain.SERVICE_DEVREG
 NO_KIRO = "这个账号没开通 Kiro，没有能用的区域"
+NO_KIRO_KIND = "no_kiro"
 
 _TIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)?$")
 
@@ -213,7 +214,7 @@ class PoolCredits:
             arns = self._profiles(access, known)
         out["profiles"] = arns
         if not arns:
-            self._fail(out, known, NO_KIRO)
+            self._fail(out, known, ErrorText(NO_KIRO, NO_KIRO_KIND))
             return
         for arn in arns:
             try:

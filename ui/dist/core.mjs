@@ -259,9 +259,9 @@ button.kf-grid-cell:hover:not([disabled]){background:var(--chip,#f5f5f5)}
 button.kf-grid-cell[disabled]{opacity:.45;cursor:not-allowed}
 .kf-grid-cell.blocked{color:var(--text-muted,#737373);background:var(--chip,#f5f5f5)}
 .kf-now.level-near .kf-big{color:var(--warn,#d97706)}
-.kf-now.level-near .kf-bar-fill{background:var(--warn,#d97706)}
+.kf-now.level-near .kf-bar-fill,.kf-next.level-near .kf-bar-fill{background:var(--warn,#d97706)}
 .kf-now.level-full .kf-big,.kf-now.level-over .kf-big{color:var(--danger,#dc2626)}
-.kf-now.level-full .kf-bar-fill,.kf-now.level-over .kf-bar-fill{background:var(--danger,#dc2626)}
+.kf-now.level-full .kf-bar-fill,.kf-now.level-over .kf-bar-fill,.kf-next.level-full .kf-bar-fill,.kf-next.level-over .kf-bar-fill{background:var(--danger,#dc2626)}
 .kf-grid-cell.level-near .kf-cell-text{color:var(--warn,#d97706)}
 .kf-grid-cell.level-full .kf-cell-text,.kf-grid-cell.level-over .kf-cell-text{color:var(--danger,#dc2626)}
 .kf-cell-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

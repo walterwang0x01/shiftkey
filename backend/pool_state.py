@@ -103,7 +103,7 @@ def is_full(reading, today=None, threshold=THRESHOLD):
 
 
 def next_slot(slots, current, readings, errors=None, tried=None, today=None):
-    """从当前格之后按池子顺序找下一格，环绕后跳过已试过、已满和登录过期的格。"""
+    """从当前格之后按池子顺序找下一格，环绕后跳过已试过、已满、没开通 Kiro 和登录过期的格。"""
     keys = [slot_key(s["email"], s["arn"]) for s in slots]
     at = keys.index(current) if current in keys else -1
     tried = tried or set()
@@ -112,6 +112,9 @@ def next_slot(slots, current, readings, errors=None, tried=None, today=None):
         slot = slots[(at + i) % len(slots)] if slots else None
         key = slot_key(slot["email"], slot["arn"]) if slot else ""
         if not slot or key in tried or slot["email"].lower() in expired:
+            continue
+        err = (errors or {}).get(key)
+        if isinstance(err, dict) and err.get("kind") == "no_kiro":
             continue
         if is_full((readings or {}).get(key), today):
             continue

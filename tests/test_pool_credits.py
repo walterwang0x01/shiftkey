@@ -284,6 +284,13 @@ class ReadTests(PoolCase):
         self.pool.refresh_all()
         self.assertEqual(self.error(B, US_ARN), pool_credits.NO_KIRO)
         self.assertEqual(self.data()["profiles"][B], [])
+        self.assertEqual(self.error_kind(B, US_ARN), "no_kiro")
+
+    def test_other_errors_are_not_marked_no_kiro(self):
+        for region in kiro_api.REGIONS:
+            self.api.fail_list[(B, region)] = kiro_api.ApiError("network", kiro_api.OFFLINE)
+        self.pool.refresh_all()
+        self.assertNotEqual(self.error_kind(B, US_ARN), "no_kiro")
 
     def test_one_failing_cell_does_not_hide_the_others(self):
         self.api.fail_usage[(B, EU_ARN)] = kiro_api.ApiError("other", "读额度被拒绝（HTTP 403）")
