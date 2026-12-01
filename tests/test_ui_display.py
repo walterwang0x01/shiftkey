@@ -24,6 +24,9 @@ class DisplayProbeTests(unittest.TestCase):
     def test_credit_numbers_are_rounded_to_whole_units(self):
         self.probe("number")
 
+    def test_pool_view_is_ready_only_with_a_slots_array(self):
+        self.probe("ready")
+
 
 if __name__ == "__main__":
     unittest.main()

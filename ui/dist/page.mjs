@@ -7,7 +7,7 @@ import {
   RegionModal, ExportModal, ImportModal, TextModal, ConfirmModal,
 } from "./modals.mjs";
 import { DiagnoseModal } from "./diagnose.mjs";
-import { regionShort, slotWarning } from "./format.mjs";
+import { regionShort, slotWarning, poolReady } from "./format.mjs";
 import { ReminderLines, CurrentCard, NextCard, CrewLine } from "./cards.mjs";
 import { AccountTable } from "./table.mjs";
 
@@ -43,7 +43,7 @@ function Page() {
   const loadCrew = useCallback(() => api("/crew-account").then((r) =>
     setCrew(r && typeof r.available === "boolean" ? r : null)), []);
   const reloadPoolView = useCallback(() => api("/pool").then((r) =>
-    setPoolView(r && Array.isArray(r.slots) ? r : null)), []);
+    setPoolView(poolReady(r) ? r : null)), []);
 
   useEffect(() => {
     refresh();
@@ -65,7 +65,7 @@ function Page() {
     if (!poolBusy) return undefined;
     const t = setInterval(() => {
       api("/pool").then((r) => {
-        if (r && Array.isArray(r.slots)) setPoolView(r);
+        if (poolReady(r)) setPoolView(r);
         if (r && r.pool_refreshing === false) loadCredits();
       });
     }, 2000);

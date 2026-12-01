@@ -102,7 +102,13 @@ function slotWarning(slot) {
   return "";
 }
 
+// 后台账号池的数据到了没有：回包里带 slots 数组就算到了。
+function poolReady(r) {
+  return !!r && Array.isArray(r.slots);
+}
+
 export {
   fmtN, fmtSeen, fmtClock, fmtPct, fmtUSD, fmtForecastTime, remainingOf,
   regionKey, regionText, regionShort, planText, slotFor, predictionText, slotWarning,
+  poolReady,
 };

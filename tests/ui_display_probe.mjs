@@ -16,7 +16,7 @@ const dist = new URL("../ui/dist/", import.meta.url);
 const { poolCounts } = await import(new URL("cards.mjs", dist));
 const { SlotCell } = await import(new URL("table.mjs", dist));
 const { h } = await import(new URL("core.mjs", dist));
-const { fmtN } = await import(new URL("format.mjs", dist));
+const { fmtN, poolReady } = await import(new URL("format.mjs", dist));
 
 function text(node) {
   if (node === null || node === undefined) return "";
@@ -79,6 +79,15 @@ switch (process.argv[2]) {
   case "number": {
     assert.equal(fmtN(9830.59), "9,831");
     assert.equal(fmtN(169.41), "169");
+    break;
+  }
+  case "ready": {
+    assert.equal(poolReady({ slots: [] }), true, "带 slots 数组算到了");
+    assert.equal(poolReady({ slots: [{ name: "test.user" }] }), true, "没有 enabled 也要算到了");
+    assert.equal(poolReady(null), false, "null 不算");
+    assert.equal(poolReady({}), false, "空对象不算");
+    assert.equal(poolReady({ enabled: true }), false, "只有 enabled 不算");
+    assert.equal(poolReady({ slots: "x" }), false, "slots 不是数组不算");
     break;
   }
   default:
