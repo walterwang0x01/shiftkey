@@ -22,6 +22,7 @@ import crew_account
 import diagnose
 import export_import
 import login_flow
+import login_settings
 import pool_credits
 import private_browser
 import profile_picker
@@ -314,6 +315,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "current": current.get("region", "")})
         if self._route() == "/api/diagnose":
             return self._json(200, diagnose_state())
+        if self._route() == "/api/login/company-link":
+            return self._json(200, dict(login_settings.load(), ok=True))
         if self._route() == "/api/login/status":
             sid = ""
             if "?" in self.path:
@@ -363,12 +366,34 @@ class Handler(BaseHTTPRequestHandler):
             if raw_region and not region:
                 return self._json(400, {"ok": False, "msg": "区域名不像区域，例如 us-east-1"})
             # 登录新账号在单独的 HOME 里做，不影响正在跑的任务，所以不做运行检查
-            current = store().current_for_display()
-            start_url = str(data.get("start_url", "") or "").strip() or current.get("startUrl", "")
+            typed = ""
+            if mode == "add":
+                typed = data.get("start_url", "")
+                typed = typed.strip() if isinstance(typed, str) else typed
+            if typed:
+                # 填了公司登录链接：先校验，不合格不启动、不记住
+                start_url, bad = login_settings.normalize(typed)
+                if bad:
+                    return self._json(400, {"ok": False, "msg": bad})
+            else:
+                current = store().current_for_display()
+                start_url = current.get("startUrl", "")
             ok, msg, session = login_flow_instance().start(
                 region=region, start_url=start_url, mode=mode, name=name)
+            if ok and typed:
+                try:
+                    login_settings.save(start_url, region)
+                except OSError:
+                    pass
             return self._json(200 if ok else 400,
                               {"ok": ok, "msg": msg, "session": session})
+
+        if self._route() == "/api/login/company-link/forget":
+            try:
+                login_settings.forget()
+            except OSError:
+                return self._json(500, {"ok": False, "msg": "没能清除"})
+            return self._json(200, {"ok": True})
 
         if self._route() == "/api/login/open-private":
             # 只打开这个登录流程自己的验证链接，不接受页面传来的网址
