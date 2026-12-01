@@ -57,12 +57,29 @@ kirocrew app update shiftkey
   contain login credentials. Treat them like a password.
 - Export files are encrypted with the password you set. Do not send them to
   anyone, and do not commit them to git.
-- ShiftKey reads and writes two keychain items that belong to `kiro-cli`:
-  `kirocli:odic:token` and `kirocli:odic:device-registration`.
+- ShiftKey reads and writes the local database of `kiro-cli`,
+  `~/Library/Application Support/kiro-cli/data.sqlite3` (the login tokens and the
+  selected Kiro region), with the system `sqlite3` command. Current `kiro-cli`
+  versions keep the login there.
+- It also reads and writes two keychain items that older `kiro-cli` versions
+  used: `kirocli:odic:token` and `kirocli:odic:device-registration`.
 - It connects to `management.us-east-1.kiro.dev` and
   `management.eu-central-1.kiro.dev` to read the regions and credits of an
   account, and to `oidc.<region>.amazonaws.com` to refresh the login stored by
-  `kiro-cli`. Requests identify the client as ShiftKey.
+  `kiro-cli`. Requests identify the client as ShiftKey. It sends no model
+  requests.
+- "Log in a new account" and "Log in again" run `kiro-cli login`, which goes
+  online by itself, and open the AWS sign-in page it gives in a Chrome incognito
+  window. Only `*.awsapps.com` and `device.sso.<region>.amazonaws.com` pages are
+  opened.
+- The self-check opens TCP connections to port 443 of the `management` and
+  `oidc` hosts above. It sends no data.
+- It calls the local Kiro Crew gateway: `/api/apps/shiftkey/token`,
+  `/api/chat/slots`, `/api/status`, `/api/sessions/usage` and
+  `/api/notifications/push`.
+- It runs these local commands: `kiro-cli`, `/usr/bin/security`, `sqlite3` and
+  `osascript` (to open and close the Chrome window and to show system
+  notifications).
 
 ## One switching tool per machine
 
@@ -139,12 +156,24 @@ kirocrew app update shiftkey
 - 备份在 `~/.shiftkey`（目录权限 700，文件权限 600）。里面有登录凭证，要和密码
   一样保管。
 - 导出文件用你设的密码加密。不要发给别人，也不要提交到 git。
-- ShiftKey 会读写钥匙串里 `kiro-cli` 的两条记录：`kirocli:odic:token` 和
+- ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
+  `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro
+  区域）。现在的 `kiro-cli` 把登录存在这里。
+- 它也会读写钥匙串里旧版 `kiro-cli` 用过的两条记录：`kirocli:odic:token` 和
   `kirocli:odic:device-registration`。
 - 它会联网访问 `management.us-east-1.kiro.dev` 和
   `management.eu-central-1.kiro.dev`（读账号能用的区域和额度），以及
   `oidc.<区域>.amazonaws.com`（用 `kiro-cli` 存的登录续期）。请求里的客户端标识
-  写的是 ShiftKey。
+  写的是 ShiftKey。它不发任何模型请求。
+- 「登录新账号」和「重新登录」会运行 `kiro-cli login`（它自己也会联网），并在
+  Chrome 无痕窗口里打开它给出的 AWS 登录页。只打开 `*.awsapps.com` 和
+  `device.sso.<区域>.amazonaws.com` 的页面。
+- 自检会对上面 `management` 和 `oidc` 这几个主机的 443 端口建 TCP 连接，不发送
+  任何数据。
+- 它会访问本机的 Kiro Crew 网关：`/api/apps/shiftkey/token`、`/api/chat/slots`、
+  `/api/status`、`/api/sessions/usage` 和 `/api/notifications/push`。
+- 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`sqlite3` 和
+  `osascript`（开关 Chrome 窗口、弹系统通知）。
 
 ## 一台电脑只用一个切换工具
 
