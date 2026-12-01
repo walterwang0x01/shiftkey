@@ -30,7 +30,9 @@ allow this before you use it. You use it at your own risk.
 
 "Log in a new account" and "Log in again" open a Chrome incognito window. The
 first time, macOS asks whether Kiro Crew may control Chrome. Choose OK. The
-interface is currently Chinese only.
+interface is currently Chinese only. Kiro Crew runs the backend with its own
+Python, which already includes the `cryptography` package. Nothing else needs
+to be installed.
 
 ## Install
 
@@ -88,10 +90,11 @@ same `kiro-cli` login.
 
 ## Development
 
-Run the tests with Python 3 from the standard library only:
+The tests need the `cryptography` package, which encrypts export files. The
+Python that ships with Kiro Crew includes it. On a Mac with Apple silicon:
 
 ```
-python3 -s -m unittest discover -s tests
+/Applications/KiroCrew.app/Contents/Resources/backend-dist/kirocrew-backend-arm64/bin/python3 -s -m unittest discover -s tests
 ```
 
 Check the page sources:
@@ -131,7 +134,8 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 - Google Chrome
 
 「登录新账号」和「重新登录」会打开 Chrome 无痕窗口。第一次 macOS 会问要不要让
-Kiro Crew 控制 Chrome，要点「好」。界面目前只有中文。
+Kiro Crew 控制 Chrome，要点「好」。界面目前只有中文。后台由 Kiro Crew 用它自带
+的 Python 运行，里面已经有 `cryptography` 包，不用另外安装。
 
 ## 安装
 
@@ -181,10 +185,11 @@ kirocrew app update shiftkey
 
 ## 开发
 
-只用 Python 标准库跑测试：
+测试要用到 `cryptography` 包（导出文件用它加密）。Kiro Crew 自带的 Python 里有
+它。Apple 芯片的 Mac 上：
 
 ```
-python3 -s -m unittest discover -s tests
+/Applications/KiroCrew.app/Contents/Resources/backend-dist/kirocrew-backend-arm64/bin/python3 -s -m unittest discover -s tests
 ```
 
 检查页面源码：
