@@ -1,0 +1,523 @@
+"""账号切换 App 的后台 —— Kiro Crew App。
+
+把一个 Kiro 账号的完整登录状态整套备份/还原，实现免扫码切换。
+一个账号 = 系统钥匙串两条凭证 + data.sqlite3 的 auth_kv 表 + state 身份键。
+
+Kiro Crew 会把 /apps/shiftkey/api/* 的请求代理到本进程（前缀已剥掉），
+所以这里看到的路径是从根开始的：/health, /api/list, /api/save ...
+仅监听本机回环地址。
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import account_store
+import pool_state
+import crew_account
+import diagnose
+import export_import
+import login_flow
+import pool_credits
+import private_browser
+import profile_picker
+import proxy_guard
+import regions
+import running_check
+import usage
+
+PORT = int(os.environ.get("PORT", 9100))
+APP_NAME = os.environ.get("KIROCREW_APP_NAME", "shiftkey")
+
+HOME = os.path.expanduser("~")
+APP_SUPPORT = os.path.join(HOME, "Library", "Application Support", "kiro-cli")
+DB = os.path.join(APP_SUPPORT, "data.sqlite3")
+STORE = os.path.join(HOME, ".shiftkey", "accounts")
+
+# 选文件导入时解码后的上限
+MAX_IMPORT_BYTES = 2 * 1024 * 1024
+
+
+def _find_kiro_cli():
+    """后台进程的 PATH 未必含 ~/.local/bin，逐个候选位置找 kiro-cli。"""
+    import shutil
+    cand = shutil.which("kiro-cli")
+    if cand:
+        return cand
+    for p in (
+        os.path.join(HOME, ".local", "bin", "kiro-cli"),
+        "/usr/local/bin/kiro-cli",
+        "/opt/homebrew/bin/kiro-cli",
+    ):
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return "kiro-cli"  # 兜底，让它自己报错
+
+
+KIRO_CLI = _find_kiro_cli()
+
+# 测试会把 STORE_OBJ 换成一个指向临时目录的实例
+STORE_OBJ = account_store.AccountStore(root=STORE, db_path=DB, cli_path=KIRO_CLI)
+
+
+def store():
+    return STORE_OBJ
+
+
+RESTART_NOTICE = ("已切换。Kiro Crew 跟着 kiro-cli 用同一个登录时不用重启：新开的对话用新号，"
+                  "开着的对话发下一条消息时换过去。")
+
+REGION_NOTICE = ("已切到{label}。Kiro Crew 跟着 kiro-cli 用同一个登录时不用重启：新开的对话用这个区域，"
+                 "开着的对话发下一条消息时换过去。")
+
+# 测试会替换成假的检查函数
+RUNNING_CHECK = running_check.check_running
+
+# 在伪终端里列出、切换 Kiro 区域（测试会换成假的）
+PROFILE_PICKER = profile_picker
+
+# 登录流程实例在第一次用到时创建（测试会直接替换成假的）
+LOGIN_FLOW = None
+
+
+# 账号池的额度、提醒和下一格（测试会直接替换成假的）
+POOL_STATE = None
+
+# 账号池里每个账号 × 每个区域的额度（测试会直接替换成假的）
+POOL = None
+
+
+def pool_state_instance():
+    global POOL_STATE
+    if POOL_STATE is None:
+        POOL_STATE = pool_state.PoolState(store(), KIRO_CLI, PROFILE_PICKER)
+    elif POOL_STATE.store is not store():
+        POOL_STATE.store = store()
+    return POOL_STATE
+
+
+def pool_instance():
+    global POOL
+    if POOL is None:
+        POOL = pool_credits.PoolCredits(store(), pool_state_instance())
+    else:
+        if POOL.store is not store():
+            POOL.store = store()
+        if POOL.pool_state is not pool_state_instance():
+            POOL.pool_state = pool_state_instance()
+    return POOL
+
+
+def pool_view():
+    state = pool_state_instance().view()
+    state["pool_refreshing"] = pool_instance().lock.locked()
+    return state
+
+
+def diagnose_state():
+    """运行只读一键自检；测试可以替换本函数以避开任何真实命令或连接。"""
+    return diagnose.run(
+        store=store(), root=pool_state_instance().root or pool_state.ROOT,
+        cli_runner=store().kiro_cli, connector=diagnose.socket_connect,
+        gateway_env=os.environ, gateway_opener=running_check._default_open)
+
+
+def on_relogin_saved(name):
+    """重新登录成功后立即在后台刷新账号池，清掉这一格旧的登录过期状态。"""
+    pool_instance().refresh_in_background()
+    return name
+
+
+def login_flow_instance():
+    global LOGIN_FLOW
+    if LOGIN_FLOW is None:
+        LOGIN_FLOW = login_flow.LoginFlow(store(), KIRO_CLI, on_relogin=on_relogin_saved)
+    elif LOGIN_FLOW.store is not store():
+        LOGIN_FLOW.store = store()
+    return LOGIN_FLOW
+
+
+def running_state():
+    """运行检查。检查函数本身出异常也当忙，绝不放行。"""
+    try:
+        state = RUNNING_CHECK()
+    except Exception:
+        return {"busy": True, "reason": "读不到运行状态：检查过程出错", "sessions": []}
+    if not isinstance(state, dict) or "busy" not in state:
+        return {"busy": True, "reason": "读不到运行状态：检查结果格式不对", "sessions": []}
+    return state
+
+
+def busy_reply(state):
+    return {"ok": False, "busy": True, "reason": state.get("reason") or "有任务在运行",
+            "sessions": state.get("sessions") or []}
+
+
+def current_credits():
+    """kiro-cli 现在这个账号、这个区域的额度：就是账号池里那一格的读数。
+
+    以前读的是 Kiro Crew 的额度缓存。Crew 用它自己的登录时，那个数是 Crew 那个号的，
+    不一定是 kiro-cli 这个号的，所以不再用它。"""
+    who = store().current_for_display()
+    arn = store().current_profile()["arn"]
+    region = profile_picker.region_of(arn) if arn else ""
+    out = {"available": False, "region": region,
+           "label": regions.kiro_label(region) if region else "", "email": who.get("email") or ""}
+    if not out["email"] or not arn:
+        out["reason"] = "kiro-cli 现在没有登录，或者没选 Kiro 区域"
+        return out
+    data = pool_state.load(pool_state_instance().root)
+    key = pool_state.slot_key(out["email"], arn)
+    reading, error = data["readings"].get(key), data["errors"].get(key)
+    if reading:
+        out.update(available=True, used=reading.get("used"), limit=reading.get("limit"),
+                   remaining=reading.get("remaining"), percentage=reading.get("percentage"),
+                   plan=reading.get("plan") or "", resets=reading.get("resets") or "",
+                   overage=reading.get("overage_used") or 0, seen_at=reading.get("seen_at"))
+        if error:
+            out["stale"] = error.get("text") or ""
+        return out
+    out["reason"] = (error.get("text") if error else "") or "正在读这个账号的额度…"
+    return out
+
+
+def expired_login_emails():
+    """按账号池持久化的 ApiError.kind 找出登录过期邮箱，绝不根据中文文案猜测。"""
+    errors = pool_state.load(pool_state_instance().root)["errors"]
+    return pool_state.expired_login_emails(errors)
+
+
+def crew_account_state():
+    """Kiro Crew 自己用的账号，和 kiro-cli 的、和上次切换目标比一比。只读。"""
+    crew = crew_account.fetch()
+    cli = store().current_for_display()
+    arn = store().current_profile()["arn"]
+    cli_region = profile_picker.region_of(arn) if arn else ""
+    target = (store().last_switch() or {}).get("email") or ""
+    out = crew_account.compare(crew, cli.get("email") or "", cli_region, target)
+    out["region_label"] = regions.kiro_label(out.get("region") or "") if out.get("region") else ""
+    out["target_email"] = target
+    return out
+
+
+def switch_region(arn):
+    """换 Kiro 区域。返回 (http 状态码, 回给页面的内容)。调用方已经确认没有任务在跑。"""
+    label = regions.kiro_label(profile_picker.region_of(arn)) or "这个区域"
+    if store().current_profile()["arn"] == arn:
+        return 200, {"ok": True, "msg": f"已经是{label}了", "notice": ""}
+    ok, msg = PROFILE_PICKER.select_profile(KIRO_CLI, arn)
+    # 换没换成以 kiro-cli 数据库为准，不信按键那一步自己说的
+    if store().current_profile()["arn"] != arn:
+        return 200, {"ok": False, "msg": (msg or "kiro-cli 没换成功") + "。现在的区域没变。"}
+    pool_instance().refresh_in_background()
+    # 这个账号的备份也跟着记下新区域，以后切回这个账号时还是这个区域
+    note = ""
+    name = store().primary_backup(account_store.login_key(store().current_for_display()))
+    if name:
+        saved, why = store().update_backup(name)
+        note = f"备份「{name}」也已更新。" if saved else f"备份「{name}」没更新：{why}。"
+    return 200, {"ok": True, "msg": f"已切到{label}。{note}",
+                 "notice": REGION_NOTICE.format(label=label)}
+
+
+# ---------- HTTP ----------
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n > 0 else b""
+
+    def _read_json(self):
+        raw = getattr(self, "_body", b"") or b"{}"
+        try:
+            return json.loads(raw or b"{}")
+        except Exception:
+            return {}
+
+    def _route(self):
+        """去掉查询串和尾部斜杠后的路由路径。"""
+        return self.path.split("?", 1)[0].rstrip("/") or "/"
+
+    def _authorized(self):
+        """/health 是网关探活用的，必须不验签；其余一律验 v2 签名。"""
+        if self.path.split("?", 1)[0] == "/health":
+            return True
+        return proxy_guard.verify(self.headers, self.command, self.path,
+                                  getattr(self, "_body", b""))
+
+    def _guard(self):
+        """读原始请求体（签名覆盖 body，必须先读），再验签。"""
+        self._body = self._read_body()
+        if self._authorized():
+            return True
+        self._json(401, {"error": "unauthorized"})
+        return False
+
+    def do_GET(self):
+        if not self._guard():
+            return
+        if self.path.split("?", 1)[0] == "/health":
+            return self._json(200, {"status": "ok", "app": APP_NAME})
+        if self._route() == "/api/list":
+            if not os.path.isfile(store().db_path):
+                return self._json(200, {"current_email": "", "accounts": [],
+                                        "error": "找不到 Kiro CLI 数据库，确认装了 Kiro CLI 并登录过"})
+            payload = store().list_accounts()
+            expired = expired_login_emails()
+            for account in payload.get("accounts", []):
+                account["login_expired"] = (account.get("email") or "").lower() in expired
+            payload["confirm_notice"] = running_check.CONFIRM_NOTICE
+            payload["last_switch"] = store().last_switch()
+            payload["switch_state"] = store().switch_state()
+            return self._json(200, payload)
+        if self._route() == "/api/profiles":
+            who = store().current_for_display()
+            if not who.get("email"):
+                return self._json(200, {"ok": False, "msg": "当前没有登录", "profiles": []})
+            ok, msg, items = PROFILE_PICKER.list_profiles(KIRO_CLI)
+            current = store().current_profile()["arn"]
+            readings = pool_state.load(pool_state_instance().root)["readings"]
+            for item in items:
+                item["active"] = bool(item.get("active")) or item.get("arn") == current
+                # 每个区域的额度：账号池里这个账号这一格的读数
+                item["credits"] = readings.get(pool_state.slot_key(who["email"], item.get("arn")))
+            return self._json(200, {"ok": ok, "msg": msg, "profiles": items, "current_arn": current})
+        if self._route() == "/api/running":
+            return self._json(200, running_state())
+        if self._route() == "/api/usage":
+            return self._json(200, {"today": usage.today_usage()})
+        if self._route() == "/api/credits":
+            return self._json(200, current_credits())
+        if self._route() == "/api/crew-account":
+            return self._json(200, crew_account_state())
+        if self._route() == "/api/pool":
+            return self._json(200, pool_view())
+        if self._route() == "/api/regions":
+            current = store().current_for_display()
+            return self._json(200, {"regions": list(regions.REGIONS),
+                                    "current": current.get("region", "")})
+        if self._route() == "/api/diagnose":
+            return self._json(200, diagnose_state())
+        if self._route() == "/api/login/status":
+            sid = ""
+            if "?" in self.path:
+                query = self.path.split("?", 1)[1]
+                for part in query.split("&"):
+                    if part.startswith("id="):
+                        sid = part[3:]
+            session = login_flow_instance().poll(sid)
+            if session is None:
+                return self._json(404, {"ok": False, "msg": "没有这个登录流程"})
+            return self._json(200, {"ok": True, "session": session})
+        return self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._guard():
+            return
+        data = self._read_json()
+        name = str(data.get("name", "")).strip()
+
+        if self._route() == "/api/save":
+            # 不给名字是「备份当前」：这个账号存过就更新那一份，没存过才新建
+            if not name:
+                ok, msg, saved = store().save_current()
+                return self._json(200, {"ok": ok, "msg": msg, "name": saved})
+            if not account_store.NAME_RE.match(name):
+                return self._json(400, {"ok": False, "msg": "账号名只能用字母、数字、点、减号、下划线，最长40字符"})
+            # 给了名字是「更新备份」：只能用同一个账号的当前登录去更新
+            ok, msg = store().update_backup(name)
+            return self._json(200, {"ok": ok, "msg": msg, "name": name if ok else ""})
+
+        if self._route() == "/api/profile":
+            arn = str(data.get("arn", "") or "").strip()
+            if not profile_picker.ARN_RE.match(arn):
+                return self._json(400, {"ok": False, "msg": "不认识这个区域"})
+            state = running_state()
+            if state.get("busy"):
+                return self._json(409, busy_reply(state))
+            code, reply = switch_region(arn)
+            return self._json(code, reply)
+
+        if self._route() == "/api/login/start":
+            mode = str(data.get("mode", "") or "add").strip() or "add"
+            if mode not in login_flow.MODES:
+                return self._json(400, {"ok": False, "msg": "不认识的模式"})
+            raw_region = str(data.get("region", "") or "").strip()
+            region = regions.normalize(raw_region)
+            if raw_region and not region:
+                return self._json(400, {"ok": False, "msg": "区域名不像区域，例如 us-east-1"})
+            # 登录新账号在单独的 HOME 里做，不影响正在跑的任务，所以不做运行检查
+            current = store().current_for_display()
+            start_url = str(data.get("start_url", "") or "").strip() or current.get("startUrl", "")
+            ok, msg, session = login_flow_instance().start(
+                region=region, start_url=start_url, mode=mode, name=name)
+            return self._json(200 if ok else 400,
+                              {"ok": ok, "msg": msg, "session": session})
+
+        if self._route() == "/api/login/open-private":
+            # 只打开这个登录流程自己的验证链接，不接受页面传来的网址
+            sid = str(data.get("id", "")).strip()
+            url = login_flow_instance().waiting_url(sid)
+            if url is None:
+                return self._json(404, {"ok": False, "msg": "没有这个登录流程"})
+            if not url:
+                return self._json(400, {"ok": False, "msg": "还没拿到登录链接"})
+            if not login_flow_instance().can_open_private(sid):
+                return self._json(400, {"ok": False, "msg": "只有还在等确认的登录才能用无痕窗口打开"})
+            ok, msg, window = private_browser.open_private(url)
+            if ok:
+                login_flow_instance().remember_private_window(sid, window)
+            return self._json(200 if ok else 400, {"ok": ok, "msg": msg})
+
+        if self._route() == "/api/login/cancel":
+            sid = str(data.get("id", "")).strip()
+            session = login_flow_instance().cancel(sid)
+            if session is None:
+                return self._json(404, {"ok": False, "msg": "没有这个登录流程"})
+            return self._json(200, {"ok": True, "session": session})
+
+        if self._route() == "/api/use":
+            if not account_store.NAME_RE.match(name):
+                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+            state = running_state()
+            if state.get("busy"):
+                return self._json(409, busy_reply(state))
+            ok, msg = store().use_account(name)
+            if ok:
+                pool_instance().refresh_in_background()
+            return self._json(200, {"ok": ok, "busy": False, "msg": msg,
+                                    "notice": RESTART_NOTICE if ok else ""})
+
+        if self._route() == "/api/use-slot":
+            arn = str(data.get("arn", "") or "").strip()
+            if not account_store.NAME_RE.match(name):
+                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+            if not profile_picker.ARN_RE.match(arn):
+                return self._json(400, {"ok": False, "msg": "不认识这个区域"})
+            source = pool_state_instance()
+            slot = next((s for s in source.pool()
+                         if s["name"] == name and s["arn"] == arn), None)
+            if slot is None:
+                return self._json(400, {"ok": False, "msg": "这一格不在账号池里"})
+            if slot["email"].lower() in expired_login_emails():
+                return self._json(400, {"ok": False, "msg": "这个号登录过期了，先重新登录"})
+            state = running_state()
+            if state.get("busy"):
+                return self._json(409, busy_reply(state))
+            ok, msg = source.use_slot(name, arn)
+            if not ok and msg == pool_state.SWITCH_BUSY:
+                return self._json(409, {"ok": False, "busy": True, "msg": msg,
+                                        "reason": msg, "sessions": []})
+            if ok:
+                pool_instance().refresh_in_background()
+            notice = RESTART_NOTICE if ok and msg != "已经是这一格了" else ""
+            return self._json(200, {"ok": ok, "busy": False, "msg": msg, "notice": notice})
+
+        if self._route() == "/api/pool/refresh":
+            if not pool_instance().refresh_in_background():
+                return self._json(200, {"ok": True, "msg": "正在刷新，请稍等"})
+            return self._json(200, {"ok": True, "msg": "开始刷新每个账号、每个区域的额度，十几秒就好"})
+
+        if self._route() == "/api/rename":
+            new_name = str(data.get("new_name", "")).strip()
+            if not account_store.NAME_RE.match(name):
+                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+            ok, msg = store().rename_account(name, new_name)
+            return self._json(200 if ok else 400, {"ok": ok, "msg": msg})
+
+        if self._route() == "/api/remove":
+            if not account_store.NAME_RE.match(name):
+                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+            ok, msg = store().remove_account(name)
+            return self._json(200, {"ok": ok, "msg": msg})
+
+        if self._route() == "/api/export":
+            password = str(data.get("password", "") or "")
+            if not password:
+                return self._json(400, {"ok": False, "msg": "请先输入密码"})
+            try:
+                path, size = export_import.ExportImport(store()).export_to_file(password)
+            except export_import.ExportError as e:
+                return self._json(400, {"ok": False, "msg": str(e)})
+            except Exception:
+                return self._json(500, {"ok": False, "msg": "导出失败"})
+            return self._json(200, {"ok": True, "path": path, "size": size,
+                                    "msg": f"已导出到 {path}"})
+
+        if self._route() == "/api/import":
+            password = str(data.get("password", "") or "")
+            path = str(data.get("path", "") or "").strip()
+            file_b64 = str(data.get("file_b64", "") or "")
+            file_name = str(data.get("file_name", "") or "")
+            if not password:
+                return self._json(400, {"ok": False, "msg": "请先输入密码"})
+            if file_b64:
+                try:
+                    blob = base64.b64decode(file_b64, validate=True)
+                except Exception:
+                    return self._json(400, {"ok": False, "msg": "文件内容不对"})
+                if len(blob) > MAX_IMPORT_BYTES:
+                    return self._json(400, {"ok": False, "msg": "文件太大"})
+            elif path:
+                try:
+                    with open(os.path.expanduser(path), "rb") as f:
+                        blob = f.read()
+                except Exception:
+                    return self._json(400, {"ok": False, "msg": "读不到这个文件"})
+            else:
+                return self._json(400, {"ok": False, "msg": "请选择文件或填写路径"})
+            try:
+                result = export_import.ExportImport(store()).import_bytes(blob, password)
+            except export_import.ExportError as e:
+                return self._json(400, {"ok": False, "msg": str(e)})
+            except Exception:
+                return self._json(500, {"ok": False, "msg": "导入失败"})
+            msg = f"导入了 {len(result['imported'])} 个账号"
+            if result["skipped"]:
+                msg += f"，跳过同名账号 {len(result['skipped'])} 个：" + "、".join(result["skipped"])
+            if file_name:
+                msg = f"从「{file_name}」{msg}"
+            return self._json(200, {"ok": True, "msg": msg, **result})
+
+        return self._json(404, {"ok": False, "msg": "没有这个接口"})
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = not sys.platform.startswith("win")
+
+
+def make_server(host="127.0.0.1", port=PORT):
+    return Server((host, port), Handler)
+
+
+def prepare_data_dirs(root, store_dir):
+    """把数据目录建好并收紧权限：已经是 755 的老目录，启动一次也会变成 700。"""
+    account_store.ensure_private_dir(root)
+    account_store.ensure_private_dir(store_dir)
+
+
+if __name__ == "__main__":
+    prepare_data_dirs(pool_state.ROOT, STORE)
+    store().recover_relogin_leftovers()
+    # 一启动就在后台先查好当前账号：whoami 要联网，慢的时候要 20 秒，别让第一次打开页面干等
+    threading.Thread(target=store().current_for_display, daemon=True).start()
+    # 账号池每个账号、每个区域的额度：启动 5 秒后读一次，之后每 10 分钟一次
+    pool_instance().start()
+    print(f"{APP_NAME} backend on port {PORT}")
+    make_server().serve_forever()

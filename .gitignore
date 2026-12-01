@@ -1,0 +1,11 @@
+# 账号备份含登录令牌，绝不进仓库
+.shiftkey/
+accounts/
+*.hex
+*.secret
+auth_kv.tsv
+state.tsv
+whoami.json
+__pycache__/
+*.pyc
+.DS_Store

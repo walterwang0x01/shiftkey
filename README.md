@@ -1,0 +1,199 @@
+# ShiftKey
+
+Unofficial. Not affiliated with or endorsed by Amazon, AWS or Kiro. Kiro is a
+trademark of Amazon.com, Inc. or its affiliates.
+
+ShiftKey is a Kiro Crew sidebar app that stores several `kiro-cli` logins,
+switches between them by hand, and shows the credits left for each account and
+each Kiro region.
+
+## What it does
+
+- Saves the `kiro-cli` login of every account you add.
+- Switches the account and the Kiro region by hand. Nothing switches by itself.
+- Shows the credits left and the overage estimate for each account and region.
+- Sends a reminder when a slot reaches 95%, runs out, or starts overage.
+
+## Who it is for
+
+Your own accounts, or accounts your organization gives you, for example one
+personal account and one work account. Do not use it to get around credit
+limits, and do not use other people's accounts. Check that your Kiro plan terms
+allow this before you use it. You use it at your own risk.
+
+## Requirements
+
+- macOS
+- Kiro Crew
+- `kiro-cli`
+- Google Chrome
+
+"Log in a new account" and "Log in again" open a Chrome incognito window. The
+first time, macOS asks whether Kiro Crew may control Chrome. Choose OK. The
+interface is currently Chinese only. Kiro Crew runs the backend with its own
+Python, which already includes the `cryptography` package. Nothing else needs
+to be installed.
+
+## Install
+
+```
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.0.0
+kirocrew app enable shiftkey
+```
+
+Enabling for the first time opens an authorization window. A third-party app
+runs with the same permissions as Kiro Crew and has no sandbox. Install only
+apps you trust.
+
+## Update
+
+Follow the instructions printed at the end of the install command, then run:
+
+```
+kirocrew app update shiftkey
+```
+
+## Data and security
+
+- Backups live in `~/.shiftkey` (directory mode 700, files mode 600). They
+  contain login credentials. Treat them like a password.
+- Export files are encrypted with the password you set. Do not send them to
+  anyone, and do not commit them to git.
+- ShiftKey reads and writes the local database of `kiro-cli`,
+  `~/Library/Application Support/kiro-cli/data.sqlite3` (the login tokens and the
+  selected Kiro region), with the system `sqlite3` command. Current `kiro-cli`
+  versions keep the login there.
+- It also reads and writes two keychain items that older `kiro-cli` versions
+  used: `kirocli:odic:token` and `kirocli:odic:device-registration`.
+- It connects to `management.us-east-1.kiro.dev` and
+  `management.eu-central-1.kiro.dev` to read the regions and credits of an
+  account, and to `oidc.<region>.amazonaws.com` to refresh the login stored by
+  `kiro-cli`. Requests identify the client as ShiftKey. It sends no model
+  requests.
+- "Log in a new account" and "Log in again" run `kiro-cli login`, which goes
+  online by itself, and open the AWS sign-in page it gives in a Chrome incognito
+  window. Only `*.awsapps.com` and `device.sso.<region>.amazonaws.com` pages are
+  opened.
+- The self-check opens TCP connections to port 443 of the `management` and
+  `oidc` hosts above. It sends no data.
+- It calls the local Kiro Crew gateway: `/api/apps/shiftkey/token`,
+  `/api/chat/slots`, `/api/status`, `/api/sessions/usage` and
+  `/api/notifications/push`.
+- It runs these local commands: `kiro-cli`, `/usr/bin/security`, `sqlite3` and
+  `osascript` (to open and close the Chrome window and to show system
+  notifications).
+
+## One switching tool per machine
+
+Use only one account switching tool on a machine at a time. They all switch the
+same `kiro-cli` login.
+
+## Development
+
+The tests need the `cryptography` package, which encrypts export files. The
+Python that ships with Kiro Crew includes it. On a Mac with Apple silicon:
+
+```
+/Applications/KiroCrew.app/Contents/Resources/backend-dist/kirocrew-backend-arm64/bin/python3 -s -m unittest discover -s tests
+```
+
+Check the page sources:
+
+```
+for f in ui/dist/*.mjs; do node --check "$f"; done
+```
+
+---
+
+# ShiftKey（简体中文）
+
+非官方项目。与 Amazon、AWS、Kiro 无关，也未获其认可。Kiro 是
+Amazon.com, Inc. 或其关联公司的商标。
+
+ShiftKey 是 Kiro Crew 的侧边栏应用：保存多个 `kiro-cli` 的登录，手动切换账号和
+Kiro 区域，显示每个账号每个区域还剩多少额度。
+
+## 它做什么
+
+- 保存你添加的每个账号的 `kiro-cli` 登录。
+- 手动切换账号和 Kiro 区域。不会自己切换。
+- 显示每个账号、每个区域还能用多少额度，以及超额估算。
+- 某一格到 95%、用完或开始超额时提醒你。
+
+## 给谁用
+
+你自己的账号，或者你的组织分给你的账号，比如一个个人号、一个公司号。不要用它
+绕开额度限制，也不要用别人的账号。使用前自己确认你的 Kiro 方案条款允许，风险
+自负。
+
+## 需要
+
+- macOS
+- Kiro Crew
+- `kiro-cli`
+- Google Chrome
+
+「登录新账号」和「重新登录」会打开 Chrome 无痕窗口。第一次 macOS 会问要不要让
+Kiro Crew 控制 Chrome，要点「好」。界面目前只有中文。后台由 Kiro Crew 用它自带
+的 Python 运行，里面已经有 `cryptography` 包，不用另外安装。
+
+## 安装
+
+```
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.0.0
+kirocrew app enable shiftkey
+```
+
+第一次启用会弹出授权窗口。第三方 App 和 Kiro Crew 用同样的权限运行，没有沙箱。
+只装你信任的 App。
+
+## 更新
+
+照安装命令最后打印的说明做，然后运行：
+
+```
+kirocrew app update shiftkey
+```
+
+## 数据和安全
+
+- 备份在 `~/.shiftkey`（目录权限 700，文件权限 600）。里面有登录凭证，要和密码
+  一样保管。
+- 导出文件用你设的密码加密。不要发给别人，也不要提交到 git。
+- ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
+  `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro
+  区域）。现在的 `kiro-cli` 把登录存在这里。
+- 它也会读写钥匙串里旧版 `kiro-cli` 用过的两条记录：`kirocli:odic:token` 和
+  `kirocli:odic:device-registration`。
+- 它会联网访问 `management.us-east-1.kiro.dev` 和
+  `management.eu-central-1.kiro.dev`（读账号能用的区域和额度），以及
+  `oidc.<区域>.amazonaws.com`（用 `kiro-cli` 存的登录续期）。请求里的客户端标识
+  写的是 ShiftKey。它不发任何模型请求。
+- 「登录新账号」和「重新登录」会运行 `kiro-cli login`（它自己也会联网），并在
+  Chrome 无痕窗口里打开它给出的 AWS 登录页。只打开 `*.awsapps.com` 和
+  `device.sso.<区域>.amazonaws.com` 的页面。
+- 自检会对上面 `management` 和 `oidc` 这几个主机的 443 端口建 TCP 连接，不发送
+  任何数据。
+- 它会访问本机的 Kiro Crew 网关：`/api/apps/shiftkey/token`、`/api/chat/slots`、
+  `/api/status`、`/api/sessions/usage` 和 `/api/notifications/push`。
+- 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`sqlite3` 和
+  `osascript`（开关 Chrome 窗口、弹系统通知）。
+
+## 一台电脑只用一个切换工具
+
+一台电脑上同时只用一个账号切换工具，它们切的是同一个 `kiro-cli` 登录。
+
+## 开发
+
+测试要用到 `cryptography` 包（导出文件用它加密）。Kiro Crew 自带的 Python 里有
+它。Apple 芯片的 Mac 上：
+
+```
+/Applications/KiroCrew.app/Contents/Resources/backend-dist/kirocrew-backend-arm64/bin/python3 -s -m unittest discover -s tests
+```
+
+检查页面源码：
+
+```
+for f in ui/dist/*.mjs; do node --check "$f"; done
+```

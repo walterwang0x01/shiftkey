@@ -1,0 +1,59 @@
+{
+  "name": "shiftkey",
+  "version": "1.0.0",
+  "displayName": "ShiftKey",
+  "description": "在 Kiro Crew 里保存多个 kiro-cli 账号的登录，手动切换账号和 Kiro 区域，查看每个账号每个区域的额度。非官方，与 Amazon、AWS、Kiro 无关。",
+  "author": "The ShiftKey Authors",
+  "iconPath": "assets/icon.svg",
+  "tags": [
+    "account",
+    "switch",
+    "productivity"
+  ],
+  "highlights": [
+    "一张表列出每个账号、每个区域的额度",
+    "点一格就切到那个账号和区域，切之前先确认",
+    "额度到 95%、用完或开始超额时提醒",
+    "账号备份只存在本机"
+  ],
+  "defaultEnabled": false,
+  "platform": {
+    "os": [
+      "macos"
+    ]
+  },
+  "notifications": {
+    "channels": [
+      {
+        "id": "quota",
+        "name": "额度提醒"
+      }
+    ]
+  },
+  "permissions": {
+    "api": [
+      "/apps/shiftkey/api",
+      "/api/chat/slots",
+      "/api/status",
+      "/api/sessions/usage"
+    ]
+  },
+  "ui": {
+    "entry": "dist/index.mjs",
+    "loading": {
+      "layout": "rail"
+    },
+    "pages": [
+      {
+        "route": "/apps/shiftkey",
+        "label": "ShiftKey",
+        "iconUrl": "assets/icon.svg"
+      }
+    ]
+  },
+  "backend": {
+    "entryPoint": "backend/server.py",
+    "port": "auto",
+    "healthCheck": "/health"
+  }
+}

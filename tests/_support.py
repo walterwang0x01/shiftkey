@@ -1,0 +1,317 @@
+"""测试公用件：import 路径、假进程、假钥匙串、临时数据库。
+
+所有测试都不碰真钥匙串、真 data.sqlite3、真网关。
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import http.client
+import io
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+BACKEND = os.path.join(ROOT, "backend")
+if BACKEND not in sys.path:
+    sys.path.insert(0, BACKEND)
+
+import account_store  # noqa: E402
+import pool_state  # noqa: E402
+import keychain  # noqa: E402
+import proxy_guard  # noqa: E402
+import server  # noqa: E402
+
+
+FORBIDDEN_NOTIFY_CALLS = []
+
+
+def _forbidden_notify(text):
+    """真的系统通知在测试里一次都不许弹：记一笔再抛错，临时线程吞掉异常也能查到。"""
+    FORBIDDEN_NOTIFY_CALLS.append(str(text)[:100])
+    raise AssertionError("测试里调到了真的系统通知（osascript）：" + str(text)[:100])
+
+
+# 模块级替换：PoolState 在构造时才取 pool_state.notify，所以这里换掉就生效。
+# 之前 notifier=notify 是默认参数，定义时就绑死了，只换模块里的名字挡不住。
+pool_state.notify = _forbidden_notify
+
+# 测试里不连真的 Kiro Crew 网关：清掉网关地址后，默认的推送会立刻失败，
+# 通知照常走假 notifier。要测推送的用例自己传 env 和假 opener。
+for _name in ("KIROCREW_GATEWAY_ORIGIN", "KIROCREW_GATEWAY_ORIGIN_PROOF"):
+    os.environ.pop(_name, None)
+
+WHOAMI = (
+    '{"accountType":"IamIdentityCenter",'
+    '"startUrl":"https://d-1234567890.awsapps.com/start/",'
+    '"region":"us-east-1","email":"test.user@example.com"}\n'
+    "\n"
+    "Profile:\n"
+    "KiroProfile-eu-central-1\n"
+    "arn:aws:codewhisperer:eu-central-1:123456789012:profile/ABCDEF123456\n"
+)
+
+AUTH_KV_ROWS = [
+    ("kirocli:odic:token", "TOKEN-IN-DB"),
+    ("kirocli:odic:device-registration", "DEVREG-IN-DB"),
+    ("kirocli:auth:last-forced-refresh-at", "1700000000"),
+]
+
+STATE_ROWS = [
+    # 真实 kiro-cli 把登录区域存成 JSON 字符串：值是带双引号的 "us-east-1"。
+    ("auth.idc.region", '"us-east-1"'),
+    ("auth.idc.start-url", "https://d-1234567890.awsapps.com/start/"),
+    ("api.codewhisperer.profile",
+     "arn:aws:codewhisperer:eu-central-1:123456789012:profile/ABCDEF123456"),
+    ("desktop.auth-watcher.logged-in", "true"),
+]
+
+
+class Proc:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class FakeProc:
+    """假的 Popen：输出固定文本，是否“还活着”由 alive 控制。"""
+
+    def __init__(self, output="", alive=True):
+        self.stdout = io.StringIO(output)
+        self.alive = alive
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        if self.terminated or not self.alive:
+            return 0
+        return None
+
+    def terminate(self):
+        self.terminated = True
+
+    def kill(self):
+        self.killed = True
+        self.terminated = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+
+class FakeKeychain:
+    """假的 `security`：read 返回原样字节（不 strip），write 记录十六进制。"""
+
+    def __init__(self, initial=None):
+        self.items = dict(initial or {})
+        self.writes = []
+        self.fail_write = False
+
+    def __call__(self, args, timeout=20):
+        if "find-generic-password" in args:
+            svc = args[args.index("-s") + 1]
+            if svc in self.items:
+                return Proc(0, self.items[svc])
+            return Proc(44, b"")
+        if "add-generic-password" in args:
+            if self.fail_write:
+                return Proc(1, b"")
+            assert "-a" in args, "写钥匙串必须带 -a"
+            svc = args[args.index("-s") + 1]
+            hexval = args[args.index("-X") + 1]
+            self.writes.append((svc, hexval))
+            self.items[svc] = bytes.fromhex(hexval)
+            return Proc(0, b"")
+        return Proc(1, b"")
+
+
+def fake_cli(output=WHOAMI, returncode=0):
+    calls = []
+
+    def runner(args, inp=None):
+        calls.append(list(args))
+        return Proc(returncode, output)
+
+    runner.calls = calls
+    return runner
+
+
+def make_db(path, auth_rows=None, state_rows=None):
+    """建一个最小可用的 data.sqlite3（只有 auth_kv 与 state）。"""
+    stmts = [
+        "CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT);",
+        "CREATE TABLE state (key TEXT PRIMARY KEY, value BLOB);",
+    ]
+    for k, v in (AUTH_KV_ROWS if auth_rows is None else auth_rows):
+        stmts.append(f"INSERT INTO auth_kv VALUES ('{k}', '{v}');")
+    for k, v in (STATE_ROWS if state_rows is None else state_rows):
+        stmts.append(f"INSERT INTO state VALUES ('{k}', '{v}');")
+    subprocess.run(["sqlite3", path], input="\n".join(stmts), text=True, check=True)
+
+
+def read_kv(path):
+    out = subprocess.run(["sqlite3", path, "SELECT key, hex(value) FROM auth_kv ORDER BY key;"],
+                         capture_output=True, text=True, check=True).stdout
+    return dict(line.split("|", 1) for line in out.splitlines() if "|" in line)
+
+
+def read_state(path):
+    out = subprocess.run(["sqlite3", path, "SELECT key, hex(value) FROM state ORDER BY key;"],
+                         capture_output=True, text=True, check=True).stdout
+    return dict(line.split("|", 1) for line in out.splitlines() if "|" in line)
+
+
+# 同一个账号的两个 Kiro 区域（假的 ARN）
+EU_ARN = "arn:aws:codewhisperer:eu-central-1:123456789012:profile/ABCDEF123456"
+US_ARN = "arn:aws:codewhisperer:us-east-1:123456789012:profile/USPROFILE01"
+START_URL = "https://d-1234567890.awsapps.com/start/"
+
+
+def whoami_text(email, arn="", start_url=START_URL):
+    """造一段 whoami -f json 的输出。arn 为空就是「登上了、还没选 Kiro 区域」。"""
+    head = json.dumps({"accountType": "IamIdentityCenter", "startUrl": start_url,
+                       "region": "us-east-1", "email": email}, separators=(",", ":"))
+    if not arn:
+        return head + "\n"
+    name = "KiroProfile-" + arn.split(":")[3]
+    return f"{head}\n\nProfile:\n{name}\n{arn}\n"
+
+
+def set_state_region(path, value):
+    """改 state 表里的登录区域；真实 kiro-cli 存的是 JSON 字符串（带双引号）。"""
+    sql = ("INSERT INTO state(key, value) VALUES('auth.idc.region', '"
+           + str(value).replace("'", "''")
+           + "') ON CONFLICT(key) DO UPDATE SET value=excluded.value;")
+    subprocess.run(["sqlite3", path], input=sql, text=True, check=True)
+
+
+def set_profile(path, arn, name=""):
+    """像 kiro-cli 3.x 那样在 state 表里记下选中的 Kiro 配置（JSON）。arn 为空就删掉那一行。"""
+    if not arn:
+        sql = "DELETE FROM state WHERE key='api.codewhisperer.profile';"
+    else:
+        value = json.dumps({"arn": arn, "profile_name": name or "KiroProfile-" + arn.split(":")[3],
+                            "device_code_disabled": False}).replace("'", "''")
+        sql = ("INSERT INTO state(key, value) VALUES('api.codewhisperer.profile', '" + value + "') "
+               "ON CONFLICT(key) DO UPDATE SET value=excluded.value;")
+    subprocess.run(["sqlite3", path], input=sql, text=True, check=True)
+
+
+class TempCase(unittest.TestCase):
+    """每个用例一套独立的临时目录 + 临时数据库 + 假钥匙串 + 假 CLI。"""
+
+    def setUp(self):
+        FORBIDDEN_NOTIFY_CALLS.clear()
+        self.tmp = tempfile.mkdtemp(prefix="shiftkey-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = os.path.join(self.tmp, "accounts")
+        os.makedirs(self.root)
+        self.db = os.path.join(self.tmp, "data.sqlite3")
+        make_db(self.db)
+        self.kc = FakeKeychain({
+            keychain.SERVICE_TOKEN: b'{"token":"abc"}\n',
+            keychain.SERVICE_DEVREG: b'{"dev":"x"}\n',
+        })
+        self.cli = fake_cli()
+        self.store = account_store.AccountStore(
+            root=self.root, db_path=self.db, cli_path="/fake/kiro-cli",
+            cli_runner=self.cli, keychain_runner=self.kc,
+        )
+
+    def tearDown(self):
+        calls = list(FORBIDDEN_NOTIFY_CALLS)
+        FORBIDDEN_NOTIFY_CALLS.clear()
+        if calls:
+            self.fail("测试调到了真的系统通知，即使异常被后台线程吞掉也算失败："
+                      + "；".join(calls))
+
+
+def sign(secret, method, target, body=b"", ts=None, nonce=None):
+    """按网关的算法造一对 (X-KiroCrew-Proxy-V2, X-KiroCrew-Proxy-Nonce)。"""
+    ts = str(int(time.time()) if ts is None else ts)
+    nonce = nonce or secrets.token_hex(16)
+    body_hash = hashlib.sha256(body or b"").hexdigest()
+    message = f"v2:{ts}:{nonce}:{method}:{target}:{body_hash}"
+    sig = hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{ts}:{sig}", nonce
+
+
+class IdlePool:
+    """测试用的账号池：不联网。点「刷新」只记一笔次数。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.store = None
+        self.pool_state = None
+        self.started = 0
+
+    def refresh_in_background(self):
+        self.started += 1
+        return True
+
+    def read_current(self):
+        return False, "测试里不读额度", None
+
+
+class ServerCase(TempCase):
+    """起一个真的回环 HTTP 服务，用真签名打进去；数据和钥匙串都是假的。"""
+
+    SECRET = "unit-test-secret"
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(server, "STORE_OBJ", self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # 账号池的记录也放进临时目录，别写到真实的 ~/.shiftkey；
+        # 账号池默认换成不联网的假的，要测它的用例自己再换
+        import pool_state
+        for target, name, value in ((pool_state, "ROOT", self.tmp), (server, "POOL_STATE", None),
+                                    (server, "POOL", IdlePool())):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.pool = server.POOL
+
+        env = mock.patch.dict(os.environ, {"KIROCREW_PROXY_SECRET": self.SECRET})
+        env.start()
+        self.addCleanup(env.stop)
+        proxy_guard.reset_replays()
+
+        self.srv = server.make_server(port=0)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def request(self, method, path, body=b"", headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(method, path, body=body or None, headers=headers or {})
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    def signed(self, method, path, body=b"", **kw):
+        sig, nonce = sign(self.SECRET, method, path, body, **kw)
+        return {"X-KiroCrew-Proxy-V2": sig, "X-KiroCrew-Proxy-Nonce": nonce}
+
+    def post(self, path, payload):
+        body = json.dumps(payload).encode("utf-8")
+        headers = self.signed("POST", path, body)
+        headers["Content-Type"] = "application/json"
+        status, raw = self.request("POST", path, body, headers)
+        return status, json.loads(raw or b"{}")
+
