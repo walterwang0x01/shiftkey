@@ -49,6 +49,25 @@ class RoundTripTests(TempCase):
         self.assertEqual(result["skipped"], [])
         self.assertEqual(snapshot(self.root), before)
 
+    def test_imported_files_are_private(self):
+        blob = self.exporter.export_bytes("pw-123")
+        shutil.rmtree(self.root)
+        os.makedirs(self.root)
+        os.chmod(self.root, 0o700)
+        old = os.umask(0o022)
+        try:
+            self.exporter.import_bytes(blob, "pw-123")
+        finally:
+            os.umask(old)
+        for name in os.listdir(self.root):
+            d = os.path.join(self.root, name)
+            self.assertEqual(os.stat(d).st_mode & 0o777, 0o700, d)
+            for filename in os.listdir(d):
+                p = os.path.join(d, filename)
+                self.assertEqual(os.stat(p).st_mode & 0o777, 0o600, p)
+        import diagnose
+        self.assertEqual(diagnose.check_permissions(self.root)["status"], "ok")
+
     def test_export_contains_no_plaintext_password(self):
         blob = self.exporter.export_bytes("hunter2-secret")
         self.assertNotIn(b"hunter2-secret", blob)

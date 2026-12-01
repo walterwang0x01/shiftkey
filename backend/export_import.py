@@ -168,8 +168,11 @@ class ExportImport:
                     raw = base64.b64decode(files[filename], validate=True)
                 except Exception:
                     continue
-                with open(os.path.join(target, filename), "wb") as f:
+                path = os.path.join(target, filename)
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as f:
                     f.write(raw)
+                os.chmod(path, 0o600)
             imported.append(name)
         return {"imported": sorted(imported), "skipped": sorted(skipped)}
 
