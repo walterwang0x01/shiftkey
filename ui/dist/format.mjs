@@ -107,8 +107,13 @@ function poolReady(r) {
   return !!r && Array.isArray(r.slots);
 }
 
+// Kiro 说这个账号没开通 Kiro：按后台给的 kind 判断，不看文字。
+function isNoKiro(slot) {
+  return !!(slot && slot.error && slot.error.kind === "no_kiro");
+}
+
 export {
-  fmtN, fmtSeen, fmtClock, fmtPct, fmtUSD, fmtForecastTime, remainingOf,
+  isNoKiro, fmtN, fmtSeen, fmtClock, fmtPct, fmtUSD, fmtForecastTime, remainingOf,
   regionKey, regionText, regionShort, planText, slotFor, predictionText, slotWarning,
   poolReady,
 };

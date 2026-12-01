@@ -24,6 +24,12 @@ class DisplayProbeTests(unittest.TestCase):
     def test_credit_numbers_are_rounded_to_whole_units(self):
         self.probe("number")
 
+    def test_no_kiro_cells_are_grey_and_counted_apart(self):
+        self.probe("nokiro")
+
+    def test_next_card_has_a_usage_bar(self):
+        self.probe("nextbar")
+
     def test_pool_view_is_ready_only_with_a_slots_array(self):
         self.probe("ready")
 

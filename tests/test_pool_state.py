@@ -119,6 +119,35 @@ class ViewTests(unittest.TestCase):
         view = self.pool_state.view()
         self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("b", US))
 
+    def test_next_skips_slots_without_kiro(self):
+        self.seed_profiles()
+        self.store.arn = EU
+        data = pool_state.load(self.root)
+        data["errors"][pool_state.slot_key("b@example.com", US)] = {
+            "kind": "no_kiro", "text": "x"}
+        pool_state.save(data, self.root)
+        view = self.pool_state.view()
+        self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("b", EU))
+
+    def test_next_is_null_when_only_no_kiro_slots_remain(self):
+        data = pool_state.load(self.root)
+        data["profiles"]["a@example.com"] = [US]
+        data["profiles"]["b@example.com"] = [US]
+        data["errors"][pool_state.slot_key("b@example.com", US)] = {
+            "kind": "no_kiro", "text": "x"}
+        pool_state.save(data, self.root)
+        self.assertIsNone(self.pool_state.view()["next"])
+
+    def test_next_still_picks_slot_with_other_errors(self):
+        self.seed_profiles()
+        self.store.arn = EU
+        data = pool_state.load(self.root)
+        data["errors"][pool_state.slot_key("b@example.com", US)] = {
+            "kind": "network", "text": "x"}
+        pool_state.save(data, self.root)
+        view = self.pool_state.view()
+        self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("b", US))
+
     def test_next_is_null_when_all_slots_are_full_or_logins_expired(self):
         data = pool_state.load(self.root)
         for email in ("a@example.com", "b@example.com"):
