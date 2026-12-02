@@ -78,6 +78,20 @@ EN = {
     "route.feishu_test_sent": "Test message sent",
     "route.feishu_cleared": "Feishu webhook cleared",
     "route.password_required": "Enter a password first",
+    # ---- crew_account: the account Crew uses ----
+    "crew_account.reason_signin_required": "The Kiro login Crew uses no longer works; sign in again",
+    "crew_account.reason_account_unproven": "Crew cannot tell which account is signed in",
+    "crew_account.reason_api_key": "Crew uses an API key; there is no account to show",
+    "crew_account.reason_plan_without_limit": "This plan has no credit limit; Crew cannot read its credits",
+    "crew_account.reason_unread": "Crew has not read the credits yet",
+    "crew_account.bad_shape": "The credits reply from Crew has an unknown shape",
+    "crew_account.unavailable_no_gateway": "Cannot read the account Crew uses: no gateway address or app secret",
+    "crew_account.unavailable_bad_proof": "Cannot read the account Crew uses: gateway address verification failed",
+    "crew_account.unavailable_error": "Cannot read the account Crew uses: {why}",
+    "crew_account.unavailable_read_failed": "Cannot read the account Crew uses: reading failed",
+    "crew_account.unavailable_forbidden": ("Reading Crew's credits is not approved yet: approve "
+                                           "/api/sessions/usage in the app permissions"),
+    "crew_account.unavailable_status": "Cannot read the account Crew uses: the endpoint returned {code}",
     # ---- private_browser: incognito window ----
     "private_browser.copy_hint": ("Tap \"Copy link\", open an incognito window in Chrome with "
                                   "Cmd+Shift+N, and paste it there."),

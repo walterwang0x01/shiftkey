@@ -19,6 +19,7 @@ import math
 import os
 import re
 
+import i18n
 import running_check
 
 USAGE_PATH = "/api/sessions/usage"
@@ -28,13 +29,14 @@ _REGION_RE = re.compile(r"(?:^|[^a-z])([a-z]{2}(?:-[a-z]+)+-\d)$")
 _MAX_EMAIL = 254
 _MAX_CREDITS = 1_000_000.0
 
-# Crew 读不到额度时写的原因（kiro_crew/dashboard/handlers/sessions_parts/usage_scrape.py）
+# Crew 读不到额度时写的原因（kiro_crew/dashboard/handlers/sessions_parts/usage_scrape.py）；
+# 值是「出文字的函数」，出口按后台语言取
 SIGNIN_REQUIRED = "signin_required"
 _REASONS = {
-    SIGNIN_REQUIRED: "Crew 用的 Kiro 登录不能用了，要重新登录",
-    "account_unproven": "Crew 认不出现在登的是哪个账号",
-    "api_key": "Crew 用的是 API key，没有账号可显示",
-    "plan_without_limit": "这个账号的套餐没有额度上限，Crew 读不到它的额度",
+    SIGNIN_REQUIRED: lambda: i18n.t("crew_account.reason_signin_required"),
+    "account_unproven": lambda: i18n.t("crew_account.reason_account_unproven"),
+    "api_key": lambda: i18n.t("crew_account.reason_api_key"),
+    "plan_without_limit": lambda: i18n.t("crew_account.reason_plan_without_limit"),
 }
 
 
@@ -73,7 +75,7 @@ def parse(payload):
     """把 `/api/sessions/usage` 的回包变成页面要的样子。"""
     usage = payload.get("usage") if isinstance(payload, dict) else None
     if not isinstance(usage, dict):
-        return _unavailable("Crew 额度读数的结构不认识")
+        return _unavailable(i18n.t("crew_account.bad_shape"))
     if not usage:
         # Crew 刚发现换了账号，旧读数丢掉了，新的正在读
         return {"available": True, "loading": True, "signed_in": False, "email": "",
@@ -83,8 +85,9 @@ def parse(payload):
         reason = usage.get("reason")
         if reason == SIGNIN_REQUIRED:
             return {"available": True, "signed_in": False, "email": "", "region": "",
-                    "reason": _REASONS[SIGNIN_REQUIRED], "settings_route": SETTINGS_ROUTE}
-        return _unavailable(_REASONS.get(reason) or "Crew 还没读到额度")
+                    "reason": _REASONS[SIGNIN_REQUIRED](), "settings_route": SETTINGS_ROUTE}
+        make = _REASONS.get(reason)
+        return _unavailable(make() if make else i18n.t("crew_account.reason_unread"))
     return {
         "available": True,
         "signed_in": True,
@@ -108,11 +111,11 @@ def fetch(env=None, opener=None, timeout=10, app_name=None):
     app = app_name or env.get("KIROCREW_APP_NAME") or running_check.DEFAULT_APP_NAME
 
     if not origin or not secret:
-        return _unavailable("读不到 Crew 用的账号：没有网关地址或应用密钥")
+        return _unavailable(i18n.t("crew_account.unavailable_no_gateway"))
     expected = hmac.new(secret.encode("utf-8"), origin.encode("utf-8"),
                         hashlib.sha256).hexdigest()
     if not proof or not hmac.compare_digest(expected, proof):
-        return _unavailable("读不到 Crew 用的账号：网关地址校验不通过")
+        return _unavailable(i18n.t("crew_account.unavailable_bad_proof"))
 
     try:
         token = running_check._exchange_token(origin, app, secret, opener, timeout)
@@ -121,14 +124,14 @@ def fetch(env=None, opener=None, timeout=10, app_name=None):
             token = running_check._exchange_token(origin, app, secret, opener, timeout)
             code, body = running_check._get_json(origin, USAGE_PATH, None, token, opener, timeout)
     except running_check._GatewayError as e:
-        return _unavailable(f"读不到 Crew 用的账号：{e}")
+        return _unavailable(i18n.t("crew_account.unavailable_error", why=e))
     except Exception:
-        return _unavailable("读不到 Crew 用的账号：读取过程出错")
+        return _unavailable(i18n.t("crew_account.unavailable_read_failed"))
 
     if code == 403:
-        return _unavailable("还没批准读 Crew 的额度：请在应用权限里批准 /api/sessions/usage")
+        return _unavailable(i18n.t("crew_account.unavailable_forbidden"))
     if code != 200:
-        return _unavailable(f"读不到 Crew 用的账号：接口返回 {code}")
+        return _unavailable(i18n.t("crew_account.unavailable_status", code=code))
     return parse(body)
 
 
