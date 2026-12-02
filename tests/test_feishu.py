@@ -67,6 +67,24 @@ class WebhookValidationTests(unittest.TestCase):
     def test_lookalike_host_is_rejected(self):
         self.assertNotEqual(feishu.validate_webhook(
             "https://open.feishu.cn.evil.com/open-apis/bot/v2/hook/abcdefgh"), "")
+        # 这两个会骗过 endswith 式的主机检查，必须用精确匹配挡住
+        for host in ("xopen.feishu.cn", "evilopen.larksuite.com"):
+            self.assertNotEqual(feishu.validate_webhook(
+                f"https://{host}/open-apis/bot/v2/hook/abcdefgh"), "", host)
+
+    def test_whitespace_and_special_characters_are_rejected(self):
+        # urlsplit 会悄悄删掉换行和制表符，校验不能只看删过的那串
+        for url in (
+                "https://open.feishu.cn/open-apis/bot/v2/hook/abcde\nfghi",
+                "https://open.feishu.cn/open-apis/bot/v2/hook/abcde\tfghi",
+                "https://open.feishu.cn /open-apis/bot/v2/hook/abcdefgh",
+                "https://open.feishu.cn／open-apis/bot/v2/hook/abcdefgh",
+                "https://open.feishu.cn/open-apis/bot/v2/hook/abcdefgh\n?x=1",
+        ):
+            self.assertNotEqual(feishu.validate_webhook(url), "", repr(url))
+        # 两头有空白没问题（server 会先 strip），中间夹了就拒
+        self.assertEqual(
+            feishu.validate_webhook("  https://open.feishu.cn/open-apis/bot/v2/hook/abcdefgh  \n"), "")
 
 
 class SecretValidationTests(unittest.TestCase):

@@ -25,12 +25,17 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
 def validate_webhook(url):
-    """校验机器人地址。返回错误说明，合格返回空串。"""
+    """校验机器人地址。返回错误说明，合格返回空串。
+
+    先查字符再拆网址：urlsplit 会悄悄删掉换行和制表符，校验删过的串、存下原串，
+    以后每次都发不出去。"""
     if not isinstance(url, str) or not url.strip():
         return "webhook 要是一个网址"
     url = url.strip()
     if len(url) > MAX_URL:
         return "网址太长（最多 " + str(MAX_URL) + " 个字符）"
+    if any(not (33 <= ord(c) <= 126) for c in url):
+        return "网址里不能有空格、换行或其他特殊字符"
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https":
         return "网址要用 https"
@@ -45,7 +50,7 @@ def validate_webhook(url):
     if not parsed.path.startswith(HOOK_PREFIX):
         return "路径要是 " + HOOK_PREFIX + "<令牌>"
     token = parsed.path[len(HOOK_PREFIX):]
-    if not TOKEN_RE.match(token):
+    if not TOKEN_RE.fullmatch(token):
         return "令牌只能是字母、数字和短横线，8 到 64 个字符"
     return ""
 
