@@ -662,6 +662,87 @@ class WaitForIdleTests(unittest.TestCase):
         self.assertEqual((self.store.email, self.store.arn), ("a@example.com", US))
         self.assertEqual(self.reads, 1)
 
+    # ---------- 等待期间用户换格 / 额度变化 ----------
+
+    def test_manual_switch_during_wait_is_not_switched_away(self):
+        # 第一次 60 秒等待里，用户手动切到 a|EU（读数 10%）；终端一关也不把它切走
+        self.build(idle_at=1180)
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        # 模拟用户手动切换（use_slot 不改 status）
+        data = pool_state.load(self.root)
+        data["profiles"]["a@example.com"] = [US, EU]
+        pool_state.save(data, self.root)
+        ok, msg = self.auto.state.use_slot("a", EU)
+        self.assertTrue(ok, msg)
+        self.pct[("a@example.com", EU)] = 10.0
+        self.reads = 0
+        for _ in range(100):
+            if pool_state.load(self.root)["status"] == "ok":
+                break
+            time.sleep(0.02)
+        data = pool_state.load(self.root)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["detail"], "当前这格已经换了，这次不切")
+        self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
+        self.assertEqual(self.reads, 0)      # 只用已有的读数，没有重新读额度
+
+    def test_refreshed_reading_below_threshold_stops_the_wait(self):
+        # 当前格没变，等待里额度被刷新成 20%（月初重置）：不切
+        self.build(idle_at=1180)
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        key = pool_state.slot_key("a@example.com", US)
+        data = pool_state.load(self.root)
+        data["readings"][key] = {"used": 20, "limit": 100, "remaining": 80,
+                                 "percentage": 20, "resets": "2027-01-01",
+                                 "overage": "disabled"}
+        pool_state.save(data, self.root)
+        for _ in range(100):
+            if pool_state.load(self.root)["status"] == "ok":
+                break
+            time.sleep(0.02)
+        data = pool_state.load(self.root)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["detail"], "已用 20%，不用切")
+        self.assertEqual((self.store.email, self.store.arn), ("a@example.com", US))
+
+    def test_raised_threshold_stops_the_wait(self):
+        # 当前格没变，等待里把切换线调到 99（读数 96%）：不切
+        self.build(idle_at=1180)
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        settings.save({"threshold": 99}, self.root)
+        key = pool_state.slot_key("a@example.com", US)
+        data = pool_state.load(self.root)
+        data["readings"][key] = {"used": 960, "limit": 1000, "remaining": 40,
+                                 "percentage": 96, "resets": "2026-12-01",
+                                 "overage": "disabled"}
+        pool_state.save(data, self.root)
+        for _ in range(100):
+            if pool_state.load(self.root)["status"] == "ok":
+                break
+            time.sleep(0.02)
+        data = pool_state.load(self.root)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["detail"], "已用 96%，不用切")
+        self.assertEqual((self.store.email, self.store.arn), ("a@example.com", US))
+
+    def test_no_reading_still_switches_when_idle(self):
+        # 等待里没有读数的格（读不到额度的情形）：一空照旧切
+        self.build(idle_at=1060)
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        data = pool_state.load(self.root)
+        data["readings"] = {}
+        pool_state.save(data, self.root)
+        for _ in range(100):
+            if pool_state.load(self.root)["status"] == "switched":
+                break
+            time.sleep(0.02)
+        self.assertEqual(pool_state.load(self.root)["status"], "switched")
+        self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
+
 
 class AutoBusy(unittest.TestCase):
     """server.auto_busy：终端和 Kiro Crew 都空着才能切；读不到 Crew 的运行状态也不切。"""
