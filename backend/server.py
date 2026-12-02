@@ -112,7 +112,8 @@ def auto_instance():
     if AUTO is None:
         AUTO = auto_switch.AutoSwitch(
             pool_state_instance(), lambda: pool_instance().read_current(),
-            busy=auto_busy, on_switched=lambda: pool_instance().refresh_in_background())
+            terminal=auto_switch.terminal_busy, crew=auto_crew_busy,
+            on_switched=lambda: pool_instance().refresh_in_background())
     return AUTO
 
 
@@ -193,14 +194,12 @@ def busy_reply(state):
             "sessions": state.get("sessions") or []}
 
 
-def auto_busy():
-    """自动切换前要过的关。返回不能切的原因，能切就返回空串。
+def auto_crew_busy():
+    """只看 Kiro Crew 能不能切。返回不能切的原因，能切就返回空串。
 
-    Crew 跟着 kiro-cli 用同一个登录时，切 kiro-cli 就是切 Crew，所以 Crew 有任务在跑也不切。
-    读不到 Crew 的运行状态也当有任务，不切。"""
-    why = auto_switch.terminal_busy()
-    if why:
-        return why
+    Crew 跟着 kiro-cli 用同一个登录时，切 kiro-cli 就是切 Crew，所以 Crew 有任务
+    在跑也不切。读不到 Crew 的运行状态也当有任务，不切（busy_override 开着除外，
+    由 AutoSwitch 决定）。"""
     state = running_state()
     if not state.get("busy"):
         return ""
@@ -208,6 +207,14 @@ def auto_busy():
     if reason.startswith("读不到"):
         return reason.replace("读不到运行状态", "读不到 Kiro Crew 的运行状态", 1) + "，先不切"
     return "Kiro Crew " + (reason if reason.startswith("有") else "有 " + reason) + "，等跑完再切"
+
+
+def auto_busy():
+    """终端和 Kiro Crew 都空着才能切。等待轮询的兜底检查。"""
+    why = auto_switch.terminal_busy()
+    if why:
+        return why
+    return auto_crew_busy()
 
 
 def current_credits():

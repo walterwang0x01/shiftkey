@@ -185,6 +185,8 @@ function Page() {
     saveSettings({ order: orderKeys, skip: next });
   };
   const resetOrder = () => saveSettings({ order: [], skip: [] }, "已恢复默认顺序");
+  const toggleBusyOverride = () => saveSettings(
+    { busy_override: !((cfg && cfg.busy_override) || false) }, "已保存");
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
     flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
     setTimeout(reloadPoolView, 800);
@@ -249,15 +251,11 @@ function Page() {
           "打开后每 10 分钟查一次 kiro-cli 的额度，用到 " + String((poolView && poolView.threshold) || 95)
           + "% 就按列表顺序换到下一个还有额度的账号或区域。终端里开着 kiro-cli 聊天、或 Kiro Crew 有任务在跑时先不切，等空下来再切。定时任务和工作流查不到，不算在内。"),
         h("div", { className: "kf-fine" }, "不会切到已经满的、没开通 Kiro 的和登录过期的格。"),
-        h("div", { className: "kf-field", style: { marginTop: "12px" } },
-          h("span", null, "切换线（%）"),
-          h("div", { className: "kf-actions" },
-            h("input", { className: "kf-input", type: "number", min: 10, max: 99,
-              value: thresholdDraft, "data-testid": "threshold-input",
-              onChange: (e) => setThresholdDraft(e.target.value) }),
-            h(Btn, { onClick: saveThreshold, "data-testid": "threshold-save" }, "保存")),
-          h("div", { className: "kf-fine" },
-            "1,000 额度的小格子建议设 90：切走以后，旧号可能还会再用掉一点。")),
+        h("label", { className: "kf-order-skip", style: { marginTop: "10px", display: "flex" } },
+          h("input", { type: "checkbox", checked: !!(cfg && cfg.busy_override),
+            onChange: toggleBusyOverride, "data-testid": "busy-override" }),
+          "Kiro Crew 在忙也切（实验）"),
+        h("div", { className: "kf-fine" }, "正在跑的任务可能出错，或者还会用旧号一会儿。"),
         h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
           "切换顺序（自动切换按这个顺序挑下一格）"),
         orderLines.length

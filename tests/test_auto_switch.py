@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 
 import _support  # noqa: F401  把 backend 加进 sys.path
@@ -82,13 +83,15 @@ class Case(unittest.TestCase):
         self.store = FakeStore()
         self.pct = {}          # (email, arn) -> 已用百分比
         self.notes = []
-        self.busy = False
+        self.busy = False       # 终端里 kiro-cli 聊天的检查结果
+        self.crew_busy = ""     # Kiro Crew 的检查结果
         self.picker = FakePicker(self.store)
         state = pool_state.PoolState(self.store, "kiro-cli", self.picker, root=self.root,
                                      clock=lambda: 1000, today="2026-11-25",
                                      notifier=self.notes.append)
         self.auto = auto_switch.AutoSwitch(
-            state, self.read, busy=lambda: self.busy, clock=lambda: 1000,
+            state, self.read, terminal=lambda: self.busy,
+            crew=lambda: self.crew_busy, clock=lambda: 1000,
             today="2026-11-25", notifier=self.notes.append)
         settings.save({"auto_switch": True}, self.root)
 
@@ -151,7 +154,7 @@ class Case(unittest.TestCase):
 
     def test_crew_task_running_waits(self):
         self.pct[("a@example.com", US)] = 99
-        self.busy = "Kiro Crew 有 2 个任务在运行，等跑完再切"
+        self.crew_busy = "Kiro Crew 有 2 个任务在运行，等跑完再切"
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         self.assertIn("Kiro Crew 有 2 个任务在运行", data["detail"])
@@ -163,7 +166,7 @@ class Case(unittest.TestCase):
 
         def broken():
             raise RuntimeError("boom")
-        self.auto.busy = broken
+        self.auto.crew = broken
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         self.assertEqual(self.where(), ("a@example.com", US))
@@ -172,7 +175,7 @@ class Case(unittest.TestCase):
         # 第一次看是空的；列完区域、真要切之前再看，已经有任务在跑了
         self.pct[("a@example.com", US)] = 99
         answers = ["", "Kiro Crew 有 1 个任务在运行，等跑完再切"]
-        self.auto.busy = lambda: answers.pop(0) if answers else "不该再问"
+        self.auto.crew = lambda: answers.pop(0) if answers else "不该再问"
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         self.assertIn("1 个任务在运行", data["detail"])
@@ -379,7 +382,7 @@ class SettingsDefaults(unittest.TestCase):
         auto = auto_switch.AutoSwitch(state, lambda: (
             True, "", {"used": 990, "limit": 1000, "percentage": 99,
                        "resets": "2026-12-01", "plan": "", "overage": "disabled"}),
-            busy=lambda: "", clock=lambda: 1000, today="2026-11-25",
+            clock=lambda: 1000, today="2026-11-25",
             notifier=notes.append)
         os.makedirs(self.root, exist_ok=True)
         with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
@@ -431,7 +434,7 @@ class NotificationLockTests(unittest.TestCase):
                                      today="2026-11-25", notifier=lambda text: None,
                                      pusher=push)
         self.auto = auto_switch.AutoSwitch(
-            state, self.read, busy=lambda: "", clock=lambda: 1000,
+            state, self.read, clock=lambda: 1000,
             today="2026-11-25", notifier=lambda text: None, pusher=push)
         settings.save({"auto_switch": True}, self.root)
 
@@ -488,7 +491,7 @@ class AutoSwitchCheckAlerts(unittest.TestCase):
                                      root=self.root, clock=lambda: 1000,
                                      today="2026-11-25", notifier=self.notes.append)
         self.auto = auto_switch.AutoSwitch(
-            state, self.read, busy=lambda: "", clock=lambda: 1000, today="2026-11-25",
+            state, self.read, clock=lambda: 1000, today="2026-11-25",
             notifier=self.notes.append)
         settings.save({"auto_switch": True}, self.root)
 
@@ -503,6 +506,161 @@ class AutoSwitchCheckAlerts(unittest.TestCase):
         self.assertEqual(data["status"], "switched")
         self.assertTrue(any("已切换到" in n for n in self.notes))
         self.assertIn("额度提醒：「a」美国 us-east-1 已用 99.0%（99 / 100）", self.notes)
+
+
+class BusyOverrideTests(unittest.TestCase):
+    """busy_override（实验）：Crew 在忙也切，读不到 Crew 也切；终端里开着 kiro-cli 照样不切。"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.store = FakeStore()
+        self.pct = {}
+        self.notes = []
+        self.terminal = ""
+        self.crew_busy = ""
+        state = pool_state.PoolState(self.store, "kiro-cli", FakePicker(self.store),
+                                     root=self.root, clock=lambda: 1000,
+                                     today="2026-11-25", notifier=self.notes.append)
+        self.auto = auto_switch.AutoSwitch(
+            state, self.read, terminal=lambda: self.terminal,
+            crew=lambda: self.crew_busy, clock=lambda: 1000, today="2026-11-25",
+            notifier=self.notes.append)
+
+    def read(self):
+        pct = self.pct.get((self.store.email, self.store.arn), 10.0)
+        return True, "", {"used": pct * 10, "limit": 1000, "percentage": pct,
+                          "resets": "2026-12-01", "plan": "KIRO PRO", "overage": "disabled"}
+
+    def where(self):
+        return self.store.email, self.store.arn
+
+    def test_switches_while_crew_busy_with_override(self):
+        settings.save({"auto_switch": True, "busy_override": True}, self.root)
+        self.pct[("a@example.com", US)] = 99
+        self.crew_busy = "Kiro Crew 有 2 个任务在运行，等跑完再切"
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual(self.where(), ("a@example.com", EU))
+
+    def test_crew_busy_still_waits_without_override(self):
+        settings.save({"auto_switch": True}, self.root)
+        self.pct[("a@example.com", US)] = 99
+        self.crew_busy = "Kiro Crew 有 2 个任务在运行，等跑完再切"
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        self.assertEqual(self.where(), ("a@example.com", US))
+        self.assertEqual(self.auto.state.picker.selected, [])
+
+    def test_switches_when_crew_state_is_unreadable_with_override(self):
+        settings.save({"auto_switch": True, "busy_override": True}, self.root)
+        self.pct[("a@example.com", US)] = 99
+
+        def broken():
+            raise RuntimeError("boom")
+        self.auto.crew = broken
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual(self.where(), ("a@example.com", EU))
+
+    def test_terminal_chat_waits_even_with_override(self):
+        settings.save({"auto_switch": True, "busy_override": True}, self.root)
+        self.pct[("a@example.com", US)] = 99
+        self.terminal = auto_switch.TERMINAL_BUSY
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        self.assertIn("终端", data["detail"])
+        self.assertEqual(self.where(), ("a@example.com", US))
+        self.assertEqual(self.auto.state.picker.selected, [])
+
+    def test_override_switches_even_if_a_task_starts_before_the_switch(self):
+        # busy_override 开着：列完区域、真要切之前 Crew 开始跑——实验选项就是接受了这个风险
+        settings.save({"auto_switch": True, "busy_override": True}, self.root)
+        self.pct[("a@example.com", US)] = 99
+        self.crew_busy = "Kiro Crew 有 1 个任务在运行，等跑完再切"
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual(self.where(), ("a@example.com", EU))
+
+    def test_without_override_a_task_that_starts_stops_the_switch(self):
+        # busy_override 关着：切前再看一次，刚好有任务开始跑就不切
+        settings.save({"auto_switch": True}, self.root)
+        self.pct[("a@example.com", US)] = 99
+        answers = ["", "Kiro Crew 有 1 个任务在运行，等跑完再切"]
+        self.auto.crew = lambda: answers.pop(0) if answers else "不该再问"
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        self.assertIn("1 个任务在运行", data["detail"])
+        self.assertEqual(self.store.used, [])
+
+
+class WaitForIdleTests(unittest.TestCase):
+    """到线但在忙：每 60 秒看一次 Crew 和终端，一空就切，期间不重读额度。"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.store = FakeStore()
+        self.pct = {("a@example.com", US): 99.0}
+        self.notes = []
+        self.now = 1000.0
+        self.reads = 0
+        self.slept = []
+        self.state = pool_state.PoolState(self.store, "kiro-cli", FakePicker(self.store),
+                                          root=self.root, clock=lambda: int(self.now),
+                                          today="2026-11-25", notifier=self.notes.append)
+
+    def build(self, idle_at):
+        def crew():
+            if self.now >= idle_at:
+                return ""
+            return "Kiro Crew 有 1 个任务在运行，等跑完再切"
+
+        def read():
+            self.reads += 1
+            pct = self.pct.get((self.store.email, self.store.arn), 10.0)
+            return True, "", {"used": pct * 10, "limit": 1000, "percentage": pct,
+                              "resets": "2026-12-01", "plan": "KIRO PRO",
+                              "overage": "disabled"}
+
+        def fake_sleep(seconds):
+            time.sleep(0.001)   # 让出 GIL：主线程先把 waiting 状态落盘，线程再读
+            self.now += seconds
+            self.slept.append((self.now, seconds))
+
+        settings.save({"auto_switch": True}, self.root)
+        self.auto = auto_switch.AutoSwitch(
+            self.state, read, terminal=lambda: "", crew=crew,
+            clock=lambda: int(self.now), today="2026-11-25",
+            notifier=self.notes.append, idle_sleep=fake_sleep)
+
+    def test_switches_within_60s_after_crew_freed(self):
+        # Crew 忙 3 分钟后空下来：第 3 次 60 秒轮询发现空闲，马上切
+        self.build(idle_at=1180)
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        self.assertEqual(self.reads, 1)
+        for _ in range(100):
+            if pool_state.load(self.root)["status"] == "switched":
+                break
+            time.sleep(0.02)
+        self.assertEqual(pool_state.load(self.root)["status"], "switched")
+        self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
+        # 只在最初检查和切完确认时各读了一次额度，60 秒轮询期间没有读
+        self.assertEqual(self.reads, 2)
+        self.assertEqual([s for _, s in self.slept], [60, 60, 60])
+
+    def test_stops_waiting_when_the_switch_is_turned_off(self):
+        self.build(idle_at=1180)
+        self.auto.check_once()
+        settings.save({"auto_switch": False}, self.root)
+        for _ in range(100):
+            if not self.auto.waiting:
+                break
+            time.sleep(0.02)
+        self.assertFalse(self.auto.waiting)
+        self.assertEqual((self.store.email, self.store.arn), ("a@example.com", US))
+        self.assertEqual(self.reads, 1)
 
 
 class AutoBusy(unittest.TestCase):
@@ -523,6 +681,7 @@ class AutoBusy(unittest.TestCase):
 
     def test_both_idle_can_switch(self):
         self.assertEqual(self.server.auto_busy(), "")
+        self.assertEqual(self.server.auto_crew_busy(), "")
 
     def test_terminal_chat_blocks(self):
         self.terminal = True
@@ -530,21 +689,30 @@ class AutoBusy(unittest.TestCase):
 
     def test_crew_tasks_block(self):
         self.crew = {"busy": True, "reason": "2 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
-        self.assertEqual(self.server.auto_busy(), "Kiro Crew 有 2 个任务在运行，等跑完再切")
+        self.assertEqual(self.server.auto_crew_busy(), "Kiro Crew 有 2 个任务在运行，等跑完再切")
 
     def test_crew_subagents_block(self):
         self.crew = {"busy": True, "reason": "有 3 个子代理正在运行", "sessions": []}
-        self.assertEqual(self.server.auto_busy(), "Kiro Crew 有 3 个子代理正在运行，等跑完再切")
+        self.assertEqual(self.server.auto_crew_busy(), "Kiro Crew 有 3 个子代理正在运行，等跑完再切")
 
     def test_unreadable_crew_blocks(self):
         self.crew = {"busy": True, "reason": "读不到运行状态：会话接口返回 500", "sessions": []}
-        self.assertEqual(self.server.auto_busy(), "读不到 Kiro Crew 的运行状态：会话接口返回 500，先不切")
+        self.assertEqual(self.server.auto_crew_busy(),
+                         "读不到 Kiro Crew 的运行状态：会话接口返回 500，先不切")
 
     def test_broken_check_blocks(self):
         def boom():
             raise RuntimeError("boom")
         self.server.RUNNING_CHECK = boom
-        self.assertIn("先不切", self.server.auto_busy())
+        self.assertIn("先不切", self.server.auto_crew_busy())
+
+    def test_auto_busy_combines_terminal_and_crew(self):
+        self.assertEqual(self.server.auto_busy(), "")
+        self.terminal = True
+        self.assertEqual(self.server.auto_busy(), auto_switch.TERMINAL_BUSY)
+        self.terminal = False
+        self.crew = {"busy": True, "reason": "1 个任务在运行", "sessions": []}
+        self.assertIn("Kiro Crew", self.server.auto_busy())
 
     def test_wired_into_auto_switch_and_stops_a_switch(self):
         from unittest import mock
@@ -558,7 +726,8 @@ class AutoBusy(unittest.TestCase):
         auto = auto_switch.AutoSwitch(
             state, lambda: (True, "", {"used": 990, "limit": 1000, "percentage": 99,
                                        "resets": "2026-12-01", "plan": "", "overage": "disabled"}),
-            busy=self.server.auto_busy, clock=lambda: 1000, today="2026-11-25",
+            terminal=auto_switch.terminal_busy, crew=self.server.auto_crew_busy,
+            clock=lambda: 1000, today="2026-11-25",
             notifier=lambda t: None)
         settings.save({"auto_switch": True}, root)
         self.crew = {"busy": True, "reason": "1 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
@@ -596,7 +765,7 @@ class EndpointTests(_support.ServerCase):
         self.auto = auto_switch.AutoSwitch(
             state, lambda: (True, "", {"used": 990, "limit": 1000, "percentage": 99,
                                        "resets": "2026-12-01", "plan": "", "overage": "disabled"}),
-            busy=lambda: False, clock=lambda: 1000, today="2026-11-25",
+            terminal=lambda: "", crew=lambda: "", clock=lambda: 1000, today="2026-11-25",
             notifier=lambda t: None)
         for target, name, value in ((server, "AUTO", self.auto),):
             patcher = mock.patch.object(target, name, value)
