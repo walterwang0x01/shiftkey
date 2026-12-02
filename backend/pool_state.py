@@ -214,7 +214,7 @@ def _overage_step(cost):
 
 
 def alert_text(name, arn, level, reading):
-    where = f"「{name}」{_region(arn)} "
+    where = i18n.t("pool_state.where", name=name, region=_region(arn))
     if level == OVER:
         over = overage_amount(reading)
         cost = overage_cost(reading)
@@ -403,7 +403,7 @@ class PoolState:
             return []
         for alert in found:
             data["alerts"][alert["slot"]] = alert["entry"]
-            self._log(data, "额度提醒：" + alert["text"])
+            self._log(data, i18n.t("alert.prefix") + alert["text"])
         return found
 
     def _push(self, key, body):

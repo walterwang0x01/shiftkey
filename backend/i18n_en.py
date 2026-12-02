@@ -33,6 +33,7 @@ EN = {
     "pool_state.feishu_failed_log": "Feishu notification failed ({why})",
     "pool_state.feishu_send_error": "sending failed",
     "pool_state.feishu_prefix": "ShiftKey credit alert\n",
+    "pool_state.where": "\"{name}\" {region} ",
     # ---- settings validation ----
     "settings.threshold_range": "threshold must be an integer between 10 and 99",
     "settings.order_rule": ("order must be a list of \"email|arn:aws:...\" entries, at most 200 items, "
