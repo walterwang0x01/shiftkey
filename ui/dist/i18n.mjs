@@ -19,12 +19,13 @@ function browserLang() {
 
 let override = "";        // 「跟随 Kiro Crew」算出来的语言；空 = 跟着浏览器
 
-// chooseLang 由 page.mjs 传入 settings.language 和 ui_lang，决定整页用哪种语言。
-export function applyLanguage(language, uiLang) {
+// chooseLang 由 page.mjs 传入 settings.language，决定整页用哪种语言。
+// 只看设置里的 language 和 Kiro Crew 网页的 lang，不看后台存的 ui_lang；
+// 算出来的语言和后台存的不一样时，由 page.mjs POST /api/settings 告诉后台。
+export function applyLanguage(language) {
   if (language === "zh") override = "zh";
   else if (language === "en") override = "en";
   else override = "";
-  if (uiLang === "en" || uiLang === "zh") return uiLang;
   return override || browserLang();
 }
 

@@ -681,8 +681,17 @@ def prepare_data_dirs(root, store_dir):
     account_store.ensure_private_dir(store_dir)
 
 
+def restore_ui_lang(root=None):
+    """启动时把存着的界面语言交给 i18n：设置里存了 zh/en 就跟着它，
+    文件不在或没存过就用中文。页面选好语言后会 POST /api/settings 存进来。"""
+    saved = settings.load(root).get("ui_lang", "")
+    if saved in ("zh", "en"):
+        i18n.set_ui_lang(saved)
+
+
 if __name__ == "__main__":
     prepare_data_dirs(pool_state.ROOT, STORE)
+    restore_ui_lang(pool_state.ROOT)
     store().recover_relogin_leftovers()
     # 一启动就在后台先查好当前账号：whoami 要联网，慢的时候要 20 秒，别让第一次打开页面干等
     threading.Thread(target=store().current_for_display, daemon=True).start()

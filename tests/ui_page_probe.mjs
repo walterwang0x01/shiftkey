@@ -148,6 +148,23 @@ function useEnglishSettings() {
   setReply("/list", Object.assign({}, replies["/list"]));
 }
 
+// ---- 假 DOM：documentElement.lang 和 MutationObserver，只观察不真改 ----
+class FakeMO {
+  constructor(cb) { FakeMO.instances.push(this); this.cb = cb; }
+  observe() { this.observed = true; }
+  disconnect() { this.disconnected = true; }
+}
+FakeMO.instances = [];
+function withDom(lang) {
+  globalThis.document = { documentElement: { lang } };
+  globalThis.MutationObserver = FakeMO;
+}
+const posts = (path) => calls.filter((c) => c.method === "POST" && c.path === path);
+const fireLangChange = (newLang) => {
+  globalThis.document.documentElement.lang = newLang;
+  FakeMO.instances[FakeMO.instances.length - 1].cb([], FakeMO.instances[FakeMO.instances.length - 1]);
+};
+
 switch (process.argv[2]) {
   case "source": {
     // 页面源码里不许再直接写中文（core.mjs 的 CSS 注释是唯一例外）
@@ -237,6 +254,39 @@ switch (process.argv[2]) {
     tree = await settle();
     assert.ok(byTestId(tree, "usage-export-path"), "导出结果路径出现");
     assertEnglish(tree, "导出用量弹窗（完成）");
+    break;
+  }
+  case "lang-post-en": {
+    // 设置 language=en、后台存的 ui_lang=zh：页面按 en 渲染，并 POST {"ui_lang":"en"}
+    setReply("/settings", settings("en", "zh"));
+    const tree = await settle();
+    assertEnglish(tree, "language=en 的页面");
+    const post = posts("/settings").find((c) => c.body && c.body.ui_lang === "en");
+    assert.ok(post, "把页面语言 en 通知了后台");
+    // 边界：通知体里只有 ui_lang 这一个字段
+    assert.deepEqual(Object.keys(post.body), ["ui_lang"]);
+    break;
+  }
+  case "lang-auto-no-post": {
+    // language=auto、Kiro Crew 网页 lang=zh-CN、后台存 ui_lang=zh：两边一致，不 POST
+    withDom("zh-CN");
+    setReply("/settings", settings("auto", "zh"));
+    await settle();
+    assert.equal(posts("/settings").length, 0, "语言一致时不 POST");
+    break;
+  }
+  case "lang-switch": {
+    // Kiro Crew 网页 lang 从 en 变成 zh-CN：页面重渲染成中文，并 POST {"ui_lang":"zh"}
+    withDom("en");
+    setReply("/settings", settings("auto", "en"));
+    let tree = await settle();
+    assertEnglish(tree, "lang=en 时按英文渲染");
+    assert.equal(posts("/settings").length, 0, "两边都是 en，先不 POST");
+    fireLangChange("zh-CN");
+    tree = await settle();
+    assert.ok(textOf(tree).includes("管理你的 Kiro 登录，随时切换账号和区域"), "重渲染成了中文");
+    assert.ok(posts("/settings").some((c) => c.body && c.body.ui_lang === "zh"),
+      "把页面语言 zh 通知了后台");
     break;
   }
   default:
