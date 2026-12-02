@@ -78,6 +78,13 @@ EN = {
     "route.feishu_test_sent": "Test message sent",
     "route.feishu_cleared": "Feishu webhook cleared",
     "route.password_required": "Enter a password first",
+    # ---- pool_credits: reading credits ----
+    "pool_credits.no_kiro": "This account has no Kiro subscription and no usable region",
+    "pool_credits.not_logged_in": "kiro-cli is not signed in, or no Kiro region is selected",
+    "pool_credits.read_failed": "Something went wrong while reading the credits",
+    "pool_credits.other_account": "Read the credits of another account ({got})",
+    "pool_credits.other_account_kept": "Read the credits of another account ({email}); nothing was recorded",
+    "pool_credits.no_token": "No login token found; {next}",
     # ---- update_check: new version check ----
     "update_check.http_error": "GitHub returned {code}",
     "update_check.unreachable": "Could not reach GitHub",

@@ -73,6 +73,13 @@ ZH = {
     "route.feishu_test_sent": "已发出测试消息",
     "route.feishu_cleared": "已清除飞书地址",
     "route.password_required": "请先输入密码",
+    # ---- pool_credits：读额度 ----
+    "pool_credits.no_kiro": "这个账号没开通 Kiro，没有能用的区域",
+    "pool_credits.not_logged_in": "kiro-cli 现在没有登录，或者没选 Kiro 区域",
+    "pool_credits.read_failed": "读额度时出错了",
+    "pool_credits.other_account": "读到的是另一个账号（{got}）的额度",
+    "pool_credits.other_account_kept": "读到的是另一个账号（{email}）的额度，没有记下",
+    "pool_credits.no_token": "找不到登录令牌，{next}",
     # ---- update_check：新版本检查 ----
     "update_check.http_error": "GitHub 返回 {code}",
     "update_check.unreachable": "连不上 GitHub",
