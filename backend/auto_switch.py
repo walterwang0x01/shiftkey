@@ -340,8 +340,11 @@ class AutoSwitch:
         (self.notifier or pool_state.notify)(text)
 
     def _notify_notices(self, notices):
-        """锁外推「全满」「已切换」提醒；推不出去再退回系统通知并记进最近记录。"""
+        """锁外推「全满」「已切换」提醒；推不出去再退回系统通知并记进最近记录。
+
+        填了飞书地址就每条也发一份到飞书。"""
         for notice in notices:
+            self.state._feishu(notice["text"])
             ok, why = self._push(notice["key"], notice["text"])
             if ok:
                 continue

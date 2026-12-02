@@ -194,6 +194,9 @@ a.kf-btn{text-decoration:none;display:inline-flex;align-items:center;white-space
 .kf-order-name{min-width:0;font-weight:500}
 .kf-order-name .kf-badge{margin-left:8px;font-weight:400}
 .kf-order-skip{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted,#737373);white-space:nowrap}
+.kf-feishu{margin-top:12px;border-top:1px solid var(--border,#e6e6e6);padding-top:10px}
+.kf-feishu .kf-fields{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.kf-feishu .kf-input{height:30px}
 .kf-slots{margin-top:12px;border:1px solid var(--border,#e6e6e6);border-radius:10px;overflow:hidden}
 .kf-slot{display:flex;align-items:center;gap:14px;padding:10px 14px;border-bottom:1px solid var(--border,#e6e6e6)}
 .kf-slot:last-child{border-bottom:none}

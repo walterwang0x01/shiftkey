@@ -70,6 +70,9 @@ kirocrew app update shiftkey
   contain login credentials. Treat them like a password.
 - `~/.shiftkey/login.json` holds the company sign-in link and region you
   entered. It is not a password.
+- `~/.shiftkey/settings.json` holds your preferences. If you set a Feishu
+  webhook, the webhook URL is stored there — anyone who gets it can post to
+  your group. Treat it like a password.
 - Export files are encrypted with the password you set. Do not send them to
   anyone, and do not commit them to git.
 - ShiftKey reads and writes the local database of `kiro-cli`,
@@ -92,6 +95,8 @@ kirocrew app update shiftkey
 - It calls the local Kiro Crew gateway: `/api/apps/shiftkey/token`,
   `/api/chat/slots`, `/api/status`, `/api/sessions/usage` and
   `/api/notifications/push`.
+- If you set a Feishu webhook, it also connects to `open.feishu.cn` or
+  `open.larksuite.com` to send the same reminders to your Feishu group.
 - It runs these local commands: `kiro-cli`, `/usr/bin/security`, `sqlite3` and
   `osascript` (to open and close the Chrome window and to show system
   notifications).
@@ -180,6 +185,8 @@ kirocrew app update shiftkey
 - 备份在 `~/.shiftkey`（目录权限 700，文件权限 600）。里面有登录凭证，要和密码
   一样保管。
 - `~/.shiftkey/login.json` 存的是你填的公司登录链接和区域，不是密码。
+- `~/.shiftkey/settings.json` 存的是你的偏好设置。填了飞书机器人地址时，地址就存
+  在这里——谁拿到它都能往你的群里发消息，要和密码一样保管。
 - 导出文件用你设的密码加密。不要发给别人，也不要提交到 git。
 - ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
   `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro
@@ -197,6 +204,8 @@ kirocrew app update shiftkey
   任何数据。
 - 它会访问本机的 Kiro Crew 网关：`/api/apps/shiftkey/token`、`/api/chat/slots`、
   `/api/status`、`/api/sessions/usage` 和 `/api/notifications/push`。
+- 填了飞书机器人地址时，它会连 `open.feishu.cn` 或 `open.larksuite.com`，把同样的
+  提醒发到你的飞书群。
 - 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`sqlite3` 和
   `osascript`（开关 Chrome 窗口、弹系统通知）。
 
