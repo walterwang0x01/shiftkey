@@ -265,7 +265,7 @@ function LoginModal(props) {
   }
 
   return h(Modal, { onClose: cancel },
-    h("h3", null, isRelogin ? t("xl07", { name: targetName }) : t("p034")),
+    h("h3", null, isRelogin ? t("xl07", { name: targetName }) : t("xl08")),
     body);
 }
 
