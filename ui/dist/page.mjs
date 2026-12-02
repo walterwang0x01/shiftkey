@@ -23,6 +23,8 @@ function Page() {
   const [thresholdDraft, setThresholdDraft] = useState("");
   const [feishuWebhook, setFeishuWebhook] = useState("");
   const [feishuSecret, setFeishuSecret] = useState("");
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
   const [regionList, setRegionList] = useState({ regions: [], current: "" });
   const [modal, setModal] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -51,6 +53,8 @@ function Page() {
     setPoolView(poolReady(r) ? r : null)), []);
   const loadSettings = useCallback(() => api("/settings").then((r) =>
     setCfg(r && typeof r.threshold === "number" ? r : null)), []);
+  const loadUpdate = useCallback(() => api("/update").then((r) =>
+    setUpdateInfo(r && typeof r.current === "string" ? r : null)), []);
 
   useEffect(() => {
     refresh();
@@ -59,6 +63,7 @@ function Page() {
     loadCrew();
     reloadPoolView();
     loadSettings();
+    loadUpdate();
     const t = setInterval(refresh, 8000);
     const w = setInterval(() => { loadCrew(); reloadPoolView(); loadCredits(); }, 15000);
     return () => {
@@ -66,7 +71,7 @@ function Page() {
       clearInterval(w);
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [refresh, loadCredits, loadCrew, reloadPoolView, loadSettings]);
+  }, [refresh, loadCredits, loadCrew, reloadPoolView, loadSettings, loadUpdate]);
 
   // 设置加载好或改完后，同步切换线输入框的草稿
   useEffect(() => {
@@ -206,6 +211,28 @@ function Page() {
     return r;
   });
   const feishuSet = !!(cfg && cfg.feishu && cfg.feishu.set);
+  const toggleUpdateCheck = () => saveSettings(
+    { update_check: !((cfg && cfg.update_check) || false) }, "已保存");
+  const hasUpdate = !!(updateInfo && updateInfo.newer && updateInfo.latest);
+  const updateCommands = hasUpdate
+    ? ["kirocrew app disable shiftkey",
+       "kirocrew app uninstall shiftkey",
+       "kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref " + updateInfo.latest,
+       "kirocrew app enable shiftkey"].join("\n") : "";
+  const copyUpdateCommands = () => {
+    try {
+      navigator.clipboard.writeText(updateCommands).then(
+        () => flash("已复制更新命令", true),
+        () => flash("复制失败，请手动选择命令", false));
+    } catch (e) {
+      flash("复制失败，请手动选择命令", false);
+    }
+  };
+  const checkUpdateNow = () => api("/update/check", {}).then((r) => {
+    if (r.update) setUpdateInfo(r.update);
+    flash(r.ok ? "检查完成" : "操作失败", !!r.ok);
+    return r;
+  });
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
     flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
     setTimeout(reloadPoolView, 800);
@@ -234,6 +261,26 @@ function Page() {
           "＋ 登录新账号")),
       h(ReminderLines, { accounts, slots, poolView, running, drift, auto: poolView,
         onRelogin: (a) => onAction("relogin", a), onAttention: () => setFilter("attention") }),
+      hasUpdate
+        ? h("div", { className: "kf-updateline", "data-testid": "update-line" },
+            h(Btn, { quiet: true, onClick: () => setUpdateOpen(!updateOpen),
+              "data-testid": "update-details", "aria-expanded": updateOpen },
+              "有新版本 " + updateInfo.latest + "（现在是 " + updateInfo.current + "）"
+              + (updateOpen ? " ▾" : " · 怎么更新 ▸")))
+        : null,
+      hasUpdate && updateOpen
+        ? h("section", { className: "kf-card kf-update", "data-testid": "update-card" },
+            h("div", { className: "kf-card-label" }, "更新到 " + updateInfo.latest),
+            h("pre", { className: "kf-update-cmds", "data-testid": "update-commands" }, updateCommands),
+            h("div", { className: "kf-actions" },
+              h(Btn, { onClick: copyUpdateCommands, "data-testid": "update-copy" }, "复制"),
+              h(Btn, { onClick: checkUpdateNow, "data-testid": "update-check" }, "再查一次")),
+            h("div", { className: "kf-fine" }, "卸载不会删 ~/.shiftkey 里的备份。"),
+            h("a", { className: "kf-link", target: "_blank", rel: "noopener noreferrer",
+              href: "https://github.com/walterwang0x01/shiftkey/tree/" + updateInfo.latest,
+              "data-testid": "update-link" },
+              "https://github.com/walterwang0x01/shiftkey/tree/" + updateInfo.latest))
+        : null,
       h("div", { className: "kf-cards kf-overview" },
         h(CurrentCard, { data, credits, currentSlot, crew: crewSameSlot ? crew : null }),
         h(NextCard, { next: poolView && poolView.next, enabled: !!(poolView && poolView.enabled),
@@ -330,6 +377,11 @@ function Page() {
               : null),
           h("div", { className: "kf-fine" },
             "把飞书群机器人的地址填进来，提醒会同时发到群里。地址就是钥匙，谁拿到都能往你的群里发消息。机器人设了关键词的话，关键词用 ShiftKey。")),
+        h("div", { className: "kf-fine", style: { marginTop: "10px" } },
+          h("label", { className: "kf-order-skip" },
+            h("input", { type: "checkbox", checked: (cfg && cfg.update_check) || false,
+              onChange: toggleUpdateCheck, "data-testid": "update-check-toggle" }),
+            "检查新版本：" + ((cfg && cfg.update_check) || false ? "开" : "关"))),
         poolView && poolView.log && poolView.log.length
           ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
               poolView.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))

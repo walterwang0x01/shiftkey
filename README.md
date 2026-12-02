@@ -58,11 +58,17 @@ apps you trust.
 
 ## Update
 
-Follow the instructions printed at the end of the install command, then run:
+When a new version is published, ShiftKey shows a line under the header with
+the version. The commands it offers are:
 
 ```
-kirocrew app update shiftkey
+kirocrew app disable shiftkey
+kirocrew app uninstall shiftkey
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.1.0
+kirocrew app enable shiftkey
 ```
+
+Uninstalling does not delete the backups in `~/.shiftkey`.
 
 ## Data and security
 
@@ -97,6 +103,8 @@ kirocrew app update shiftkey
   `/api/notifications/push`.
 - If you set a Feishu webhook, it also connects to `open.feishu.cn` or
   `open.larksuite.com` to send the same reminders to your Feishu group.
+- Once a day it connects to `api.github.com` to check whether a new version
+  was published. You can turn this off in the reminders panel.
 - It runs these local commands: `kiro-cli`, `/usr/bin/security`, `sqlite3` and
   `osascript` (to open and close the Chrome window and to show system
   notifications).
@@ -174,11 +182,16 @@ kirocrew app enable shiftkey
 
 ## 更新
 
-照安装命令最后打印的说明做，然后运行：
+有新版本时，ShiftKey 会在页头下面显示一行版本提示。它给出的更新命令是：
 
 ```
-kirocrew app update shiftkey
+kirocrew app disable shiftkey
+kirocrew app uninstall shiftkey
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.1.0
+kirocrew app enable shiftkey
 ```
+
+卸载不会删 `~/.shiftkey` 里的备份。
 
 ## 数据和安全
 
@@ -206,6 +219,7 @@ kirocrew app update shiftkey
   `/api/status`、`/api/sessions/usage` 和 `/api/notifications/push`。
 - 填了飞书机器人地址时，它会连 `open.feishu.cn` 或 `open.larksuite.com`，把同样的
   提醒发到你的飞书群。
+- 它每天连一次 `api.github.com`，查有没有新版本。可以在「提醒」面板里关掉。
 - 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`sqlite3` 和
   `osascript`（开关 Chrome 窗口、弹系统通知）。
 

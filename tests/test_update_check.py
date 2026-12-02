@@ -1,0 +1,234 @@
+"""新版本检查：版本比较、GitHub 请求、落盘、开关。全部用假请求，不连 GitHub。"""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import _support  # noqa: F401  把 backend 加进 sys.path
+
+import settings
+import update_check
+
+
+class TagTests(unittest.TestCase):
+    def test_v1100_is_newer_than_v190(self):
+        self.assertTrue(update_check.is_newer("v1.10.0", "v1.9.0"))
+        self.assertFalse(update_check.is_newer("v1.9.0", "v1.10.0"))
+
+    def test_component_wise_comparison(self):
+        self.assertTrue(update_check.is_newer("v2.0.0", "v1.99.99"))
+        self.assertTrue(update_check.is_newer("v1.9.1", "v1.9.0"))
+        self.assertFalse(update_check.is_newer("v1.0.0", "v1.0.0"))
+
+    def test_non_version_tags_are_ignored(self):
+        for bad in ("v1.2", "1.2.3", "v1.2.3-beta", "v01.02.03", "release-1", "vX.Y.Z", ""):
+            self.assertIsNone(update_check.parse_tag(bad), bad)
+
+    def test_newer_with_invalid_inputs(self):
+        self.assertFalse(update_check.is_newer("", "v1.0.0"))
+        self.assertFalse(update_check.is_newer("v1.2.3-beta", "v1.0.0"))
+        self.assertFalse(update_check.is_newer(None, "v1.0.0"))
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.requests = []
+
+    def open_with(self, status=200, body=None, error=None):
+        class R:
+            def __init__(self, status, body):
+                self.status = status
+                self._body = json.dumps(body).encode("utf-8") if body is not None else b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return self._body
+
+        def _open(request, timeout=None):
+            self.requests.append({"url": request.full_url,
+                                  "ua": request.headers.get("User-agent"),
+                                  "accept": request.headers.get("Accept")})
+            if error:
+                raise error
+            return R(status, body)
+        return _open
+
+    def test_fetch_picks_the_biggest_tag(self):
+        body = [{"name": "v1.9.0"}, {"name": "v1.10.0"}, {"name": "v1.2.3-beta"},
+                {"name": "release-1"}, {"name": "v1.10.0-rc1"}]
+        latest, error = update_check.fetch("1.0.2", opener=self.open_with(body=body))
+        self.assertEqual(error, "")
+        self.assertEqual(latest, "v1.10.0")
+        req = self.requests[0]
+        self.assertIn("api.github.com/repos/walterwang0x01/shiftkey/tags", req["url"])
+        self.assertEqual(req["ua"], "ShiftKey/1.0.2")
+        self.assertEqual(req["accept"], "application/vnd.github+json")
+
+    def test_403_becomes_an_error(self):
+        import urllib.error
+        latest, error = update_check.fetch(
+            "1.0.2", opener=self.open_with(error=urllib.error.HTTPError(
+                update_check.URL, 403, "forbidden", {}, None)))
+        self.assertEqual(latest, "")
+        self.assertIn("403", error)
+
+    def test_timeout_becomes_an_error(self):
+        latest, error = update_check.fetch("1.0.2",
+                                           opener=self.open_with(error=TimeoutError("t")))
+        self.assertEqual(latest, "")
+        self.assertTrue(error)
+
+    def test_bad_reply_becomes_an_error(self):
+        latest, error = update_check.fetch("1.0.2", opener=self.open_with(status=200, body={"x": 1}))
+        self.assertEqual(latest, "")
+        self.assertTrue(error)
+        latest, error = update_check.fetch("1.0.2", opener=self.open_with(status=500))
+        self.assertEqual(latest, "")
+        self.assertIn("500", error)
+
+
+class CheckTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.now = 1000
+        self.calls = 0
+
+    def open_with(self, body):
+        class R:
+            def __init__(self, body):
+                self.status = 200
+                self._body = json.dumps(body).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return self._body
+
+        def _open(request, timeout=None):
+            self.calls += 1
+            return R(body)
+        return _open
+
+    def test_check_saves_result_with_0600(self):
+        result = update_check.check(self.root, "1.0.2", self.open_with([{"name": "v1.1.0"}]),
+                                    clock=lambda: self.now, min_gap=0)
+        self.assertEqual(result["latest"], "v1.1.0")
+        self.assertTrue(result["newer"])
+        self.assertEqual(result["error"], "")
+        self.assertEqual(result["checked_at"], self.now)
+        path = os.path.join(self.root, "update.json")
+        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["latest"], "v1.1.0")
+
+    def test_disabled_makes_no_request(self):
+        settings.save({"update_check": False}, self.root)
+        result = update_check.check(self.root, "1.0.2", self.open_with([{"name": "v1.1.0"}]),
+                                    clock=lambda: self.now, min_gap=0)
+        self.assertEqual(self.calls, 0)
+        self.assertEqual(result["latest"], "")
+
+    def test_manual_check_respects_the_one_minute_gap(self):
+        update_check.check(self.root, "1.0.2", self.open_with([{"name": "v1.1.0"}]),
+                           clock=lambda: self.now, min_gap=60)
+        self.assertEqual(self.calls, 1)
+        result = update_check.check(self.root, "1.0.2", self.open_with([{"name": "v1.1.0"}]),
+                                    clock=lambda: self.now + 30, min_gap=60)
+        self.assertEqual(self.calls, 1)      # 没到一分钟：不发请求
+        self.assertEqual(result["latest"], "v1.1.0")
+        update_check.check(self.root, "1.0.2", self.open_with([{"name": "v1.1.0"}]),
+                           clock=lambda: self.now + 61, min_gap=60)
+        self.assertEqual(self.calls, 2)
+
+    def test_error_is_recorded_not_raised(self):
+        result = update_check.check(self.root, "1.0.2", self.open_with([]),
+                                    clock=lambda: self.now, min_gap=0)
+        self.assertIn("还没有发布过任何版本", result["error"])
+        result = update_check.check(self.root, "1.0.2",
+                                    self.open_with([{"name": "v1.0.2"}]),
+                                    clock=lambda: self.now, min_gap=0)
+        self.assertEqual(result["latest"], "v1.0.2")
+        self.assertFalse(result["newer"])
+
+    def test_view_reads_the_cache_without_requests(self):
+        update_check.check(self.root, "1.0.2", self.open_with([{"name": "v1.1.0"}]),
+                           clock=lambda: self.now, min_gap=0)
+        result = update_check.view(self.root, "1.0.2")
+        self.assertEqual(result, {"current": "1.0.2", "latest": "v1.1.0",
+                                  "newer": True, "checked_at": self.now, "error": ""})
+
+
+class EndpointTests(_support.ServerCase):
+    """/api/update 和 /api/update/check：全程假请求。"""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = 0
+
+        class R:
+            def __init__(self):
+                self.status = 200
+                self._body = json.dumps([{"name": "v1.1.0"}]).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return self._body
+
+        def _open(request, timeout=None):
+            self.calls += 1
+            return R()
+        patcher = mock.patch.object(update_check, "_open", _open)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def get(self, path):
+        status, raw = self.request("GET", path, headers=self.signed("GET", path))
+        return status, json.loads(raw)
+
+    def test_update_view_without_any_check(self):
+        status, body = self.get("/api/update")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["current"], "1.0.2")
+        self.assertEqual(body["latest"], "")
+        self.assertFalse(body["newer"])
+        self.assertEqual(self.calls, 0)      # 读视图不发请求
+
+    def test_manual_check_hits_github_once(self):
+        status, body = self.post("/api/update/check", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["update"]["latest"], "v1.1.0")
+        self.assertTrue(body["update"]["newer"])
+        status, body = self.post("/api/update/check", {})
+        self.assertEqual(self.calls, 1)      # 一分钟内第二次不发请求
+        status, _ = self.get("/api/update")
+        # 之后 GET /api/update 只读缓存
+        self.assertEqual(self.calls, 1)
+
+    def test_disabled_check_makes_no_request(self):
+        self.post("/api/settings", {"update_check": False})
+        self.post("/api/update/check", {})
+        self.assertEqual(self.calls, 0)
+        status, body = self.get("/api/update")
+        self.assertEqual(body["latest"], "")
+
+
+if __name__ == "__main__":
+    unittest.main()
