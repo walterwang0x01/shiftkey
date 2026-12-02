@@ -282,7 +282,7 @@ class ReadTests(PoolCase):
     def test_account_without_kiro_says_so(self):
         self.api.regions_of[B] = {}
         self.pool.refresh_all()
-        self.assertEqual(self.error(B, US_ARN), pool_credits.NO_KIRO)
+        self.assertEqual(self.error(B, US_ARN), pool_credits.no_kiro_msg())
         self.assertEqual(self.data()["profiles"][B], [])
         self.assertEqual(self.error_kind(B, US_ARN), "no_kiro")
 

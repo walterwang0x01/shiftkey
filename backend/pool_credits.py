@@ -19,6 +19,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+import i18n
 import pool_state
 import keychain
 import kiro_api
@@ -28,7 +29,13 @@ INTERVAL = 600
 MARGIN = 300            # 访问令牌还剩不到 5 分钟就当它过期了
 TOKEN_KEY = keychain.SERVICE_TOKEN
 DEVREG_KEY = keychain.SERVICE_DEVREG
-NO_KIRO = "这个账号没开通 Kiro，没有能用的区域"
+
+
+def no_kiro_msg():
+    """没开通 Kiro 的说明文字，按后台语言出。"""
+    return i18n.t("pool_credits.no_kiro")
+
+
 NO_KIRO_KIND = "no_kiro"
 
 _TIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)?$")
@@ -128,7 +135,7 @@ class PoolCredits:
         email = self.store.current_for_display().get("email") or ""
         arn = self.store.current_profile()["arn"]
         if not email or not arn:
-            return False, "kiro-cli 现在没有登录，或者没选 Kiro 区域", None
+            return False, i18n.t("pool_credits.not_logged_in"), None
         try:
             creds = _Creds(self.store.login_rows(None), None)
             access = self._access(creds)
@@ -142,10 +149,10 @@ class PoolCredits:
         except kiro_api.ApiError as e:
             return False, ErrorText(e.msg, e.kind), None
         except Exception:
-            return False, ErrorText("读额度时出错了"), None
+            return False, ErrorText(i18n.t("pool_credits.read_failed")), None
         # 回包里带了邮箱，就核对它真是 kiro-cli 现在这个账号的
         if got and got.lower() != email.lower():
-            return False, ErrorText(f"读到的是另一个账号（{got}）的额度", "other"), None
+            return False, ErrorText(i18n.t("pool_credits.other_account", got=got), "other"), None
         return True, "", reading
 
     def start(self, interval=INTERVAL, first_delay=5):
@@ -192,7 +199,7 @@ class PoolCredits:
             self._fail(out, list(dict.fromkeys((out["profiles"] or []) + arns)), ErrorText(e.msg, e.kind))
         except Exception:
             self._fail(out, list(dict.fromkeys((out["profiles"] or []) + arns)),
-                       ErrorText("读额度时出错了"))
+                       ErrorText(i18n.t("pool_credits.read_failed")))
         return out
 
     @staticmethod
@@ -214,7 +221,7 @@ class PoolCredits:
             arns = self._profiles(access, known)
         out["profiles"] = arns
         if not arns:
-            self._fail(out, known, ErrorText(NO_KIRO, NO_KIRO_KIND))
+            self._fail(out, known, ErrorText(no_kiro_msg(), NO_KIRO_KIND))
             return
         for arn in arns:
             try:
@@ -232,7 +239,7 @@ class PoolCredits:
             # 回包里带了邮箱，就核对它真是这个账号的，对不上就不记
             if email and email.lower() != out["email"].lower():
                 out["errors"][arn] = ErrorText(
-                    f"读到的是另一个账号（{email}）的额度，没有记下", "other")
+                    i18n.t("pool_credits.other_account_kept", email=email), "other")
                 continue
             out["readings"][arn] = reading
 
@@ -258,7 +265,7 @@ class PoolCredits:
     def _access(self, creds, force=False):
         tok = creds.token
         if not tok.get("access_token") and not tok.get("refresh_token"):
-            raise kiro_api.ApiError("auth", "找不到登录令牌，" + kiro_api.RELOGIN)
+            raise kiro_api.ApiError("auth", i18n.t("pool_credits.no_token", next=kiro_api.RELOGIN))
         now = self.clock()
         key = _digest(tok.get("refresh_token"))
         if not force:
