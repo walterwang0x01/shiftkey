@@ -33,6 +33,7 @@ function Page() {
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [filter, setFilter] = useState("all");
+  const [langTick, setLangTick] = useState(0);   // 只用来在 lang 变化时触发重渲染
   const toastTimer = useRef(null);
 
   const flash = useCallback((text, ok) => {
@@ -56,7 +57,7 @@ function Page() {
   const loadSettings = useCallback(() => api("/settings").then((r) => {
     setCfg(r && typeof r.threshold === "number" ? r : null);
     if (r && typeof r.threshold === "number") {
-      const pageLang = applyLanguage(r.language, r.ui_lang);
+      const pageLang = applyLanguage(r.language);
       if (r.ui_lang !== pageLang) api("/settings", { ui_lang: pageLang });
     }
   }), []);
@@ -84,6 +85,16 @@ function Page() {
   useEffect(() => {
     if (cfg && typeof cfg.threshold === "number") setThresholdDraft(String(cfg.threshold));
   }, [cfg]);
+
+  // Kiro Crew 的网页一开始是 <html lang="en">，它自己的语言包加载完才改成 zh-CN 这类。
+  // lang 一变就重渲染一遍（langTick），再按设置对一次 ui_lang。只观察，不改 DOM；
+  // 没有 MutationObserver 或 document 的环境直接跳过。
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return undefined;
+    const observer = new MutationObserver(() => { setLangTick((n) => n + 1); loadSettings(); });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+    return () => observer.disconnect();
+  }, [loadSettings]);
 
   const poolBusy = !!(poolView && poolView.pool_refreshing);
   useEffect(() => {
@@ -165,8 +176,7 @@ function Page() {
     if (r.settings) setCfg(r.settings);
     if (r.ok && ("language" in patch || "ui_lang" in patch)) {
       const saved = r.settings || {};
-      const pageLang = applyLanguage(patch.language !== undefined ? patch.language : saved.language,
-        patch.ui_lang !== undefined ? patch.ui_lang : saved.ui_lang);
+      const pageLang = applyLanguage(patch.language !== undefined ? patch.language : saved.language);
       if (saved.ui_lang !== pageLang) api("/settings", { ui_lang: pageLang });
     }
     reloadPoolView();
