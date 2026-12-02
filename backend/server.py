@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
 import pool_state
+import auto_switch
 import crew_account
 import diagnose
 import export_import
@@ -85,6 +86,9 @@ PROFILE_PICKER = profile_picker
 LOGIN_FLOW = None
 
 
+# 额度快用完时自动换 kiro-cli 的账号或区域（测试会直接替换成假的）
+AUTO = None
+
 # 账号池的额度、提醒和下一格（测试会直接替换成假的）
 POOL_STATE = None
 
@@ -99,6 +103,16 @@ def pool_state_instance():
     elif POOL_STATE.store is not store():
         POOL_STATE.store = store()
     return POOL_STATE
+
+
+def auto_instance():
+    """自动切换。持 PoolState 的锁，第一次用到时才建。"""
+    global AUTO
+    if AUTO is None:
+        AUTO = auto_switch.AutoSwitch(
+            pool_state_instance(), lambda: pool_instance().read_current(),
+            busy=auto_busy, on_switched=lambda: pool_instance().refresh_in_background())
+    return AUTO
 
 
 def pool_instance():
@@ -116,7 +130,14 @@ def pool_instance():
 def pool_view():
     state = pool_state_instance().view()
     state["pool_refreshing"] = pool_instance().lock.locked()
+    state.update(auto_instance().status_view())
     return state
+
+
+def _check_in_background(force=False):
+    """马上在后台查一次额度（自动切换开着时可能切换）。"""
+    threading.Thread(target=lambda: auto_instance().check_once(force=force),
+                     daemon=True).start()
 
 
 def diagnose_state():
@@ -156,6 +177,23 @@ def running_state():
 def busy_reply(state):
     return {"ok": False, "busy": True, "reason": state.get("reason") or "有任务在运行",
             "sessions": state.get("sessions") or []}
+
+
+def auto_busy():
+    """自动切换前要过的关。返回不能切的原因，能切就返回空串。
+
+    Crew 跟着 kiro-cli 用同一个登录时，切 kiro-cli 就是切 Crew，所以 Crew 有任务在跑也不切。
+    读不到 Crew 的运行状态也当有任务，不切。"""
+    why = auto_switch.terminal_busy()
+    if why:
+        return why
+    state = running_state()
+    if not state.get("busy"):
+        return ""
+    reason = state.get("reason") or "有任务在运行"
+    if reason.startswith("读不到"):
+        return reason.replace("读不到运行状态", "读不到 Kiro Crew 的运行状态", 1) + "，先不切"
+    return "Kiro Crew " + (reason if reason.startswith("有") else "有 " + reason) + "，等跑完再切"
 
 
 def current_credits():
@@ -459,6 +497,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "msg": "正在刷新，请稍等"})
             return self._json(200, {"ok": True, "msg": "开始刷新每个账号、每个区域的额度，十几秒就好"})
 
+        if self._route() == "/api/auto-switch":
+            on = data.get("enabled")
+            if not isinstance(on, bool):
+                return self._json(400, {"ok": False, "msg": "enabled 要是 true 或 false"})
+            auto_instance().set_enabled(on)
+            if on:
+                _check_in_background()          # 打开就先查一次，不用等 10 分钟
+            return self._json(200, {"ok": True, "msg": "已打开自动切换" if on else "已关掉自动切换",
+                                    "state": pool_view()})
+
+        if self._route() == "/api/auto-switch/check":
+            if auto_instance().lock.locked():
+                return self._json(200, {"ok": True, "msg": auto_switch.CHECK_IN_PROGRESS})
+            _check_in_background(force=True)
+            return self._json(200, {"ok": True, "msg": "开始检查，几秒就好"})
+
         if self._route() == "/api/rename":
             new_name = str(data.get("new_name", "")).strip()
             if not account_store.NAME_RE.match(name):
@@ -542,6 +596,8 @@ if __name__ == "__main__":
     store().recover_relogin_leftovers()
     # 一启动就在后台先查好当前账号：whoami 要联网，慢的时候要 20 秒，别让第一次打开页面干等
     threading.Thread(target=store().current_for_display, daemon=True).start()
+    # 自动切换：开着时每 10 分钟查一次，关着时查了也不切
+    auto_instance().start()
     # 账号池每个账号、每个区域的额度：启动 5 秒后读一次，之后每 10 分钟一次
     pool_instance().start()
     print(f"{APP_NAME} backend on port {PORT}")

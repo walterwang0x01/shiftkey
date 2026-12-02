@@ -303,15 +303,20 @@ class EndpointTests(_support.ServerCase):
         status, raw = self.request("GET", path, headers=self.signed("GET", path))
         return status, json.loads(raw)
 
-    def test_read_only_pool_view_has_slots_without_switch_state(self):
+    def test_read_only_pool_view_has_slots_and_switch_fields(self):
         status, body = self.get("/api/pool")
         self.assertEqual(status, 200)
         self.assertEqual(body["threshold"], 95)
         self.assertIsInstance(body["slots"], list)
         self.assertIn("next", body)
         self.assertEqual(body["pool_refreshing"], False)
-        for removed in ("enabled", "interval", "status", "detail", "last_check", "checking"):
-            self.assertNotIn(removed, body)
+        # 自动切换（默认关）的开关和上次检查也并进这个回包
+        self.assertFalse(body["enabled"])
+        self.assertEqual(body["status"], "")
+        self.assertEqual(body["detail"], "")
+        self.assertEqual(body["last_check"], 0)
+        self.assertFalse(body["checking"])
+        self.assertEqual(body["interval"], 600)
 
     def test_post_is_not_available(self):
         status, _ = self.post("/api/pool", {"enabled": True})
