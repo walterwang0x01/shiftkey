@@ -180,7 +180,7 @@ class EndpointTests(_support.ServerCase):
         class R:
             def __init__(self):
                 self.status = 200
-                self._body = json.dumps([{"name": "v1.1.0"}]).encode("utf-8")
+                self._body = json.dumps([{"name": "v1.2.0"}]).encode("utf-8")
 
             def __enter__(self):
                 return self
@@ -195,6 +195,9 @@ class EndpointTests(_support.ServerCase):
             self.calls += 1
             return R()
         patcher = mock.patch.object(update_check, "_open", _open)
+        patcher2 = mock.patch.object(update_check, "current_version", lambda: "1.1.0")
+        patcher2.start()
+        self.addCleanup(patcher2.stop)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -205,7 +208,7 @@ class EndpointTests(_support.ServerCase):
     def test_update_view_without_any_check(self):
         status, body = self.get("/api/update")
         self.assertEqual(status, 200)
-        self.assertEqual(body["current"], "1.0.2")
+        self.assertEqual(body["current"], "1.1.0")
         self.assertEqual(body["latest"], "")
         self.assertFalse(body["newer"])
         self.assertEqual(self.calls, 0)      # 读视图不发请求
@@ -214,7 +217,7 @@ class EndpointTests(_support.ServerCase):
         status, body = self.post("/api/update/check", {})
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["update"]["latest"], "v1.1.0")
+        self.assertEqual(body["update"]["latest"], "v1.2.0")
         self.assertTrue(body["update"]["newer"])
         status, body = self.post("/api/update/check", {})
         self.assertEqual(self.calls, 1)      # 一分钟内第二次不发请求
