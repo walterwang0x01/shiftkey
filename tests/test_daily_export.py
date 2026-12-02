@@ -156,6 +156,38 @@ class ExportTests(TempCase):
             body = f.read().splitlines()[1]
         self.assertTrue(body.split(",")[1].startswith("'="))
 
+    def test_unknown_account_leaves_the_name_empty_not_the_email(self):
+        # 找不到备份名的格子：account 列留空，邮箱绝不进 CSV
+        self.seed([
+            ("2026-12-01", "gone@example.com", US, 100, 0, "2026-12-15"),
+            ("2026-12-02", "gone@example.com", US, 150, 0, "2026-12-15"),
+        ])
+        path, rows = self.export("last_30_days", today=datetime.date(2026, 12, 3))
+        self.assertEqual(rows, 2)
+        with open(path, encoding="utf-8-sig") as f:
+            content = f.read()
+        for line in content.splitlines()[1:]:
+            self.assertEqual(line.split(",")[1], "")
+        self.assertNotIn("example.com", content)
+        # 边界：两个找不到备份名的账号也不会互相撞（各自算自己的 used_that_day）
+        self.seed([("2026-12-02", "other@example.com", US, 200, 0, "2026-12-15")])
+        path2, rows2 = self.export("last_30_days", today=datetime.date(2026, 12, 3))
+        self.assertEqual(rows2, 3)
+        with open(path2, encoding="utf-8-sig") as f:
+            by_day = {line.split(",")[0]: line.split(",") for line in f.read().splitlines()[1:]}
+        self.assertEqual(float(by_day["2026-12-02"][5]), 200)   # 不会和 gone@ 的 150 相减
+
+    def test_store_error_also_leaves_the_name_empty(self):
+        # 账号列表读不出来：同样留空，不写邮箱
+        def boom():
+            raise RuntimeError("boom")
+        self.store.list_accounts = boom
+        self.seed([("2026-12-01", "test.user@example.com", US, 100, 0, "2026-12-15")])
+        path, rows = self.export("this_month", today=datetime.date(2026, 12, 2))
+        self.assertEqual(rows, 1)
+        with open(path, encoding="utf-8-sig") as f:
+            self.assertEqual(f.read().splitlines()[1].split(",")[1], "")
+
     def test_never_overwrites_an_existing_file(self):
         self.seed([("2026-12-01", "test.user@example.com", US, 100, 0, "2026-12-15")])
         path1, _ = self.export("last_30_days", today=datetime.date(2026, 12, 2))

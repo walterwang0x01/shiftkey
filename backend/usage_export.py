@@ -49,15 +49,15 @@ def _range_days(range_name, today=None):
 
 
 def _name_of(store, email):
-    """格子的备份名：按邮箱在账号列表里找；找不到就用邮箱。"""
+    """格子的备份名：按邮箱在账号列表里找；找不到就留空——CSV 不写邮箱。"""
     try:
         result = store.list_accounts()
     except Exception:
-        return email
+        return ""
     for acc in result.get("accounts", []):
         if (acc.get("email") or "").lower() == (email or "").lower():
-            return acc.get("name") or email
-    return email
+            return acc.get("name") or ""
+    return ""
 
 
 def export_usage(store, range_name, root=None, now=None, day_range=None):
@@ -86,16 +86,18 @@ def export_usage(store, range_name, root=None, now=None, day_range=None):
             overage_used = float(entry.get("overage_used") or 0)
             rows.append({
                 "date": day, "account": names[email], "region": region,
-                "plan": entry.get("plan") or "", "used": used,
+                "email": email, "plan": entry.get("plan") or "", "used": used,
                 "limit": limit, "overage_used": overage_used,
                 "overage_cost_usd_estimate": _fmt_cost(overage_used),
                 "resets": entry.get("resets") or "",
             })
 
-    # used_that_day：和前一天同格比；已用变少（重置）就用当天的已用，绝不出负数
+    # used_that_day：和前一天同格比。按邮箱+区域分组，不用备份名——找不到备份名的
+    # 格子名字留空，用名字分组会把不同账号撞在一起。已用变少（重置）就用当天的已用，
+    # 绝不出负数。email 只在内存里用，不写进 CSV。
     prev_used = {}
     for row in rows:
-        key = row["account"] + "|" + row["region"]
+        key = row["email"] + "|" + row["region"]
         prev = prev_used.get(key)
         diff = row["used"] - prev if prev is not None else None
         row["used_that_day"] = row["used"] if (diff is None or diff < 0) else diff
