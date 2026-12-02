@@ -20,6 +20,8 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import i18n
+
 MAGIC = b"SHIFTKEY1\n"
 FILES = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json")
 
@@ -46,7 +48,7 @@ def _derive_key(password, salt):
 
 def encrypt(payload, password):
     if not password:
-        raise ExportError("密码不能为空")
+        raise ExportError(i18n.t("export_import.empty_password"))
     salt = os.urandom(SALT_BYTES)
     nonce = os.urandom(NONCE_BYTES)
     header = {
@@ -67,30 +69,30 @@ def encrypt(payload, password):
 
 def decrypt(blob, password):
     if not password:
-        raise ExportError("密码不能为空")
+        raise ExportError(i18n.t("export_import.empty_password"))
     if not blob or not blob.startswith(MAGIC):
-        raise ExportError("这不是 ShiftKey 的导出文件")
+        raise ExportError(i18n.t("export_import.not_ours"))
     rest = blob[len(MAGIC):]
     if len(rest) < 4:
-        raise ExportError("导出文件已损坏")
+        raise ExportError(i18n.t("export_import.damaged"))
     (header_len,) = struct.unpack(">I", rest[:4])
     header_bytes = rest[4:4 + header_len]
     ciphertext = rest[4 + header_len:]
     if not header_bytes or not ciphertext:
-        raise ExportError("导出文件已损坏")
+        raise ExportError(i18n.t("export_import.damaged"))
     try:
         header = json.loads(header_bytes)
         salt = bytes.fromhex(header["salt"])
         nonce = bytes.fromhex(header["nonce"])
     except Exception:
-        raise ExportError("导出文件已损坏") from None
+        raise ExportError(i18n.t("export_import.damaged")) from None
     if header.get("kdf") != "scrypt" or header.get("cipher") != "AES-256-GCM":
-        raise ExportError("不认识的导出文件格式")
+        raise ExportError(i18n.t("export_import.unknown_format"))
     key = _derive_key(password, salt)
     try:
         return AESGCM(key).decrypt(nonce, ciphertext, header_bytes)
     except Exception:
-        raise ExportError("密码不对，或者文件被改过") from None
+        raise ExportError(i18n.t("export_import.wrong_password")) from None
 
 
 class ExportImport:
@@ -141,10 +143,10 @@ class ExportImport:
         try:
             data = json.loads(payload)
         except Exception:
-            raise ExportError("导出文件内容不是合法 JSON") from None
+            raise ExportError(i18n.t("export_import.bad_json")) from None
         accounts = data.get("accounts")
         if not isinstance(accounts, dict):
-            raise ExportError("导出文件里没有账号")
+            raise ExportError(i18n.t("export_import.no_accounts"))
 
         imported, skipped = [], []
         for name, files in accounts.items():
