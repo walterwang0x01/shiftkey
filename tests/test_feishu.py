@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import urllib.request
 from unittest import mock
 
 import _support  # noqa: F401  把 backend 加进 sys.path
@@ -197,6 +198,28 @@ class SendTests(unittest.TestCase):
                               opener=self.opener([self.resp(200, {"code": 0})]))
         self.assertFalse(ok)
         self.assertEqual(self.requests, [])
+
+    def test_default_open_passes_timeout_by_keyword(self):
+        # 不传 opener 时走真的 urllib.request.OpenerDirector.open：
+        # 超时必须是关键字参数，10 不能被当成请求 body（urlopen 的第二个位置参数是 data）。
+        calls = []
+
+        def fake_open(opener_self, fullurl, data=None, timeout=None):
+            calls.append({"method": fullurl.get_method(),
+                          "body": fullurl.data,
+                          "data": data, "timeout": timeout})
+            return self.resp(200, {"code": 0})
+
+        with mock.patch.object(urllib.request.OpenerDirector, "open", fake_open):
+            ok, why = feishu.send("ShiftKey 额度提醒\n正文", HOOK, None)
+        self.assertTrue(ok, why)
+        self.assertEqual(len(calls), 1)
+        call = calls[0]
+        self.assertIsNone(call["data"])                       # 10 没有被当成 data
+        self.assertEqual(call["timeout"], 10)
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(json.loads(call["body"].decode("utf-8")),
+                         {"msg_type": "text", "content": {"text": "ShiftKey 额度提醒\n正文"}})
 
 
 class ReminderIntegrationTests(unittest.TestCase):
