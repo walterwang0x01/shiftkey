@@ -32,6 +32,7 @@ ZH = {
     "pool_state.feishu_failed_log": "飞书提醒没发出去（{why}）",
     "pool_state.feishu_send_error": "发送出错",
     "pool_state.feishu_prefix": "ShiftKey 额度提醒\n",
+    "pool_state.where": "「{name}」{region} ",
     # ---- server 路由 ----
     "settings.threshold_range": "threshold 要是 10 到 99 的整数",
     "settings.order_rule": "order 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
