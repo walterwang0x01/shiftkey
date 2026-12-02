@@ -25,6 +25,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+import i18n
 import profile_picker
 
 # 每个账号在这两个区域里找 Kiro 配置（kiro-cli 自己也是查这两处）
@@ -47,8 +48,14 @@ MAX_BODY = 1_000_000
 MAX_PAGES = 20
 MAX_CREDITS = 1_000_000.0
 
-RELOGIN = "登录已过期，要重新登录这个账号"
-OFFLINE = "连不上 AWS，网络断了一下，过一会再试"
+def relogin_msg():
+    """登录过期的统一提示，按后台语言出。"""
+    return i18n.t("kiro_api.relogin")
+
+
+def offline_msg():
+    """连不上的统一提示，按后台语言出。"""
+    return i18n.t("kiro_api.offline")
 
 
 class ApiError(Exception):
@@ -87,7 +94,7 @@ def http_post(url, headers, body, timeout=TIMEOUT):
             text = ""
         return e.code, text
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError):
-        raise ApiError("network", OFFLINE) from None
+        raise ApiError("network", offline_msg()) from None
 
 
 def _json(text):
@@ -114,12 +121,12 @@ def _check(status, text, what):
     if status == 200:
         return
     if is_auth_refusal(status, text):
-        raise ApiError("auth", RELOGIN)
+        raise ApiError("auth", relogin_msg())
     if status == 403:
-        raise ApiError("other", f"{what}被拒绝（HTTP 403），这个账号可能没开通这个区域")
+        raise ApiError("other", i18n.t("kiro_api.forbidden", what=what))
     if status == 429 or status >= 500:
-        raise ApiError("network", f"{what}失败（HTTP {status}），过一会再试")
-    raise ApiError("other", f"{what}失败（HTTP {status}）")
+        raise ApiError("network", i18n.t("kiro_api.failed_retry", what=what, status=status))
+    raise ApiError("other", i18n.t("kiro_api.failed", what=what, status=status))
 
 
 def _headers(access_token, target):
@@ -133,23 +140,23 @@ def refresh(idc_region, client_id, client_secret, refresh_token, post=http_post)
     AWS 没给新的刷新令牌时 refresh_token 是 None（2026-11-26 实测这家公司的刷新令牌不会变）。
     """
     if not _IDC_REGION_RE.match(idc_region or ""):
-        raise ApiError("other", "备份里的登录区域不对")
+        raise ApiError("other", i18n.t("kiro_api.bad_backup_region"))
     if not (client_id and client_secret and refresh_token):
-        raise ApiError("auth", "备份里缺刷新登录要用的信息，" + RELOGIN)
+        raise ApiError("auth", i18n.t("kiro_api.missing_backup_info", next=relogin_msg()))
     body = json.dumps({"clientId": client_id, "clientSecret": client_secret,
                        "grantType": "refresh_token", "refreshToken": refresh_token}).encode("utf-8")
     status, text = post(f"https://oidc.{idc_region}.amazonaws.com/token",
                         {"Content-Type": "application/x-amz-json-1.1",
                          "User-Agent": _OIDC_USER_AGENT}, body)
     if status in (400, 401, 403):
-        raise ApiError("auth", RELOGIN)
+        raise ApiError("auth", relogin_msg())
     if status != 200:
         raise ApiError("network" if status == 429 or status >= 500 else "other",
-                       f"刷新登录失败（HTTP {status}）")
+                       i18n.t("kiro_api.refresh_failed", status=status))
     data = _json(text)
     access = data.get("accessToken")
     if not isinstance(access, str) or not access:
-        raise ApiError("other", "刷新登录的回包里没有访问令牌")
+        raise ApiError("other", i18n.t("kiro_api.refresh_no_token"))
     try:
         expires_in = int(data.get("expiresIn"))
     except (TypeError, ValueError):
@@ -163,15 +170,15 @@ def list_profiles(access_token, region, post=http_post):
     """这个账号在 region 有哪些 Kiro 配置。返回 [{"arn", "name", "region"}]，没有就是 []。"""
     host = _HOSTS.get(region)
     if not host:
-        raise ApiError("other", "不认识这个区域")
+        raise ApiError("other", i18n.t("kiro_api.unknown_region"))
     out, seen, request = [], set(), {}
     for _ in range(MAX_PAGES):
         status, text = post(host, _headers(access_token, _LIST), json.dumps(request).encode("utf-8"))
-        _check(status, text, "列出区域")
+        _check(status, text, i18n.t("kiro_api.what_list"))
         body = _json(text)
         profiles = body.get("profiles")
         if not isinstance(profiles, list):
-            raise ApiError("other", "列出区域的回包格式不对")
+            raise ApiError("other", i18n.t("kiro_api.list_bad_shape"))
         for p in profiles:
             if not isinstance(p, dict):
                 continue
@@ -250,10 +257,10 @@ def _email(data):
 def get_usage(access_token, arn, post=http_post, want_email=True):
     """读这个账号在 arn 这个 Kiro 配置下的额度。返回 (读数, 回包里的邮箱，没有就是 "")。"""
     if not profile_picker.ARN_RE.match(arn or ""):
-        raise ApiError("other", "不认识这个区域")
+        raise ApiError("other", i18n.t("kiro_api.unknown_region"))
     host = _HOSTS.get(profile_picker.region_of(arn))
     if not host:
-        raise ApiError("other", "这个区域读不了额度")
+        raise ApiError("other", i18n.t("kiro_api.region_no_usage"))
     payload = {"origin": "AI_EDITOR", "profileArn": arn}
     if want_email:
         payload["isEmailRequired"] = True
@@ -261,9 +268,9 @@ def get_usage(access_token, arn, post=http_post, want_email=True):
     # 有的账号不接受「顺便告诉我邮箱」：普通的 400 就不要邮箱再问一次
     if status == 400 and want_email and not is_auth_refusal(status, text):
         return get_usage(access_token, arn, post, want_email=False)
-    _check(status, text, "读额度")
+    _check(status, text, i18n.t("kiro_api.what_usage"))
     body = _json(text)
     reading = map_usage(body)
     if reading is None:
-        raise ApiError("other", "回包里没有额度数字")
+        raise ApiError("other", i18n.t("kiro_api.no_numbers"))
     return reading, _email(body)
