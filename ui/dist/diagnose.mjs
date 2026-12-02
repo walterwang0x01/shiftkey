@@ -36,7 +36,7 @@ function DiagnoseModal(props) {
               h("span", { className: "kf-pill " + status[0] }, status[1]()),
               h("div", { className: "kf-diag-text" },
                 h("span", { className: "kf-diag-label" }, item.label),
-                "：", item.detail,
+                t("p100"), item.detail,
                 h("div", { className: "kf-diag-advice" }, item.advice)));
           }))
         : h("div", { className: "kf-warn" }, t("dg.no_items"));

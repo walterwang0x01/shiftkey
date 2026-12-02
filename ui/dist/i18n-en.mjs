@@ -14,6 +14,7 @@ export const EN = {
     // ---- language select ----
     "settings.language_label": "Language",
     "settings.language_auto": "Follow Kiro Crew",
+    "settings.language_zh": "Chinese",
 
   "c076": "Running kiro-cli login in the terminal",
   "c077": "Checking",
@@ -219,6 +220,11 @@ export const EN = {
   "p073": "Delete",
   "p074": "Confirm switch",
   "p075": "Switch",
+  "p100": ": ",
+  "p101": ", ",
+  "p102": ". ",
+  "p103": " (",
+  "p104": ")",
   "t103": "Not read yet",
   "t104": "Same login as the one in use",
   "t105": "No region chosen",

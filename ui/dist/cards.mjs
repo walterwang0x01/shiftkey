@@ -58,7 +58,7 @@ function ReminderLines(props) {
   const autoLabels = { error: t("c080"), all_full: t("c081"), waiting: t("c082") };
   if (auto && autoLabels[auto.status]) {
     items.push(h("div", { key: "auto", className: "kf-reminder " + (auto.status === "waiting" ? "warn" : "bad"),
-      "data-testid": "auto-reminder" }, autoLabels[auto.status] + (auto.detail ? "：" + auto.detail : "")));
+      "data-testid": "auto-reminder" }, autoLabels[auto.status] + (auto.detail ? t("p100") + auto.detail : "")));
   }
   return items.length ? h("div", { className: "kf-reminders", "data-testid": "reminders" }, items) : null;
 }

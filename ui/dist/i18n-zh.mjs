@@ -14,6 +14,7 @@ export const ZH = {
     // ---- 语言选择 ----
     "settings.language_label": "语言",
     "settings.language_auto": "跟随 Kiro Crew",
+    "settings.language_zh": "中文",
 
   "c076": "在终端跑 kiro-cli login",
   "c077": "检查中",
@@ -219,6 +220,11 @@ export const ZH = {
   "p073": "删除",
   "p074": "确认切换",
   "p075": "切换",
+  "p100": "：",
+  "p101": "、",
+  "p102": "。",
+  "p103": "（",
+  "p104": "）",
   "t103": "还没读到",
   "t104": "和使用中是同一个登录",
   "t105": "没选区域",

@@ -42,7 +42,7 @@ function RegionModal(props) {
     api("/profile", { arn: p.arn }).then((r) => {
       setWorking("");
       if (r.ok) { props.onToast(r.notice || r.msg || t("md206"), true); props.onClose(); props.onChanged(); }
-      else if (r.busy) setErr((r.reason || t("md207")) + ((r.sessions || []).length ? "：" + r.sessions.map((s) => s.title).join("、") : ""));
+      else if (r.busy) setErr((r.reason || t("md207")) + ((r.sessions || []).length ? t("p100") + r.sessions.map((s) => s.title).join(t("p101")) : ""));
       else setErr(r.msg || t("md208"));
     });
   };
