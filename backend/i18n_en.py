@@ -78,6 +78,19 @@ EN = {
     "route.feishu_test_sent": "Test message sent",
     "route.feishu_cleared": "Feishu webhook cleared",
     "route.password_required": "Enter a password first",
+    # ---- private_browser: incognito window ----
+    "private_browser.copy_hint": ("Tap \"Copy link\", open an incognito window in Chrome with "
+                                  "Cmd+Shift+N, and paste it there."),
+    "private_browser.not_aws": "That link does not look like an AWS sign-in page; nothing was opened",
+    "private_browser.no_chrome": "Chrome was not found. {hint}",
+    "private_browser.slow_chrome": ("Chrome took too long. If macOS showed a prompt, choose OK and try "
+                                    "again; or {hint}"),
+    "private_browser.cannot_open": "Could not open a Chrome incognito window. {hint}",
+    "private_browser.automation_1": ("macOS did not allow controlling Chrome. Go to \"System Settings -> "
+                                     "Privacy & Security -> Automation\", "),
+    "private_browser.automation_2": ("find KiroCrew, tick Google Chrome, and try again; or {hint}"),
+    "private_browser.blocked": "Chrome refuses to open an incognito window (it may be disabled by policy). {hint}",
+    "private_browser.opened": "Opened an incognito window in Chrome; sign in with the other account there",
     # ---- export_import: export / import ----
     "export_import.empty_password": "The password must not be empty",
     "export_import.not_ours": "This is not a ShiftKey export file",

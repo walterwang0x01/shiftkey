@@ -19,6 +19,8 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+import i18n
+
 HOME = os.path.expanduser("~")
 CHROME_APP = "Google Chrome.app"
 APP_DIRS = ["/Applications", os.path.join(HOME, "Applications")]
@@ -61,7 +63,9 @@ on run argv
 end run
 """
 
-COPY_HINT = "请点「复制链接」，在 Chrome 里按 Cmd+Shift+N 开无痕窗口，粘贴进去。"
+def copy_hint():
+    """复制链接的提示，按后台语言出。"""
+    return i18n.t("private_browser.copy_hint")
 
 
 def allowed_url(url):
@@ -88,27 +92,28 @@ def _run(args, timeout, runner):
 
 def open_private(url, runner=None, exists=os.path.isdir, app_dirs=None):
     """返回 (ok, 说明, 窗口号)。窗口号用来在登录结束时关掉这个窗口，拿不到时是 None。"""
+    hint = copy_hint()
     if not allowed_url(url):
-        return False, "这个链接不像 AWS 的登录页，没有打开", None
+        return False, i18n.t("private_browser.not_aws"), None
     if not chrome_installed(exists, app_dirs):
-        return False, "没找到 Chrome。" + COPY_HINT, None
+        return False, i18n.t("private_browser.no_chrome", hint=hint), None
     try:
         p = _run([OSASCRIPT, "-e", OPEN_SCRIPT, url], OPEN_TIMEOUT, runner)
     except subprocess.TimeoutExpired:
-        return False, "等 Chrome 太久了。如果 macOS 弹了提示，点「好」后再试一次；或者" + COPY_HINT, None
+        return False, i18n.t("private_browser.slow_chrome", hint=hint), None
     except Exception:
-        return False, "打不开 Chrome 无痕窗口。" + COPY_HINT, None
+        return False, i18n.t("private_browser.cannot_open", hint=hint), None
     if getattr(p, "returncode", 1) != 0:
         err = (getattr(p, "stderr", "") or "") + (getattr(p, "stdout", "") or "")
         if "-1743" in err:
-            return False, ("macOS 没允许控制 Chrome。请到「系统设置 → 隐私与安全性 → 自动化」，"
-                           "找到 KiroCrew 那一项，勾上 Google Chrome，再试一次。或者" + COPY_HINT), None
+            return False, (i18n.t("private_browser.automation_1")
+                           + i18n.t("private_browser.automation_2", hint=hint)), None
         if "not incognito" in err:
-            return False, "Chrome 不让开无痕窗口（可能被公司策略关了）。" + COPY_HINT, None
-        return False, "打不开 Chrome 无痕窗口。" + COPY_HINT, None
+            return False, i18n.t("private_browser.blocked", hint=hint), None
+        return False, i18n.t("private_browser.cannot_open", hint=hint), None
     out = (getattr(p, "stdout", "") or "").strip()
     window = int(out) if out.isdigit() else None
-    return True, "已在 Chrome 里开了一个无痕窗口，请在里面用另一个账号登录", window
+    return True, i18n.t("private_browser.opened"), window
 
 
 def close_private(window, runner=None):

@@ -73,6 +73,16 @@ ZH = {
     "route.feishu_test_sent": "已发出测试消息",
     "route.feishu_cleared": "已清除飞书地址",
     "route.password_required": "请先输入密码",
+    # ---- private_browser：无痕窗口 ----
+    "private_browser.copy_hint": "请点「复制链接」，在 Chrome 里按 Cmd+Shift+N 开无痕窗口，粘贴进去。",
+    "private_browser.not_aws": "这个链接不像 AWS 的登录页，没有打开",
+    "private_browser.no_chrome": "没找到 Chrome。{hint}",
+    "private_browser.slow_chrome": "等 Chrome 太久了。如果 macOS 弹了提示，点「好」后再试一次；或者{hint}",
+    "private_browser.cannot_open": "打不开 Chrome 无痕窗口。{hint}",
+    "private_browser.automation_1": "macOS 没允许控制 Chrome。请到「系统设置 → 隐私与安全性 → 自动化」，",
+    "private_browser.automation_2": "找到 KiroCrew 那一项，勾上 Google Chrome，再试一次。或者{hint}",
+    "private_browser.blocked": "Chrome 不让开无痕窗口（可能被公司策略关了）。{hint}",
+    "private_browser.opened": "已在 Chrome 里开了一个无痕窗口，请在里面用另一个账号登录",
     # ---- export_import：导出 / 导入 ----
     "export_import.empty_password": "密码不能为空",
     "export_import.not_ours": "这不是 ShiftKey 的导出文件",
