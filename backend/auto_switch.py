@@ -1,0 +1,260 @@
+"""额度快用完时，自动把 kiro-cli 换到池子里下一个还有额度的「账号 + 区域」。
+
+只改 kiro-cli 的登录，Kiro Crew 自己保管的那份登录不碰。Crew 跟着 kiro-cli 用同一个
+登录时，Crew 也会换过去，所以 Crew 有任务在跑时也不切。
+
+开关存在 ~/.shiftkey/settings.json 的 auto_switch（默认关）。上次检查的状态
+（status / detail / last_check）并进账号池状态文件 ~/.shiftkey/pool.json。
+
+规则：
+1. 开着时每 10 分钟读一次当前那格的额度（用 pool_credits 的 read_current）。
+2. 到了切换线才切。终端里开着 kiro-cli 聊天、Kiro Crew 有任务在跑、读不到 Crew 的
+   运行状态时不切，等空下来。真要切之前再看一次，免得刚好有任务开始跑。
+3. 挑下一格用 pool_state 的 next_slot：跳过试过的、满了的、没开通 Kiro 的和登录
+   过期的格。切完再读一次额度，新的这格也过了切换线就接着往下找。
+4. 全都满了就不切，记下来并提醒一次。读不到额度就不切，在页面上写原因。
+5. 「已切换」和「全都快满了」两种提醒先推到 Kiro Crew 的铃铛，推不出去再弹系统
+   通知；推送在放开锁以后才发。
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+import time
+
+import notify_push
+import pool_state
+import settings
+import usage_history
+
+INTERVAL = 600
+
+TERMINAL_BUSY = "终端里开着 kiro-cli，等它关掉再切"
+CHECK_IN_PROGRESS = "自动切换正在检查，请稍等再切"
+
+
+def terminal_chat_running(ps_output=None):
+    """终端里有没有 kiro-cli 聊天在跑（`kiro-cli`、`kiro-cli chat`、`kiro-cli --tui` 这类）。
+
+    Kiro Crew 自己起的 `kiro-cli acp` 不算。读不到进程表就当有，不切。
+    """
+    if ps_output is None:
+        try:
+            ps_output = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True,
+                                       text=True, timeout=10).stdout
+        except Exception:
+            return True
+        if not ps_output:
+            return True
+    for line in ps_output.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        if os.path.basename(parts[1]) not in ("kiro-cli", "kiro-cli-chat"):
+            continue
+        args = parts[2:]
+        if not args or args[0] == "chat" or args[0].startswith("-"):
+            return True
+    return False
+
+
+def terminal_busy():
+    """只看终端。返回不能切的原因，能切就返回空串。"""
+    return TERMINAL_BUSY if terminal_chat_running() else ""
+
+
+class AutoSwitch:
+    """自动检查和切换。持有 PoolState，和手动切换、额度刷新共用同一把锁。"""
+
+    def __init__(self, state, usage_reader, busy=None, clock=time.time, today=None,
+                 notifier=None, pusher=None, on_switched=None):
+        self.state = state                  # pool_state.PoolState：切格子用它，锁也用它
+        self.lock = state.lock
+        self.root = state.root
+        self.usage_reader = usage_reader    # () -> (ok, 说明, 读数)
+        self.busy = busy or terminal_busy   # () -> 不能切的原因，空串 = 能切
+        self.clock = clock
+        self.today = today
+        # 用到时才取 pool_state.notify：构造时就绑死的话，测试替换模块属性就挡不住。
+        self.notifier = notifier
+        self.pusher = pusher if pusher is not None else notify_push.push
+        self.on_switched = on_switched
+        self.thread = None
+
+    # ---------- 状态 ----------
+    def _set(self, data, status, detail=""):
+        data["status"] = status
+        data["detail"] = detail
+        data["last_check"] = int(self.clock())
+
+    def _why_busy(self):
+        """现在不能切的原因，能切就是空串。检查本身出错也当不能切。"""
+        try:
+            got = self.busy()
+        except Exception:
+            return "读不到运行状态，先不切"
+        if not got:
+            return ""
+        return got if isinstance(got, str) else "有任务在运行，等它跑完再切"
+
+    def _read(self, data, email, arn):
+        """读一次当前格的额度，并进状态。读不到就记下错误，返回 (None, 原因)。"""
+        ok, why, reading = self.usage_reader()
+        if not ok or not reading:
+            text = why or "读不到额度"
+            data["errors"][pool_state.slot_key(email, arn)] = {
+                "at": int(self.clock()), "text": str(text)[:200],
+                "kind": str(getattr(text, "kind", "") or "")[:40]}
+            return None, text
+        reading = dict(reading)
+        reading["seen_at"] = int(self.clock())
+        key = pool_state.slot_key(email, arn)
+        data["readings"][key] = reading
+        usage_history.record(self.root or pool_state.ROOT, key, reading, reading["seen_at"])
+        data["errors"].pop(key, None)
+        return reading, ""
+
+    def _cache_profiles(self, data, email):
+        """把这一账号能用的区域记进状态，免得下次重新列。"""
+        ok, _, items = self.state.picker.list_profiles(self.state.cli_path)
+        if ok and items:
+            data["profiles"][email.lower()] = [it["arn"] for it in items if it.get("arn")]
+
+    def status_view(self):
+        """GET /api/pool 里自动切换的那几项：开关、上次检查、是否正在查。"""
+        data = pool_state.load(self.root)
+        return {"enabled": settings.load(self.root)["auto_switch"],
+                "status": data["status"], "detail": data["detail"],
+                "last_check": data["last_check"], "checking": self.lock.locked(),
+                "interval": INTERVAL}
+
+    # ---------- 检查一次 ----------
+    def check_once(self, force=False):
+        """读一次额度，需要的话切换。返回检查完的状态。同一时间只跑一个。
+
+        开关关着时什么都不切；force=True（手动「现在检查一次」）也只读额度。
+        """
+        alerts, notices = [], []
+        if not self.lock.acquire(blocking=False):
+            return pool_state.load(self.root)
+        try:
+            enabled = settings.load(self.root)["auto_switch"]
+            if not enabled and not force:
+                return pool_state.load(self.root)
+            data = pool_state.load(self.root)
+            self._check(data, notices, enabled)
+            alerts = self.state._alerts(data)
+            pool_state.save(data, self.root)
+            return data
+        finally:
+            self.lock.release()
+            self._notify_notices(notices)
+            self.state._notify_alerts(alerts)
+
+    def _check(self, data, notices, enabled):
+        email, arn = self.state._current()
+        if not email or not arn:
+            return self._set(data, "error", "kiro-cli 现在没有登录，或者没选 Kiro 区域")
+        reading, why = self._read(data, email, arn)
+        if reading is None:
+            return self._set(data, "error", why)
+        threshold = pool_state.THRESHOLD
+        if reading["percentage"] < threshold:
+            return self._set(data, "ok", f"已用 {reading['percentage']}%，不用切")
+        if not enabled:
+            return self._set(data, "off",
+                             f"已用 {reading['percentage']}%，自动切换没打开，没有切")
+        why = self._why_busy()
+        if why:
+            return self._set(data, "waiting", "额度快用完了，但" + why)
+
+        start = pool_state.slot_key(email, arn)
+        self._cache_profiles(data, email)
+        tried = {start}
+        today = self.today() if callable(self.today) else self.today
+        while True:
+            slots = self.state.pool(data)
+            cur = pool_state.slot_key(*self.state._current())
+            nxt = pool_state.next_slot(slots, cur, data["readings"], data["errors"],
+                                       tried=tried, today=today)
+            if nxt is None:
+                text = "所有账号和区域的额度都快用完了，没有可切的"
+                self.state._log(data, text)
+                notices.append({"key": "all-full", "text": text})
+                return self._set(data, "all_full", text)
+            k = pool_state.slot_key(nxt["email"], nxt["arn"])
+            tried.add(k)
+            # 列区域要开 kiro-cli，几秒钟里可能有任务开始跑：真要切之前再看一次
+            why = self._why_busy()
+            if why:
+                return self._set(data, "waiting", "额度快用完了，但" + why)
+            ok, msg = self.state._apply(nxt)
+            if not ok:
+                self.state._log(data, f"切到「{nxt['name']}」没成功：{msg}")
+                continue
+            self._cache_profiles(data, nxt["email"])
+            got, why = self._read(data, nxt["email"], nxt["arn"])
+            if got is None:
+                self.state._log(data, f"切到「{nxt['name']}」后读不到额度：{why}")
+                return self._set(data, "error",
+                                 f"已切到「{nxt['name']}」，但读不到额度：{why}")
+            if got["percentage"] < threshold:
+                text = f"「{nxt['name']}」{pool_state._region(nxt['arn'])}，已用 {got['percentage']}%"
+                self.state._log(data, "已切换到" + text)
+                notices.append({"key": "switched", "text": "额度快用完了，已切换到" + text})
+                if self.on_switched:
+                    self.on_switched()
+                return self._set(data, "switched", "已切换到" + text)
+            self.state._log(data, f"「{nxt['name']}」{pool_state._region(nxt['arn'])}"
+                                  f"也快满了（{got['percentage']}%），接着找")
+
+    # ---------- 后台定时 ----------
+    def start(self, interval=INTERVAL):
+        """每 interval 秒查一次。开关关着时 check_once 自己会直接返回。"""
+        if self.thread is not None:
+            return
+
+        def loop():
+            while True:
+                time.sleep(interval)
+                try:
+                    self.check_once()
+                except Exception:
+                    pass
+        self.thread = threading.Thread(target=loop, daemon=True)
+        self.thread.start()
+
+    def set_enabled(self, on):
+        """写开关。关掉时清掉上次检查的状态。返回检查完的状态。"""
+        on = bool(on)
+        settings.save({"auto_switch": on}, self.root)
+        with self.lock:
+            data = pool_state.load(self.root)
+            self.state._log(data, "打开了自动切换" if on else "关掉了自动切换")
+            if not on:
+                data["status"], data["detail"] = "", ""
+            pool_state.save(data, self.root)
+            return data
+
+    # ---------- 提醒 ----------
+    def _push(self, key, body):
+        """推一条通知；返回 (成功, 原因)。推送本身出错也算失败，不影响提醒。"""
+        try:
+            ok, why = self.pusher("ShiftKey", body, key, notify_push.APP_URL)
+        except Exception:
+            return False, "推送出错"
+        return bool(ok), str(why or "")
+
+    def _fallback_notify(self, text):
+        """推送失败时的兜底通知。"""
+        (self.notifier or pool_state.notify)(text)
+
+    def _notify_notices(self, notices):
+        """锁外推「全满」「已切换」提醒；推不出去再退回系统通知并记进最近记录。"""
+        for notice in notices:
+            ok, why = self._push(notice["key"], notice["text"])
+            if ok:
+                continue
+            self._fallback_notify(notice["text"])
+            self.state._log_push_failures([notice], [why])

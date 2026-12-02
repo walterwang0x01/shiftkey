@@ -10,7 +10,10 @@ each Kiro region.
 ## What it does
 
 - Saves the `kiro-cli` login of every account you add.
-- Switches the account and the Kiro region by hand. Nothing switches by itself.
+- Switches the account and the Kiro region by hand. It can also switch
+  automatically (off by default): when the current slot reaches the threshold
+  (95% by default), it moves to the next slot in the list that still has
+  credits. It waits while Kiro Crew or a terminal is busy.
 - Shows the credits left and the overage estimate for each account and region.
 - Sends a reminder when a slot reaches 95%, runs out, or starts overage.
 
@@ -19,7 +22,9 @@ each Kiro region.
 Your own accounts, or accounts your organization gives you, for example one
 personal account and one work account. Do not use it to get around credit
 limits, and do not use other people's accounts. Check that your Kiro plan terms
-allow this before you use it. You use it at your own risk.
+allow this before you use it. Automatic switching only moves between accounts
+you are allowed to use; check that your Kiro plan terms allow it first. You use
+it at your own risk.
 
 ## Requirements
 
@@ -124,7 +129,8 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 ## 它做什么
 
 - 保存你添加的每个账号的 `kiro-cli` 登录。
-- 手动切换账号和 Kiro 区域。不会自己切换。
+- 手动切换账号和 Kiro 区域。也可以打开自动切换（默认关）：当前这一格用到切换线
+  （默认 95%）时，切到列表里下一格还有额度的。Kiro Crew 或终端在忙时会先等。
 - 显示每个账号、每个区域还能用多少额度，以及超额估算。
 - 某一格到 95%、用完或开始超额时提醒你。
 
@@ -132,7 +138,8 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 
 你自己的账号，或者你的组织分给你的账号，比如一个个人号、一个公司号。不要用它
 绕开额度限制，也不要用别人的账号。使用前自己确认你的 Kiro 方案条款允许，风险
-自负。
+自负。自动切换只在你有权使用的账号之间切换；打开之前先确认你的 Kiro 方案条款
+允许。
 
 ## 需要
 

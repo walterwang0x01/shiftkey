@@ -6,6 +6,8 @@
 页面读 pool() 和 view()；手动切换用 use_slot()。账号池每 10 分钟刷新一次额度，
 刷新时把读数、错误和提醒记录并进同一个状态文件。任何一格用到 95%、用完或开始
 超额时提醒一次；每格每个额度周期（以重置日期为准）每一级只提醒一次，升级了再提醒。
+
+自动切换（auto_switch.py）的上次检查状态（status / detail / last_check）也存在这里。
 """
 from __future__ import annotations
 
@@ -35,7 +37,8 @@ def _path(root=None):
 
 def _blank():
     return {"threshold": THRESHOLD, "readings": {}, "profiles": {}, "errors": {},
-            "alerts": {}, "log": [], "pool_refreshed": 0}
+            "alerts": {}, "log": [], "pool_refreshed": 0,
+            "status": "", "detail": "", "last_check": 0}
 
 
 def load(root=None):
@@ -48,11 +51,12 @@ def load(root=None):
         return _blank()
     out = _blank()
     for key, kind in (("readings", dict), ("profiles", dict), ("errors", dict),
-                      ("alerts", dict), ("log", list)):
+                      ("alerts", dict), ("log", list), ("status", str), ("detail", str)):
         if isinstance(data.get(key), kind):
             out[key] = data[key]
-    if isinstance(data.get("pool_refreshed"), (int, float)):
-        out["pool_refreshed"] = data["pool_refreshed"]
+    for key in ("last_check", "pool_refreshed"):
+        if isinstance(data.get(key), (int, float)):
+            out[key] = data[key]
     # 旧版错误只有一段文字；统一成对象，但允许缺 kind，页面和自检照常工作。
     out["errors"] = {key: value if isinstance(value, dict) else {"text": str(value)}
                      for key, value in out["errors"].items()}

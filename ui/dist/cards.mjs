@@ -22,7 +22,7 @@ function readingSummary(reading, over) {
 }
 
 function ReminderLines(props) {
-  const { accounts, slots, poolView, running, drift, onRelogin, onAttention } = props;
+  const { accounts, slots, poolView, running, drift, auto, onRelogin, onAttention } = props;
   const items = [];
   const overCount = slots.filter((s) => s.level === "over").length;
   if (overCount) {
@@ -53,6 +53,11 @@ function ReminderLines(props) {
   if (drift) {
     items.push(h("div", { key: "drift", className: "kf-reminder bad", "data-testid": "drift-reminder" },
       "切换没有生效"));
+  }
+  const autoLabels = { error: "自动切换出错", all_full: "全都快满了", waiting: "等空下来再切" };
+  if (auto && autoLabels[auto.status]) {
+    items.push(h("div", { key: "auto", className: "kf-reminder " + (auto.status === "waiting" ? "warn" : "bad"),
+      "data-testid": "auto-reminder" }, autoLabels[auto.status] + (auto.detail ? "：" + auto.detail : "")));
   }
   return items.length ? h("div", { className: "kf-reminders", "data-testid": "reminders" }, items) : null;
 }
@@ -104,10 +109,11 @@ function CurrentCard(props) {
 }
 
 function NextCard(props) {
-  const { next, busy, onSwitch } = props;
+  const { next, enabled, threshold, busy, onSwitch } = props;
   const r = next && next.reading;
   const level = (next && next.level) || "";
   const percentage = Number((r && r.percentage) || 0);
+  const line = String(threshold || 95);
   return h("section", { className: "kf-card kf-next" + (level ? " level-" + level : ""),
       "data-testid": "next-card" },
     h("div", { className: "kf-card-label" }, "下一个",
@@ -126,7 +132,10 @@ function NextCard(props) {
               style: { width: Math.min(100, Math.max(0, percentage)) + "%" } })) : null,
           readingSummary(r) ? h("div", { className: "kf-fine", "data-testid": "next-meta" },
             readingSummary(r)) : null)
-      : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, "没有可用的格"));
+      : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, "没有可用的格"),
+    h("div", { className: "kf-fine" }, enabled
+      ? "自动切换开着，到 " + line + "% 会切到这里"
+      : "自动切换关着，到 " + line + "% 也不会自己切"));
 }
 
 function CrewLine(props) {

@@ -24,6 +24,7 @@ function Page() {
   const [menu, setMenu] = useState(null);
   const [toast, setToast] = useState(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
   const [filter, setFilter] = useState("all");
   const toastTimer = useRef(null);
 
@@ -125,10 +126,26 @@ function Page() {
     if (type === "remove") setModal({ type: "remove", name: account.name });
   };
 
+  const toggleAuto = () => api("/auto-switch", { enabled: !(poolView && poolView.enabled) })
+    .then((r) => {
+      flash(r.msg || (r.ok ? "完成" : "操作失败"), !!r.ok);
+      if (r.state) setPoolView(r);
+      setTimeout(reloadPoolView, 3000);
+    });
+  const checkAuto = () => api("/auto-switch/check", {}).then((r) => {
+    flash(r.msg || "开始检查", !!r.ok);
+    setTimeout(reloadPoolView, 3000);
+  });
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
     flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
     setTimeout(reloadPoolView, 800);
   });
+
+  const autoStatus = {
+    ok: ["good", "额度够用"], off: ["", "没打开"], waiting: ["warn", "等空下来再切"],
+    switched: ["good", "刚切换过"], all_full: ["bad", "全都快满了"], error: ["bad", "检查出错"],
+  };
+  const st = poolView && autoStatus[poolView.status];
 
   return h(React.Fragment, null,
     h("style", null, CSS),
@@ -145,11 +162,12 @@ function Page() {
         h(Btn, { solid: true, "data-testid": "login-new",
           onClick: () => setModal({ type: "login", region: regionList.current || data.current_region || "" }) },
           "＋ 登录新账号")),
-      h(ReminderLines, { accounts, slots, poolView, running, drift,
+      h(ReminderLines, { accounts, slots, poolView, running, drift, auto: poolView,
         onRelogin: (a) => onAction("relogin", a), onAttention: () => setFilter("attention") }),
       h("div", { className: "kf-cards kf-overview" },
         h(CurrentCard, { data, credits, currentSlot, crew: crewSameSlot ? crew : null }),
-        h(NextCard, { next: poolView && poolView.next, busy, onSwitch: requestSwitch })),
+        h(NextCard, { next: poolView && poolView.next, enabled: !!(poolView && poolView.enabled),
+          threshold: poolView && poolView.threshold, busy, onSwitch: requestSwitch })),
       crewSameSlot ? null : h(CrewLine, { crew }),
       menu ? h("div", { style: { position: "fixed", inset: 0, zIndex: 25 },
         onClick: () => setMenu(null) }) : null,
@@ -162,8 +180,30 @@ function Page() {
         h(Btn, { onClick: () => setModal({ type: "import" }) }, "导入"),
         h(Btn, { onClick: () => setModal({ type: "export" }) }, "导出"),
         h(Btn, { onClick: () => setModal({ type: "diagnose" }), "data-testid": "diagnose-open" }, "自检"),
+        h(Btn, { quiet: true, onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-toggle",
+          "aria-expanded": autoOpen }, "自动切换：" + (poolView && poolView.enabled ? "开" : "关")
+          + (autoOpen ? " ▾" : " ▸")),
         h(Btn, { quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
           "aria-expanded": alertsOpen }, "提醒" + (alertsOpen ? " ▾" : " ▸"))),
+      autoOpen ? h("section", { className: "kf-card kf-auto", "data-testid": "auto-card" },
+        h("div", { className: "kf-auto-head" },
+          h("div", { className: "kf-card-label" }, "额度用完自动切换（kiro-cli）",
+            st ? h("span", { className: "kf-pill " + st[0] }, st[1]) : null,
+            poolView && poolView.checking ? h("span", { className: "kf-pill" }, "检查中…") : null),
+          h("div", { className: "kf-actions" },
+            h(Btn, { disabled: !poolView || poolView.checking, onClick: checkAuto,
+              "data-testid": "auto-check" }, "现在检查一次"),
+            h(Btn, { solid: !(poolView && poolView.enabled), disabled: !poolView,
+              onClick: toggleAuto, "data-testid": "auto-switch-toggle" },
+              poolView && poolView.enabled ? "关掉" : "打开"))),
+        h("div", { className: "kf-fine" },
+          "打开后每 10 分钟查一次 kiro-cli 的额度，用到 " + String((poolView && poolView.threshold) || 95)
+          + "% 就按列表顺序换到下一个还有额度的账号或区域。终端里开着 kiro-cli 聊天、或 Kiro Crew 有任务在跑时先不切，等空下来再切。定时任务和工作流查不到，不算在内。"),
+        h("div", { className: "kf-fine" }, "不会切到已经满的、没开通 Kiro 的和登录过期的格。"),
+        poolView && poolView.detail
+          ? h("div", { className: poolView.status === "error" || poolView.status === "all_full" ? "kf-warn" : "kf-fine",
+              "data-testid": "auto-result" }, poolView.detail
+              + (poolView.last_check ? "（" + fmtSeen(poolView.last_check) + "）" : "")) : null) : null,
       alertsOpen ? h("section", { className: "kf-card kf-alerts", "data-testid": "alerts-card" },
         h("div", { className: "kf-card-label" }, "提醒"),
         h("div", { className: "kf-fine" },
