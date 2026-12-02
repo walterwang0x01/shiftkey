@@ -24,6 +24,7 @@ import notify_push
 import settings
 import usage_history
 import feishu as feishu_mod
+import i18n
 
 THRESHOLD = 95.0
 LOG_KEEP = 50
@@ -216,12 +217,16 @@ def alert_text(name, arn, level, reading):
     if level == OVER:
         over = overage_amount(reading)
         cost = overage_cost(reading)
-        return (f"{where}开始超额：已超出 {_fmt(over)}，超额约 ${cost:.2f}"
-                "（估算，以账单为准），超出的部分要另外付钱")
+        return i18n.t("alert.over_started", where=where, over_fmt=_fmt(over),
+                      cost=f"{cost:.2f}")
     if level == FULL:
-        tail = "，超额没开，用满就停" if reading.get("overage") == "disabled" else ""
-        return f"{where}额度用完了（{_fmt(reading['used'])} / {_fmt(reading['limit'])}）{tail}"
-    return f"{where}已用 {reading['percentage']}%（{_fmt(reading['used'])} / {_fmt(reading['limit'])}）"
+        tail = i18n.t("alert.full_no_overage") \
+            if reading.get("overage") == "disabled" else ""
+        return i18n.t("alert.full_used_up", where=where,
+                      used=_fmt(reading["used"]), limit=_fmt(reading["limit"])) + tail
+    return i18n.t("alert.near_used", where=where,
+                  percentage=reading["percentage"],
+                  used=_fmt(reading["used"]), limit=_fmt(reading["limit"]))
 
 
 def notify(text):
@@ -234,7 +239,8 @@ def notify(text):
         pass
 
 
-SWITCH_BUSY = "正在更新额度或正在切换，请几秒后再试"
+SWITCH_BUSY = "pool_state.switch_busy"      # 哨兵键：调用方按它识别「正在忙」；出口 t() 出文案
+ALREADY_THIS_SLOT = "pool_state.already_this_slot"   # 哨兵键：已是这一格；出口 t() 出文案
 
 
 class PoolState:
@@ -290,10 +296,10 @@ class PoolState:
         if self.store.current_profile()["arn"] != slot["arn"]:
             ok, msg = self.picker.select_profile(self.cli_path, slot["arn"])
             if not ok and self.store.current_profile()["arn"] != slot["arn"]:
-                return False, msg or "区域没换成"
+                return False, msg or i18n.t("pool_state.region_not_changed")
         email, arn = self._current()
         if email.lower() != slot["email"].lower() or arn != slot["arn"]:
-            return False, "kiro-cli 没换成功"
+            return False, i18n.t("pool_state.cli_switch_failed")
         # 备份跟着记下现在的区域，以后切回这个账号还是它
         self.store.update_backup(slot["name"])
         return True, ""
@@ -306,14 +312,14 @@ class PoolState:
             slot = next((s for s in self.pool()
                          if s["name"] == name and s["arn"] == arn), None)
             if slot is None:
-                return False, "这一格不在账号池里"
+                return False, i18n.t("pool_state.slot_not_in_pool")
             email, current_arn = self._current()
             if email.lower() == slot["email"].lower() and current_arn == slot["arn"]:
-                return True, "已经是这一格了"
+                return True, i18n.t(ALREADY_THIS_SLOT)
             ok, msg = self._apply(slot)
             if not ok:
-                return False, msg or "没有切成功"
-            return True, f"已切到「{slot['name']}」{_region(slot['arn'])}"
+                return False, msg or i18n.t("pool_state.switch_failed")
+            return True, i18n.t("pool_state.switched_to", name=slot["name"], region=_region(slot["arn"]))
         finally:
             self.lock.release()
 
@@ -402,7 +408,7 @@ class PoolState:
         try:
             ok, why = self.pusher("ShiftKey", body, key, notify_push.APP_URL)
         except Exception:
-            return False, "推送出错"
+            return False, i18n.t("pool_state.push_error")
         return bool(ok), str(why or "")
 
     def _log_push_failures(self, alerts, reasons):
@@ -410,8 +416,10 @@ class PoolState:
         with self.lock:
             data = load(self.root)
             for alert, why in zip(alerts, reasons):
-                self._log(data, f"Kiro Crew 通知没推出去（{why or '未知原因'}），改用 osascript："
-                                + alert["text"][:100])
+                self._log(data, i18n.t(
+                    "pool_state.push_failed_log",
+                    why=why or i18n.t("pool_state.push_failed_unknown"),
+                    text=alert["text"][:100]))
             save(data, self.root)
 
     def _notify_alerts(self, alerts):
@@ -423,16 +431,16 @@ class PoolState:
             return
         failed, reasons = [], []
         for alert in alerts:
-            ok, why = self._push(alert["key"], "额度提醒：" + alert["text"])
+            ok, why = self._push(alert["key"], i18n.t("alert.prefix") + alert["text"])
             if not ok:
                 failed.append(alert)
                 reasons.append(why)
         if failed:
             texts = [alert["text"] for alert in failed]
             if len(texts) == 1:
-                self.notifier("额度提醒：" + texts[0])
+                self.notifier(i18n.t("alert.prefix") + texts[0])
             else:
-                self.notifier(f"额度提醒（{len(texts)} 条）：" + "；".join(texts))
+                self.notifier(i18n.t("alert.prefix_many", count=len(texts)) + i18n.t("alert.joiner").join(texts))
             self._log_push_failures(failed, reasons)
         for alert in alerts:
             self._feishu(alert["text"])
@@ -448,15 +456,15 @@ class PoolState:
             return
         sender = self.feishu_sender or feishu_mod.send
         try:
-            ok, why = sender("ShiftKey 额度提醒\n" + text, webhook,
+            ok, why = sender(i18n.t("pool_state.feishu_prefix") + text, webhook,
                              feishu_cfg.get("secret") or None)
         except Exception:
-            ok, why = False, "发送出错"
+            ok, why = False, i18n.t("pool_state.feishu_send_error")
         if ok:
             return
         with self.lock:
             data = load(self.root)
-            self._log(data, f"飞书提醒没发出去（{why or '未知原因'}）")
+            self._log(data, i18n.t("pool_state.feishu_failed_log", why=why or i18n.t("pool_state.push_failed_unknown")))
             save(data, self.root)
 
     def view(self):

@@ -1,4 +1,5 @@
 import { fmtN, fmtSeen } from "./core.mjs";
+import { t } from "./i18n.mjs";
 
 // 后台给 Unix 时间戳，这里按本机时区显示小时和分钟。
 function fmtClock(ts) {
@@ -23,8 +24,8 @@ function fmtForecastTime(ts, now) {
   const diff = dayNumber(when) - dayNumber(today);
   const clock = fmtClock(ts);
   if (diff === 0) return clock;
-  if (diff === 1) return "明天 " + clock;
-  return (when.getMonth() + 1) + "月" + when.getDate() + "日 " + clock;
+  if (diff === 1) return t("xf01", { clock });
+  return t("xf02", { month: when.getMonth() + 1, day: when.getDate(), clock });
 }
 
 function remainingOf(reading) {
@@ -45,16 +46,16 @@ function regionKey(arn) {
 
 function regionText(value) {
   const text = String(value || "");
-  if (text.includes("美国") || text.includes("us-east-1")) return "美国";
-  if (text.includes("欧洲") || text.includes("eu-central-1")) return "欧洲";
+  if (text.includes(t("fm148")) || text.includes("us-east-1")) return t("fm149");
+  if (text.includes(t("fm150")) || text.includes("eu-central-1")) return t("fm151");
   return text;
 }
 
 function regionShort(slot) {
   const key = regionKey(slot && slot.arn);
-  if (key === "us") return "美国";
-  if (key === "eu") return "欧洲";
-  return regionText(slot && slot.region) || "这个区域";
+  if (key === "us") return t("fm152");
+  if (key === "eu") return t("fm153");
+  return regionText(slot && slot.region) || t("fm154");
 }
 
 function planText(value) {
@@ -71,21 +72,20 @@ function slotFor(slots, name, region) {
 function fmtRemaining(seconds) {
   if (seconds >= 3600) {
     const hours = Math.round(seconds / 3600 * 10) / 10;
-    return String(hours) + " 小时";
+    return t("xf03", { hours });
   }
-  return Math.max(1, Math.round(seconds / 60)) + " 分钟";
+  return t("xf04", { minutes: Math.max(1, Math.round(seconds / 60)) });
 }
 
 // 预测是估算；已经超过 95% 时不再显示到 95% 的那一句。
 function predictionText(p, now) {
   if (!p) return "";
   if (p.status === "estimate") {
-    return "预计（估算）约 " + fmtForecastTime(p.estimate_at, now) + " 到 95%（还有 "
-      + fmtRemaining(p.seconds_remaining) + "）";
+    return t("xf05", { time: fmtForecastTime(p.estimate_at, now), remaining: fmtRemaining(p.seconds_remaining) });
   }
-  if (p.status === "insufficient") return "预计：数据还不够";
-  if (p.status === "inactive") return "预计：最近没在用";
-  if (p.status === "beyond_reset") return "预计（估算）：照现在的速度，重置前用不完";
+  if (p.status === "insufficient") return t("fm155");
+  if (p.status === "inactive") return t("fm156");
+  if (p.status === "beyond_reset") return t("fm157");
   return "";
 }
 
@@ -93,11 +93,11 @@ function predictionText(p, now) {
 function slotWarning(slot) {
   if (!slot) return "";
   const r = slot.reading;
-  if (slot.error || !r) return "这格这次没读到额度";
-  if (slot.level === "near") return "这格已用 " + fmtPct(r.percentage) + "，快用完了";
-  if (slot.level === "full") return "这格已用完，切过去也用不了";
+  if (slot.error || !r) return t("fm158");
+  if (slot.level === "near") return t("xf06", { pct: fmtPct(r.percentage) });
+  if (slot.level === "full") return t("fm159");
   if (slot.level === "over") {
-    return Number(slot.overage) > 0 ? "这格已超额，继续用要另外付钱" : "继续用要另外付钱";
+    return Number(slot.overage) > 0 ? t("fm160") : t("fm161");
   }
   return "";
 }

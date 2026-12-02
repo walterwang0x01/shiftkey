@@ -1,3 +1,4 @@
+import { t } from "./i18n.mjs";
 import { h, Btn } from "./core.mjs";
 import {
   fmtN, fmtSeen, fmtClock, fmtPct, fmtUSD, remainingOf,
@@ -13,11 +14,11 @@ function readingSummary(reading, over) {
   if (!reading) return "";
   const parts = [];
   if (reading.percentage !== undefined && reading.percentage !== null) {
-    parts.push("已用 " + fmtPct(reading.percentage));
+    parts.push(t("xc01", { pct: fmtPct(reading.percentage) }));
   }
-  if (Number(over) > 0) parts.push("超出 " + fmtN(over));
-  if (reading.resets) parts.push(shortDate(reading.resets) + " 重置");
-  if (reading.seen_at) parts.push(fmtClock(reading.seen_at) + " 读取");
+  if (Number(over) > 0) parts.push(t("xc02", { over: fmtN(over) }));
+  if (reading.resets) parts.push(t("xc03", { date: shortDate(reading.resets) }));
+  if (reading.seen_at) parts.push(t("xc04", { clock: fmtClock(reading.seen_at) }));
   return parts.join(" · ");
 }
 
@@ -27,34 +28,34 @@ function ReminderLines(props) {
   const overCount = slots.filter((s) => s.level === "over").length;
   if (overCount) {
     items.push(h("div", { key: "overage", className: "kf-reminder warn", "data-testid": "overage-reminder" },
-      "超额 " + overCount + " 格 · 本月约 " + fmtUSD(poolView && poolView.overage_total) + "（估算）"));
+      t("xc05", { count: overCount, cost: fmtUSD(poolView && poolView.overage_total) })));
   }
 
   const expired = accounts.filter((a) => a.login_expired);
   if (expired.length) {
     items.push(h("div", { key: "expired", className: "kf-reminder bad", "data-testid": "expired-reminder" },
-      h("span", null, "登录过期 " + expired.length + " 个"),
+      h("span", null, t("xc06", { count: expired.length })),
       expired.slice(0, 3).map((a) => a.can_relogin && !a.current
         ? h(Btn, { key: a.name, quiet: true, onClick: () => onRelogin(a),
-            "data-testid": "relogin-reminder-" + a.name }, "重新登录 " + a.name)
-        : h("span", { key: a.name, className: "kf-reminder-note" }, "在终端跑 kiro-cli login")),
+            "data-testid": "relogin-reminder-" + a.name }, t("xc07", { name: a.name }))
+        : h("span", { key: a.name, className: "kf-reminder-note" }, t("c076"))),
       expired.length > 3
         ? h(Btn, { key: "more", quiet: true, onClick: onAttention,
-            "data-testid": "expired-more" }, "还有 " + (expired.length - 3) + " 个")
+            "data-testid": "expired-more" }, t("xc08", { count: expired.length - 3 }))
         : null));
   }
 
   if (running.busy) {
     const count = (running.sessions || []).length;
-    const reason = count ? count + " 个任务在运行" : (running.reason || "读不到运行状态……");
+    const reason = count ? t("xc09", { count }) : (running.reason || t("xc10"));
     items.push(h("div", { key: "busy", className: "kf-reminder warn", "data-testid": "running-reminder" },
-      reason + (reason.includes("检查中") ? "" : "，先不能切")));
+      reason + (reason.includes(t("c077")) ? "" : t("c078"))));
   }
   if (drift) {
     items.push(h("div", { key: "drift", className: "kf-reminder bad", "data-testid": "drift-reminder" },
-      "切换没有生效"));
+      t("c079")));
   }
-  const autoLabels = { error: "自动切换出错", all_full: "全都快满了", waiting: "等空下来再切" };
+  const autoLabels = { error: t("c080"), all_full: t("c081"), waiting: t("c082") };
   if (auto && autoLabels[auto.status]) {
     items.push(h("div", { key: "auto", className: "kf-reminder " + (auto.status === "waiting" ? "warn" : "bad"),
       "data-testid": "auto-reminder" }, autoLabels[auto.status] + (auto.detail ? "：" + auto.detail : "")));
@@ -81,31 +82,31 @@ function CurrentCard(props) {
 
   return h("section", { className: "kf-card kf-now" + (level ? " level-" + level : ""),
       "data-testid": "current-card" },
-    h("div", { className: "kf-card-label" }, "现在",
+    h("div", { className: "kf-card-label" }, t("c083"),
       h("span", { className: "kf-badge" }, name),
       h("span", { className: "kf-badge" }, region),
       plan ? h("span", { className: "kf-badge" }, plan) : null),
     has
       ? h("div", null,
           h("div", { className: "kf-big", "data-testid": "current-remaining" },
-            "剩 ", fmtN(remainingOf(c)), h("small", null, " / " + fmtN(c.limit))),
-          h("div", { className: "kf-bar", role: "progressbar", "aria-label": "额度已用 " + fmtPct(percentage),
+            t("c084"), fmtN(remainingOf(c)), h("small", null, " / " + fmtN(c.limit))),
+          h("div", { className: "kf-bar", role: "progressbar", "aria-label": t("xc11", { pct: fmtPct(percentage) }),
               "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.min(100, Math.round(percentage)) },
             h("div", { className: "kf-bar-fill",
               style: { width: Math.min(100, Math.max(0, percentage)) + "%" } })),
           h("div", { className: "kf-fine", "data-testid": "current-meta" }, readingSummary(c, over)),
           forecast ? h("div", { className: "kf-fine", "data-testid": "current-prediction" }, forecast) : null,
           stale
-            ? h("div", { className: "kf-warn" }, "这次没读到：" + stale
-                + (c.seen_at ? "。上面是 " + fmtSeen(c.seen_at) + " 读到的数。" : ""))
+            ? h("div", { className: "kf-warn" }, t("xc12", { text: stale })
+                + (c.seen_at ? t("xc13", { clock: fmtSeen(c.seen_at) }) : ""))
             : null,
           crew ? h("div", { className: "kf-fine", "data-testid": "current-crew-same" },
-            "Kiro Crew 也在用这一格 · ",
+            t("c085"),
             h("a", { className: "kf-link",
               href: crew.settings_route || "/settings/agent?highlight=agent.kiro-sign-in" },
-              "去 Crew 设置")) : null)
+              t("c086"))) : null)
       : h("div", { className: "kf-big" }, "—",
-          h("small", null, (credits && credits.reason) || "正在读取额度…")));
+          h("small", null, (credits && credits.reason) || t("c087"))));
 }
 
 function NextCard(props) {
@@ -116,26 +117,26 @@ function NextCard(props) {
   const line = String(threshold || 95);
   return h("section", { className: "kf-card kf-next" + (level ? " level-" + level : ""),
       "data-testid": "next-card" },
-    h("div", { className: "kf-card-label" }, "下一个",
+    h("div", { className: "kf-card-label" }, t("c088"),
       next ? h("span", { className: "kf-badge" }, next.name) : null,
       next ? h("span", { className: "kf-badge" }, regionShort(next)) : null),
     next
       ? h("div", null,
           h("div", { className: "kf-next-line" },
             h("div", { className: "kf-big", "data-testid": "next-remaining" },
-              "剩 ", fmtN(remainingOf(r)), h("small", null, " / " + (r ? fmtN(r.limit) : "—"))),
-            h(Btn, { disabled: busy, onClick: () => onSwitch(next), "data-testid": "next-switch" }, "切过去")),
+              t("c089"), fmtN(remainingOf(r)), h("small", null, " / " + (r ? fmtN(r.limit) : "—"))),
+            h(Btn, { disabled: busy, onClick: () => onSwitch(next), "data-testid": "next-switch" }, t("c090"))),
           r ? h("div", { className: "kf-bar", role: "progressbar", "data-testid": "next-bar",
-              "aria-label": "额度已用 " + fmtPct(percentage),
+              "aria-label": t("xc11", { pct: fmtPct(percentage) }),
               "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.min(100, Math.round(percentage)) },
             h("div", { className: "kf-bar-fill",
               style: { width: Math.min(100, Math.max(0, percentage)) + "%" } })) : null,
           readingSummary(r) ? h("div", { className: "kf-fine", "data-testid": "next-meta" },
             readingSummary(r)) : null)
-      : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, "没有可用的格"),
+      : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, t("c091")),
     h("div", { className: "kf-fine" }, enabled
-      ? "自动切换开着，到 " + line + "% 会切到这里"
-      : "自动切换关着，到 " + line + "% 也不会自己切"));
+      ? t("xc14", { line })
+      : t("xc15", { line })));
 }
 
 function CrewLine(props) {
@@ -145,23 +146,22 @@ function CrewLine(props) {
   const route = (crew && crew.settings_route) || "/settings/agent?highlight=agent.kiro-sign-in";
   return h("section", { className: "kf-linecard kf-crew-line", "data-testid": "crew-account-card" },
     h("div", { className: "kf-crew-main" },
-      h("div", null, "Crew 用的邮箱 ",
-        h("b", { "data-testid": "crew-account-email" }, !crew || crew.loading ? "正在读取…"
-          : !ok ? "—" : !signed ? (crew.reason || "Crew 现在没有能用的 Kiro 登录") : (crew.email || "读不到邮箱")),
+      h("div", null, t("c092"),
+        h("b", { "data-testid": "crew-account-email" }, !crew || crew.loading ? t("c093")
+          : !ok ? "—" : !signed ? (crew.reason || t("c094")) : (crew.email || t("c095"))),
         signed && crew.region_label ? h("span", { className: "kf-badge" }, regionText(crew.region_label)) : null,
-        signed && crew.matches_cli === true ? h("span", { className: "kf-pill good" }, "和 kiro-cli 同一个号") : null,
-        signed && crew.matches_cli === false ? h("span", { className: "kf-pill warn" }, "和 kiro-cli 不是同一个号") : null),
+        signed && crew.matches_cli === true ? h("span", { className: "kf-pill good" }, t("c096")) : null,
+        signed && crew.matches_cli === false ? h("span", { className: "kf-pill warn" }, t("c097")) : null),
       signed && crew.matches_cli === false
-        ? h("div", { className: "kf-fine" }, "Crew 用它自己的登录时，要去 Crew 设置里换。") : null,
+        ? h("div", { className: "kf-fine" }, t("c098")) : null,
       signed && crew.matches_target === false && crew.target_email
         ? h("div", { className: "kf-warn", "data-testid": "crew-account-mismatch" },
-            "上次切换到「" + crew.target_email + "」，Crew 还在用「" + (crew.email || "—")
-            + "」。过一分钟还是这样，说明 Crew 用的是它自己的登录，要换就点右边的按钮。") : null),
+            t("xc16", { target: crew.target_email, email: crew.email || "—" })) : null),
     signed && typeof crew.used === "number"
       ? h("span", { className: "kf-crew-credits", "data-testid": "crew-account-credits" },
-          "Crew 读到 " + fmtN(crew.used) + " / " + fmtN(crew.limit) + "（" + fmtPct(crew.percentage) + "）"
-          + (crew.stale ? "，上次读数" : "")) : null,
-    h("a", { className: "kf-btn", href: route, "data-testid": "crew-account-settings-link" }, "去 Crew 设置切换"));
+          t("xc17", { used: fmtN(crew.used), limit: fmtN(crew.limit), pct: fmtPct(crew.percentage) })
+          + (crew.stale ? t("c099") : "")) : null,
+    h("a", { className: "kf-btn", href: route, "data-testid": "crew-account-settings-link" }, t("c100")));
 }
 
 function poolCounts(slots) {
@@ -190,20 +190,20 @@ function PoolLine(props) {
   const seen = slots.filter((s) => s.reading);
   const left = seen.reduce((sum, s) => sum + remainingOf(s.reading), 0);
   const usedToday = today && typeof today.credits === "number" ? fmtN(Math.round(today.credits * 100) / 100) : "—";
-  const parts = ["共 " + slots.length + " 格"];
-  if (counts.usable) parts.push("能用 " + counts.usable);
-  if (counts.near) parts.push("快满 " + counts.near);
-  if (counts.usedUp) parts.push("已用完 " + counts.usedUp);
-  if (counts.over) parts.push("超额 " + counts.over);
-  if (counts.noKiro) parts.push("没开通 " + counts.noKiro);
-  if (counts.unread) parts.push("还没读到 " + counts.unread);
+  const parts = [t("xc18", { count: slots.length })];
+  if (counts.usable) parts.push(t("xc19", { count: counts.usable }));
+  if (counts.near) parts.push(t("xc20", { count: counts.near }));
+  if (counts.usedUp) parts.push(t("xc21", { count: counts.usedUp }));
+  if (counts.over) parts.push(t("xc22", { count: counts.over }));
+  if (counts.noKiro) parts.push(t("xc23", { count: counts.noKiro }));
+  if (counts.unread) parts.push(t("xc24", { count: counts.unread }));
   return h("div", { className: "kf-pool-line", "data-testid": "pool-summary" },
     h("span", { "data-testid": "pool-counts" }, parts.join(" · ")),
-    h("span", null, "合计剩 " + fmtN(left)),
-    h("span", null, "今天 Kiro Crew 用了 " + usedToday),
-    h("span", null, poolView && poolView.pool_refreshed ? fmtClock(poolView.pool_refreshed) + " 刷新" : "还没刷新"),
+    h("span", null, t("xc25", { count: fmtN(left) })),
+    h("span", null, t("xc26", { count: usedToday })),
+    h("span", null, poolView && poolView.pool_refreshed ? t("xc27", { clock: fmtClock(poolView.pool_refreshed) }) : t("p023")),
     h(Btn, { disabled: !poolView || poolBusy, onClick: onRefresh, "data-testid": "pool-refresh" },
-      poolBusy ? "刷新中…" : "刷新"));
+      poolBusy ? t("c101") : t("c102")));
 }
 
 export { ReminderLines, CurrentCard, NextCard, CrewLine, PoolLine, poolCounts };

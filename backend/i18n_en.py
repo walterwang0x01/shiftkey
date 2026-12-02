@@ -1,6 +1,38 @@
 """Backend copy · English. Keys match i18n_zh.ZH."""
 
 EN = {
+    # ---- region names ----
+    "region.us": "US",
+    "region.eu": "EU",
+    "region.ap": "Asia-Pacific",
+    "region.ca": "Canada",
+    "region.sa": "South America",
+    "region.me": "Middle East",
+    "region.af": "Africa",
+    "region.il": "Israel",
+    "region.mx": "Mexico",
+    # ---- credit alerts / recent log ----
+    "alert.over_started": ("{where}started overage: {over_fmt} over, about ${cost} extra "
+                           "(estimate, the bill is authoritative); the overage costs money"),
+    "alert.full_no_overage": ", overage is off, it stops when used up",
+    "alert.full_used_up": "{where}out of credits ({used} / {limit})",
+    "alert.near_used": "{where}used {percentage}% ({used} / {limit})",
+    "alert.prefix": "Credit alert: ",
+    "alert.prefix_many": "Credit alerts ({count}): ",
+    "alert.joiner": "; ",
+    "pool_state.switch_busy": "Credits are updating or a switch is running, try again in a few seconds",
+    "pool_state.region_not_changed": "the region did not change",
+    "pool_state.cli_switch_failed": "kiro-cli did not switch",
+    "pool_state.slot_not_in_pool": "This slot is not in the account pool",
+    "pool_state.already_this_slot": "Already on this slot",
+    "pool_state.switch_failed": "The switch did not succeed",
+    "pool_state.switched_to": "Switched to \"{name}\" {region}",
+    "pool_state.push_error": "Push failed",
+    "pool_state.push_failed_log": "Kiro Crew notification failed ({why}), fell back to osascript: {text}",
+    "pool_state.push_failed_unknown": "unknown reason",
+    "pool_state.feishu_failed_log": "Feishu notification failed ({why})",
+    "pool_state.feishu_send_error": "sending failed",
+    "pool_state.feishu_prefix": "ShiftKey credit alert\n",
     # ---- settings validation ----
     "settings.threshold_range": "threshold must be an integer between 10 and 99",
     "settings.order_rule": ("order must be a list of \"email|arn:aws:...\" entries, at most 200 items, "

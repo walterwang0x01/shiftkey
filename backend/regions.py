@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import re
 
+import i18n
+
 # 常用登录区域，前端做下拉候选；用户也可以选「其他」手输
 REGIONS = ("us-east-1", "eu-central-1", "ap-southeast-1", "us-west-2")
 
 # us-east-1 / eu-central-1 / ap-southeast-1 / us-gov-west-1 这类形状
 REGION_RE = re.compile(r"^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$")
 
-# 区域名前缀 -> 中文地名。Kiro 目前只有美国、欧洲，其余留着以防以后加
+# 区域名前缀 -> 地名文案键。Kiro 目前只有美国、欧洲，其余留着以防以后加
 _AREAS = (
-    ("us-", "美国"), ("eu-", "欧洲"), ("ap-", "亚太"), ("ca-", "加拿大"),
-    ("sa-", "南美"), ("me-", "中东"), ("af-", "非洲"), ("il-", "以色列"), ("mx-", "墨西哥"),
+    ("us-", "region.us"), ("eu-", "region.eu"), ("ap-", "region.ap"), ("ca-", "region.ca"),
+    ("sa-", "region.sa"), ("me-", "region.me"), ("af-", "region.af"), ("il-", "region.il"),
+    ("mx-", "region.mx"),
 )
 
 
@@ -40,7 +43,7 @@ def kiro_label(region):
     code = normalize(region)
     if not code:
         return ""
-    for prefix, area in _AREAS:
+    for prefix, key in _AREAS:
         if code.startswith(prefix):
-            return f"{area} {code}"
+            return f"{i18n.t(key)} {code}"
     return code

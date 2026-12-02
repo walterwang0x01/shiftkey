@@ -1,3 +1,4 @@
+import { t } from "./i18n.mjs";
 import {
   React, h, useState, useEffect, useRef,
   api, Btn, Modal, Field,
@@ -58,9 +59,9 @@ function LoginModal(props) {
     if (s) setSession(s);
     if (r.ok) return;
     if (r.session && r.session.status === "waiting") {
-      props.onToast("已经有一次登录在等你确认，接着用它", true);
+      props.onToast(t("lg162"), true);
     } else {
-      setErr(r.msg || r.reason || "无法开始登录");
+      setErr(r.msg || r.reason || t("lg163"));
     }
   };
 
@@ -93,7 +94,7 @@ function LoginModal(props) {
     stop();
     if (session && session.status === "waiting") {
       api("/login/cancel", { id: session.id }).then((r) => {
-        props.onToast(r.session && r.session.message ? r.session.message : "已取消登录", false);
+        props.onToast(r.session && r.session.message ? r.session.message : t("lg164"), false);
         props.onClose();
         props.onChanged();
       });
@@ -105,7 +106,7 @@ function LoginModal(props) {
   const copyUrl = () => {
     const text = session && session.url;
     if (!text) return;
-    const done = (ok) => props.onToast(ok ? "链接已复制" : "复制失败：点一下链接全选，再按 Cmd+C", ok);
+    const done = (ok) => props.onToast(ok ? t("lg165") : t("lg166"), ok);
     try {
       navigator.clipboard.writeText(text).then(() => done(true), () => done(false));
     } catch (e) {
@@ -127,7 +128,7 @@ function LoginModal(props) {
       const s = c.session;
       if (!s || s.status === "waiting") {                       // 上一次没结束掉：不开新的
         done();
-        setErr(c.msg || "上一次登录没能结束，请稍后再试");
+        setErr(c.msg || t("lg167"));
         return;
       }
       if (s.status === "added") {                                // 恰好刚登上：显示结果，不再重来
@@ -147,22 +148,22 @@ function LoginModal(props) {
     setWorking(true);
     api("/login/open-private", { id: session.id }).then((r) => {
       setWorking(false);
-      props.onToast(r.msg || (r.ok ? "已打开" : "打不开无痕窗口"), !!r.ok);
+      props.onToast(r.msg || (r.ok ? t("lg168") : t("lg169")), !!r.ok);
     });
   };
 
   const rename = () => {
     const n = newName.trim();
-    if (!n) { setErr("名字不能为空"); return; }
+    if (!n) { setErr(t("lg170")); return; }
     setWorking(true);
     api("/rename", { name: session.saved_as, new_name: n }).then((r) => {
       setWorking(false);
       if (r.ok) {
         setSession(Object.assign({}, session, { saved_as: n }));
         setRenameOpen(false);
-        props.onToast("已改名为「" + n + "」", true);
+        props.onToast(t("xl01", { name: n }), true);
         props.onChanged();
-      } else setErr(r.msg || "改名失败");
+      } else setErr(r.msg || t("lg171"));
     });
   };
 
@@ -172,40 +173,40 @@ function LoginModal(props) {
   if (!session) {
     body = h(React.Fragment, null,
       h("p", null, isRelogin
-        ? "给「" + targetName + "」重新登录一次，名字和原来的 Kiro 区域都不变。不会影响你现在的账号和正在跑的对话。"
-        : "不会影响你现在的账号和正在跑的对话。登上后存成一份备份，要用时再点「切换」。"),
+        ? t("xl02", { name: targetName })
+        : t("lg172")),
       isRelogin ? null : h(React.Fragment, null,
-        h(Field, { label: "公司登录链接（可不填）" },
+        h(Field, { label: t("lg173") },
           h("input", { className: "kf-input", value: link, "data-testid": "login-company-link-input",
-            placeholder: "https://你的公司.awsapps.com/start/",
+            placeholder: t("lg174"),
             onChange: (e) => setLink(e.target.value) })),
         h("div", { className: "kf-hint" },
-          "公司分的号才要填，每家公司不一样。不知道的话问管理员，或在登着公司号的电脑上运行 kiro-cli whoami，括号里那串就是。不填和以前一样。"),
+          t("lg175")),
         saved
           ? h("div", { className: "kf-rowstart" },
-              h(Btn, { quiet: true, "data-testid": "login-company-link-clear", onClick: forgetLink }, "清除记住的链接"))
+              h(Btn, { quiet: true, "data-testid": "login-company-link-clear", onClick: forgetLink }, t("lg176")))
           : null),
-      h(Field, { label: "登录区域" },
+      h(Field, { label: t("lg177") },
         h("select", { className: "kf-select", value: choice, onChange: (e) => setChoice(e.target.value) },
           known.map((r) => h("option", { key: r, value: r }, r)),
-          h("option", { value: "__custom" }, "其他，手动输入"))),
+          h("option", { value: "__custom" }, t("lg178")))),
       h("div", { className: "kf-hint" },
-        "公司登录系统所在的区域，一般不用改。它不是 Kiro 区域：美国、欧洲在列表里用「切换区域」换。"),
+        t("lg179")),
       choice === "__custom"
-        ? h(Field, { label: "区域名" },
-            h("input", { className: "kf-input", value: custom, placeholder: "如 us-west-2",
+        ? h(Field, { label: t("lg180") },
+            h("input", { className: "kf-input", value: custom, placeholder: t("lg181"),
               onChange: (e) => setCustom(e.target.value) }))
         : null,
       err ? h("div", { className: "kf-err" }, err) : null,
       h("div", { className: "kf-rowend" },
-        h(Btn, { onClick: cancel }, "取消"),
-        h(Btn, { solid: true, disabled: working || !region, onClick: start }, working ? "启动中…" : "开始登录")));
+        h(Btn, { onClick: cancel }, t("lg182")),
+        h(Btn, { solid: true, disabled: working || !region, onClick: start }, working ? t("lg183") : t("lg184"))));
   } else if (status === "waiting" && session.email) {
     // 网页上已经批准、登上了：kiro-cli 在取这个账号能用的 Kiro 区域，再等几秒
     body = h(React.Fragment, null,
-      h("p", null, "已登上「" + session.email + "」，正在选 Kiro 区域…"),
-      h("div", { className: "kf-wait" }, "请稍等，不用再做什么。"),
-      h("div", { className: "kf-rowend" }, h(Btn, { onClick: cancel }, "取消登录")));
+      h("p", null, t("xl03", { email: session.email })),
+      h("div", { className: "kf-wait" }, t("lg185")),
+      h("div", { className: "kf-rowend" }, h(Btn, { onClick: cancel }, t("lg186"))));
   } else if (status === "waiting") {
     body = h(React.Fragment, null,
       session.code
@@ -214,58 +215,57 @@ function LoginModal(props) {
       // 链接只给看和复制，不做成可点的——点了会用平时的浏览器打开，登上的还是现在的号
       session.url
         ? h(React.Fragment, null,
-            h("div", { className: "kf-url", title: "点一下全选，可以复制" }, session.url),
+            h("div", { className: "kf-url", title: t("lg187") }, session.url),
             h("div", { className: "kf-rowstart" },
-              h(Btn, { quiet: true, onClick: copyUrl }, "复制链接"),
-              h(Btn, { quiet: true, disabled: working, onClick: restart }, "换个验证码")))
+              h(Btn, { quiet: true, onClick: copyUrl }, t("lg188")),
+              h(Btn, { quiet: true, disabled: working, onClick: restart }, t("lg189"))))
         : null,
       session.url || session.code
         ? null
-        : h("div", { className: "kf-raw" }, (session.raw || []).join("\n") || "登录进程还没有输出…"),
+        : h("div", { className: "kf-raw" }, (session.raw || []).join("\n") || t("lg190")),
       session.url
         ? h("div", { className: "kf-warn" },
-            "浏览器里一般还登着你现在的账号，直接打开会登上同一个号。请点「用无痕窗口打开」，在新开的窗口里用另一个账号登录。"
-            + "第一次点时 macOS 会问能不能控制 Chrome，点「好」。"
-            + "网页提示「代码无效」时，点「换个验证码」，以这里显示的验证码为准。")
+            t("lg191")
+            + t("xl04") + t("xl05"))
         : null,
       err ? h("div", { className: "kf-err", style: { margin: "0 0 8px" } }, err) : null,
-      h("div", { className: "kf-wait" }, "等待确认…"),
+      h("div", { className: "kf-wait" }, t("lg192")),
       h("div", { className: "kf-rowend" },
         session.url
-          ? h(Btn, { solid: true, disabled: working, onClick: openPrivate }, "用无痕窗口打开")
+          ? h(Btn, { solid: true, disabled: working, onClick: openPrivate }, t("lg193"))
           : null,
-        h(Btn, { onClick: cancel }, "取消登录")));
+        h(Btn, { onClick: cancel }, t("lg194"))));
   } else if (status === "added") {
     const saved = session.saved_as || "";
     body = h(React.Fragment, null,
-      h("p", null, session.message || ("新账号已存为「" + saved + "」。你现在的账号没变，要用它时在列表里点「切换」。")),
+      h("p", null, session.message || t("xl06", { name: saved })),
       renameOpen
         ? h(React.Fragment, null,
-            h(Field, { label: "新名字" },
+            h(Field, { label: t("lg195") },
               h("input", { className: "kf-input", value: newName,
                 onChange: (e) => setNewName(e.target.value) })),
             err ? h("div", { className: "kf-err" }, err) : null,
             h("div", { className: "kf-rowend" },
-              h(Btn, { onClick: () => { setRenameOpen(false); setErr(""); } }, "取消"),
-              h(Btn, { solid: true, disabled: working, onClick: rename }, "改名")))
+              h(Btn, { onClick: () => { setRenameOpen(false); setErr(""); } }, t("lg196")),
+              h(Btn, { solid: true, disabled: working, onClick: rename }, t("lg197"))))
         : h("div", { className: "kf-rowend" },
-            isRelogin ? null : h(Btn, { onClick: () => { setNewName(saved); setErr(""); setRenameOpen(true); } }, "改名"),
-            h(Btn, { solid: true, onClick: () => { props.onClose(); props.onChanged(); } }, "关闭")));
+            isRelogin ? null : h(Btn, { onClick: () => { setNewName(saved); setErr(""); setRenameOpen(true); } }, t("lg198")),
+            h(Btn, { solid: true, onClick: () => { props.onClose(); props.onChanged(); } }, t("lg199"))));
   } else {
     body = h(React.Fragment, null,
-      h("p", null, session.message || "登录没有完成"),
+      h("p", null, session.message || t("lg200")),
       // 还没拿到验证码就失败了，或登录新账号时登录进程自己退出了：把 kiro-cli 自己说的话给用户看
       session.raw && session.raw.length && (!session.code || status === "failed")
         ? h("div", { className: "kf-raw" }, session.raw.join("\n"))
         : null,
       err ? h("div", { className: "kf-err" }, err) : null,
       h("div", { className: "kf-rowend" },
-        h(Btn, { disabled: working, onClick: restart }, "重新开始"),
-        h(Btn, { onClick: () => { props.onClose(); props.onChanged(); } }, "关闭")));
+        h(Btn, { disabled: working, onClick: restart }, t("lg201")),
+        h(Btn, { onClick: () => { props.onClose(); props.onChanged(); } }, t("lg202"))));
   }
 
   return h(Modal, { onClose: cancel },
-    h("h3", null, isRelogin ? "重新登录「" + targetName + "」" : "登录新账号"),
+    h("h3", null, isRelogin ? t("xl07", { name: targetName }) : t("p034")),
     body);
 }
 

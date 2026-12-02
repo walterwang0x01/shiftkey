@@ -142,6 +142,37 @@ switch (process.argv[2]) {
     assert.equal(find(big, "next-bar").children[0].props.style.width, "100%");
     break;
   }
+
+    case "lang": {
+    const { ZH } = await import(new URL("i18n-zh.mjs", dist));
+    const { EN } = await import(new URL("i18n-en.mjs", dist));
+    const zk = Object.keys(ZH), ek = Object.keys(EN);
+    assert.equal(zk.length, ek.length, `键数量不同 zh=${zk.length} en=${ek.length}`);
+    const onlyZ = zk.filter((k) => !(k in EN));
+    const onlyE = ek.filter((k) => !(k in ZH));
+    assert.deepEqual(onlyZ, [], "只有中文有的键: " + onlyZ);
+    assert.deepEqual(onlyE, [], "只有英文有的键: " + onlyE);
+    const paramRe = /\{(\w+)\}/g;
+    for (const k of zk) {
+      const zp = new Set([...ZH[k].matchAll(paramRe)].map((m) => m[1]));
+      const ep = new Set([...EN[k].matchAll(paramRe)].map((m) => m[1]));
+      assert.deepEqual([...ep].sort(), [...zp].sort(), `键 ${k} 的参数不一致`);
+      assert.doesNotMatch(EN[k], /[\u4e00-\u9fff]/, `键 ${k} 的英文里还有汉字: ${EN[k]}`);
+    }
+    // 中文关键文案与 1.1.0 原文逐字一致
+    for (const [k, expect] of [
+      ["p032", "管理你的 Kiro 登录，随时切换账号和区域"],
+      ["p065", "把飞书群机器人的地址填进来，提醒会同时发到群里。地址就是钥匙，谁拿到都能往你的群里发消息。机器人设了关键词的话，关键词用 ShiftKey。"],
+      ["xc15", "自动切换关着，到 {line}% 也不会自己切"],
+      ["xp08", "每 10 分钟读一次额度。某一格到 {line}%、用完或开始超额时，在 Kiro Crew 右上角的铃铛里提醒你；推送不出去时改用系统通知。"],
+      ["c090", "切过去"],
+      ["t135", "已保存的账号 "],
+    ]) {
+      assert.equal(ZH[k], expect, `键 ${k} 的中文和 1.1.0 原文不一致`);
+    }
+    console.log("lang-ok");
+    break;
+  }
   default:
     throw new Error("unknown probe: " + process.argv[2]);
 }

@@ -1,3 +1,4 @@
+import { t, applyLanguage, currentLang } from "./i18n.mjs";
 import {
   React, h, useState, useEffect, useCallback, useRef,
   CSS, RESTART_NOTICE, api, Btn, fmtSeen,
@@ -14,7 +15,7 @@ import { AccountTable } from "./table.mjs";
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
   const [listed, setListed] = useState(false);
-  const [running, setRunning] = useState({ busy: true, reason: "检查中", sessions: [] });
+  const [running, setRunning] = useState({ busy: true, reason: t("p001"), sessions: [] });
   const [today, setToday] = useState(null);
   const [credits, setCredits] = useState(null);
   const [crew, setCrew] = useState(null);
@@ -51,8 +52,14 @@ function Page() {
     setCrew(r && typeof r.available === "boolean" ? r : null)), []);
   const reloadPoolView = useCallback(() => api("/pool").then((r) =>
     setPoolView(poolReady(r) ? r : null)), []);
-  const loadSettings = useCallback(() => api("/settings").then((r) =>
-    setCfg(r && typeof r.threshold === "number" ? r : null)), []);
+  // 页面语言：按设置里的 language 算出 zh/en，再告诉后台（后台的回复和提醒跟着它）。
+  const loadSettings = useCallback(() => api("/settings").then((r) => {
+    setCfg(r && typeof r.threshold === "number" ? r : null);
+    if (r && typeof r.threshold === "number") {
+      const pageLang = applyLanguage(r.language, r.ui_lang);
+      if (r.ui_lang !== pageLang) api("/settings", { ui_lang: pageLang });
+    }
+  }), []);
   const loadUpdate = useCallback(() => api("/update").then((r) =>
     setUpdateInfo(r && typeof r.current === "string" ? r : null)), []);
 
@@ -101,9 +108,9 @@ function Page() {
     && crew.matches_cli === true && crew.matches_target !== false);
 
   const act = (path, body, okText) => api(path, body).then((r) => {
-    if (r.ok) { flash(okText || r.msg || "完成", true); refresh(); }
+    if (r.ok) { flash(okText || r.msg || t("p002"), true); refresh(); }
     else flash(r.reason ? r.reason + (r.sessions && r.sessions.length
-      ? "：" + r.sessions.map((s) => s.title).join("、") : "") : (r.msg || "操作失败"), false);
+      ? "：" + r.sessions.map((s) => s.title).join("、") : "") : (r.msg || t("p003")), false);
     return r;
   });
 
@@ -111,17 +118,17 @@ function Page() {
   const handleSwitchReply = (r) => {
     if (r.ok) { flash(r.notice || r.msg || RESTART_NOTICE, true); afterSwitch(); }
     else if (r.busy) {
-      flash((r.reason || r.msg || "现在不能切换") + ((r.sessions || []).length
+      flash((r.reason || r.msg || t("p004")) + ((r.sessions || []).length
         ? "：" + r.sessions.map((s) => s.title).join("、") : ""), false);
       refresh();
-    } else flash(r.msg || "切换失败", false);
+    } else flash(r.msg || t("p005"), false);
   };
   const requestSwitch = (slot) => {
     const same = !!(slot.email && data.current_email
       && slot.email.toLowerCase() === data.current_email.toLowerCase());
     const warning = slotWarning(slot);
     setModal({ type: "switch", target: { name: slot.name, arn: slot.arn, same },
-      text: "切到「" + slot.name + "」" + regionShort(slot) + "？"
+      text: t("xp01", { name: slot.name, region: regionShort(slot) })
         + (warning ? warning + "。" : ""), confirmNotice: data.confirm_notice || "" });
   };
   const confirmSwitch = () => {
@@ -145,27 +152,34 @@ function Page() {
 
   const toggleAuto = () => api("/auto-switch", { enabled: !(poolView && poolView.enabled) })
     .then((r) => {
-      flash(r.msg || (r.ok ? "完成" : "操作失败"), !!r.ok);
+      flash(r.msg || (r.ok ? t("p006") : t("p007")), !!r.ok);
       if (r.state) setPoolView(r);
       setTimeout(reloadPoolView, 3000);
     });
   const checkAuto = () => api("/auto-switch/check", {}).then((r) => {
-    flash(r.msg || "开始检查", !!r.ok);
+    flash(r.msg || t("p008"), !!r.ok);
     setTimeout(reloadPoolView, 3000);
   });
   const saveSettings = (patch, okText) => api("/settings", patch).then((r) => {
-    flash(r.msg && r.ok ? (okText || r.msg) : (r.msg || "没保存成"), !!r.ok);
+    flash(r.msg && r.ok ? (okText || r.msg) : (r.msg || t("p009")), !!r.ok);
     if (r.settings) setCfg(r.settings);
+    if (r.ok && ("language" in patch || "ui_lang" in patch)) {
+      const saved = r.settings || {};
+      const pageLang = applyLanguage(patch.language !== undefined ? patch.language : saved.language,
+        patch.ui_lang !== undefined ? patch.ui_lang : saved.ui_lang);
+      if (saved.ui_lang !== pageLang) api("/settings", { ui_lang: pageLang });
+    }
     reloadPoolView();
     return r;
   });
+  const changeLanguage = (value) => saveSettings({ language: value }, t("p013"));
   const saveThreshold = () => {
     const value = Number(thresholdDraft);
     if (!Number.isInteger(value) || value < 10 || value > 99) {
-      flash("切换线要是 10 到 99 的整数", false);
+      flash(t("p010"), false);
       return;
     }
-    saveSettings({ threshold: value }, "已保存切换线");
+    saveSettings({ threshold: value }, t("p011"));
   };
   // 顺序列表：order 里的排前面（按 order 的顺序），其余按池子顺序接在后面；跳过的也显示（勾着）
   const orderKeys = (cfg && cfg.order) || [];
@@ -191,28 +205,28 @@ function Page() {
       : skipKeys.concat([key]);
     saveSettings({ order: orderKeys, skip: next });
   };
-  const resetOrder = () => saveSettings({ order: [], skip: [] }, "已恢复默认顺序");
+  const resetOrder = () => saveSettings({ order: [], skip: [] }, t("p012"));
   const toggleBusyOverride = () => saveSettings(
-    { busy_override: !((cfg && cfg.busy_override) || false) }, "已保存");
+    { busy_override: !((cfg && cfg.busy_override) || false) }, t("p013"));
   const saveFeishu = () => api("/settings/feishu",
     { webhook: feishuWebhook, secret: feishuSecret }).then((r) => {
-      flash(r.msg || "操作失败", !!r.ok);
+      flash(r.msg || t("p014"), !!r.ok);
       if (r.settings) setCfg(r.settings);
       if (r.ok) { setFeishuWebhook(""); setFeishuSecret(""); }
       return r;
     });
   const testFeishu = () => api("/settings/feishu/test", {}).then((r) => {
-    flash(r.msg || "操作失败", !!r.ok);
+    flash(r.msg || t("p015"), !!r.ok);
     return r;
   });
   const clearFeishu = () => api("/settings/feishu/clear", {}).then((r) => {
-    flash(r.msg || "操作失败", !!r.ok);
+    flash(r.msg || t("p016"), !!r.ok);
     if (r.settings) setCfg(r.settings);
     return r;
   });
   const feishuSet = !!(cfg && cfg.feishu && cfg.feishu.set);
   const toggleUpdateCheck = () => saveSettings(
-    { update_check: !((cfg && cfg.update_check) || false) }, "已保存");
+    { update_check: !((cfg && cfg.update_check) || false) }, t("p017"));
   const hasUpdate = !!(updateInfo && updateInfo.newer && updateInfo.latest);
   const updateCommands = hasUpdate
     ? ["kirocrew app disable shiftkey",
@@ -222,25 +236,25 @@ function Page() {
   const copyUpdateCommands = () => {
     try {
       navigator.clipboard.writeText(updateCommands).then(
-        () => flash("已复制更新命令", true),
-        () => flash("复制失败，请手动选择命令", false));
+        () => flash(t("p018"), true),
+        () => flash(t("p019"), false));
     } catch (e) {
-      flash("复制失败，请手动选择命令", false);
+      flash(t("p020"), false);
     }
   };
   const checkUpdateNow = () => api("/update/check", {}).then((r) => {
     if (r.update) setUpdateInfo(r.update);
-    flash(r.ok ? "检查完成" : "操作失败", !!r.ok);
+    flash(r.ok ? t("p021") : t("p022"), !!r.ok);
     return r;
   });
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
-    flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
+    flash(r.msg || (r.ok ? t("p023") : t("p024")), !!r.ok);
     setTimeout(reloadPoolView, 800);
   });
 
   const autoStatus = {
-    ok: ["good", "额度够用"], off: ["", "没打开"], waiting: ["warn", "等空下来再切"],
-    switched: ["good", "刚切换过"], all_full: ["bad", "全都快满了"], error: ["bad", "检查出错"],
+    ok: ["good", t("p025")], off: ["", t("p026")], waiting: ["warn", t("p027")],
+    switched: ["good", t("p028")], all_full: ["bad", t("p029")], error: ["bad", t("p030")],
   };
   const st = poolView && autoStatus[poolView.status];
 
@@ -249,33 +263,33 @@ function Page() {
     h("div", { className: "kf" },
       h("div", { className: "kf-head" },
         h("div", null,
-          h("h2", { className: "kf-title" }, "账号"),
-          h("div", { className: "kf-sub" }, "管理你的 Kiro 登录，随时切换账号和区域"),
+          h("h2", { className: "kf-title" }, t("p031")),
+          h("div", { className: "kf-sub" }, t("p032")),
           (verified || drift) ? h("div", { className: "kf-pills" },
             verified ? h("span", { className: "kf-pill good" }, h("span", { className: "kf-dot on" }),
-              "切换已生效（" + (last.name || "") + "）") : null,
+              t("xp02", { name: (last.name || "") })) : null,
             drift ? h("span", { className: "kf-pill bad" }, h("span", { className: "kf-dot" }),
-              "切换没有生效") : null) : null),
+              t("p033")) : null) : null),
         h(Btn, { solid: true, "data-testid": "login-new",
           onClick: () => setModal({ type: "login", region: regionList.current || data.current_region || "" }) },
-          "＋ 登录新账号")),
+          t("p034"))),
       h(ReminderLines, { accounts, slots, poolView, running, drift, auto: poolView,
         onRelogin: (a) => onAction("relogin", a), onAttention: () => setFilter("attention") }),
       hasUpdate
         ? h("div", { className: "kf-updateline", "data-testid": "update-line" },
             h(Btn, { quiet: true, onClick: () => setUpdateOpen(!updateOpen),
               "data-testid": "update-details", "aria-expanded": updateOpen },
-              "有新版本 " + updateInfo.latest + "（现在是 " + updateInfo.current + "）"
-              + (updateOpen ? " ▾" : " · 怎么更新 ▸")))
+              t("xp03", { latest: updateInfo.latest, current: updateInfo.current })
+              + (updateOpen ? " ▾" : t("p035"))))
         : null,
       hasUpdate && updateOpen
         ? h("section", { className: "kf-card kf-update", "data-testid": "update-card" },
-            h("div", { className: "kf-card-label" }, "更新到 " + updateInfo.latest),
+            h("div", { className: "kf-card-label" }, t("xp04", { latest: updateInfo.latest })),
             h("pre", { className: "kf-update-cmds", "data-testid": "update-commands" }, updateCommands),
             h("div", { className: "kf-actions" },
-              h(Btn, { onClick: copyUpdateCommands, "data-testid": "update-copy" }, "复制"),
-              h(Btn, { onClick: checkUpdateNow, "data-testid": "update-check" }, "再查一次")),
-            h("div", { className: "kf-fine" }, "卸载不会删 ~/.shiftkey 里的备份。"),
+              h(Btn, { onClick: copyUpdateCommands, "data-testid": "update-copy" }, t("p036")),
+              h(Btn, { onClick: checkUpdateNow, "data-testid": "update-check" }, t("p037"))),
+            h("div", { className: "kf-fine" }, t("p038")),
             h("a", { className: "kf-link", target: "_blank", rel: "noopener noreferrer",
               href: "https://github.com/walterwang0x01/shiftkey/tree/" + updateInfo.latest,
               "data-testid": "update-link" },
@@ -292,38 +306,37 @@ function Page() {
         menu, setMenu, onAction, filter, setFilter,
         poolView, today, poolBusy, onRefresh: refreshPool }),
       h("div", { className: "kf-toolbar", "data-testid": "tools" },
-        h(Btn, { onClick: () => act("/save", {}) }, "备份当前"),
-        h(Btn, { disabled: !data.current_email, onClick: openRegions }, "切换区域"),
-        h(Btn, { onClick: () => setModal({ type: "import" }) }, "导入"),
-        h(Btn, { onClick: () => setModal({ type: "export" }) }, "导出"),
-        h(Btn, { onClick: () => setModal({ type: "diagnose" }), "data-testid": "diagnose-open" }, "自检"),
+        h(Btn, { onClick: () => act("/save", {}) }, t("p039")),
+        h(Btn, { disabled: !data.current_email, onClick: openRegions }, t("p040")),
+        h(Btn, { onClick: () => setModal({ type: "import" }) }, t("p041")),
+        h(Btn, { onClick: () => setModal({ type: "export" }) }, t("p042")),
+        h(Btn, { onClick: () => setModal({ type: "diagnose" }), "data-testid": "diagnose-open" }, t("p043")),
         h(Btn, { quiet: true, onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-toggle",
-          "aria-expanded": autoOpen }, "自动切换：" + (poolView && poolView.enabled ? "开" : "关")
-          + (autoOpen ? " ▾" : " ▸")),
+          "aria-expanded": autoOpen }, t("xp05", { state: poolView && poolView.enabled ? t("xp14") : t("xp15") })
+          + (autoOpen ? t("xp16") : t("xp17"))),
         h(Btn, { quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
-          "aria-expanded": alertsOpen }, "提醒" + (alertsOpen ? " ▾" : " ▸"))),
+          "aria-expanded": alertsOpen }, t("xp06") + (alertsOpen ? t("xp16") : t("xp17")))),
       autoOpen ? h("section", { className: "kf-card kf-auto", "data-testid": "auto-card" },
         h("div", { className: "kf-auto-head" },
-          h("div", { className: "kf-card-label" }, "额度用完自动切换（kiro-cli）",
+          h("div", { className: "kf-card-label" }, t("p044"),
             st ? h("span", { className: "kf-pill " + st[0] }, st[1]) : null,
-            poolView && poolView.checking ? h("span", { className: "kf-pill" }, "检查中…") : null),
+            poolView && poolView.checking ? h("span", { className: "kf-pill" }, t("p045")) : null),
           h("div", { className: "kf-actions" },
             h(Btn, { disabled: !poolView || poolView.checking, onClick: checkAuto,
-              "data-testid": "auto-check" }, "现在检查一次"),
+              "data-testid": "auto-check" }, t("p046")),
             h(Btn, { solid: !(poolView && poolView.enabled), disabled: !poolView,
               onClick: toggleAuto, "data-testid": "auto-switch-toggle" },
-              poolView && poolView.enabled ? "关掉" : "打开"))),
+              poolView && poolView.enabled ? t("p047") : t("p048")))),
         h("div", { className: "kf-fine" },
-          "打开后每 10 分钟查一次 kiro-cli 的额度，用到 " + String((poolView && poolView.threshold) || 95)
-          + "% 就按列表顺序换到下一个还有额度的账号或区域。终端里开着 kiro-cli 聊天、或 Kiro Crew 有任务在跑时先不切，等空下来再切。定时任务和工作流查不到，不算在内。"),
-        h("div", { className: "kf-fine" }, "不会切到已经满的、没开通 Kiro 的和登录过期的格。"),
+          t("xp07", { line: String((poolView && poolView.threshold) || 95) })),
+        h("div", { className: "kf-fine" }, t("p049")),
         h("label", { className: "kf-order-skip", style: { marginTop: "10px", display: "flex" } },
           h("input", { type: "checkbox", checked: !!(cfg && cfg.busy_override),
             onChange: toggleBusyOverride, "data-testid": "busy-override" }),
-          "Kiro Crew 在忙也切（实验）"),
-        h("div", { className: "kf-fine" }, "正在跑的任务可能出错，或者还会用旧号一会儿。"),
+          t("p050")),
+        h("div", { className: "kf-fine" }, t("p051")),
         h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
-          "切换顺序（自动切换按这个顺序挑下一格）"),
+          t("p052")),
         orderLines.length
           ? h("div", { className: "kf-order-list", "data-testid": "order-list" },
               orderLines.map((row) => h("div", { key: row.key, className: "kf-order-row" },
@@ -332,63 +345,70 @@ function Page() {
                   h("span", { className: "kf-badge" }, (row.slot && row.slot.region) || "")),
                 h("span", { className: "kf-actions" },
                   h(Btn, { disabled: row.i === 0, onClick: () => moveOrder(row.i, -1),
-                    "data-testid": "order-up-" + row.i, "aria-label": "上移" }, "↑"),
+                    "data-testid": "order-up-" + row.i, "aria-label": t("p053") }, "↑"),
                   h(Btn, { disabled: row.i === orderLines.length - 1,
                     onClick: () => moveOrder(row.i, 1),
-                    "data-testid": "order-down-" + row.i, "aria-label": "下移" }, "↓"),
+                    "data-testid": "order-down-" + row.i, "aria-label": t("p054") }, "↓"),
                   h("label", { className: "kf-order-skip" },
                     h("input", { type: "checkbox", checked: row.skipped,
                       onChange: () => toggleSkip(row.key),
                       "data-testid": "order-skip-" + row.i }),
-                    "跳过")))))
-          : h("div", { className: "kf-fine" }, "还没有能用的格"),
+                    t("p055"))))))
+          : h("div", { className: "kf-fine" }, t("p056")),
         h("div", { className: "kf-actions", style: { marginTop: "8px" } },
-          h(Btn, { onClick: resetOrder, "data-testid": "order-reset" }, "恢复默认顺序")),
+          h(Btn, { onClick: resetOrder, "data-testid": "order-reset" }, t("p057"))),
         poolView && poolView.detail
           ? h("div", { className: poolView.status === "error" || poolView.status === "all_full" ? "kf-warn" : "kf-fine",
               "data-testid": "auto-result" }, poolView.detail
               + (poolView.last_check ? "（" + fmtSeen(poolView.last_check) + "）" : "")) : null) : null,
       alertsOpen ? h("section", { className: "kf-card kf-alerts", "data-testid": "alerts-card" },
-        h("div", { className: "kf-card-label" }, "提醒"),
+        h("div", { className: "kf-card-label" }, t("p058")),
         h("div", { className: "kf-fine" },
-          "每 10 分钟读一次额度。某一格到 " + String((poolView && poolView.threshold) || 95)
-          + "%、用完或开始超额时，在 Kiro Crew 右上角的铃铛里提醒你；推送不出去时改用系统通知。"),
+          t("xp08", { line: String((poolView && poolView.threshold) || 95) })),
         h("div", { className: "kf-feishu", "data-testid": "feishu-block" },
           feishuSet
             ? h("div", { className: "kf-fine", "data-testid": "feishu-state" },
-                "已设置，地址末 4 位 " + String((cfg && cfg.feishu && cfg.feishu.tail) || "")
-                + "，" + (cfg.feishu.signed ? "带签名" : "不带签名"))
+                t("xp09", { tail: String((cfg && cfg.feishu && cfg.feishu.tail) || ""),
+                  signed: cfg.feishu.signed ? t("p059") : t("p060") }))
             : h("div", { className: "kf-fields", "data-testid": "feishu-form" },
                 h("input", { className: "kf-input", type: "url",
                   placeholder: "https://open.feishu.cn/open-apis/bot/v2/hook/…",
                   value: feishuWebhook, "data-testid": "feishu-webhook",
                   onChange: (e) => setFeishuWebhook(e.target.value) }),
                 h("input", { className: "kf-input", type: "password",
-                  placeholder: "签名密钥（可不填）",
+                  placeholder: t("p061"),
                   value: feishuSecret, "data-testid": "feishu-secret",
                   onChange: (e) => setFeishuSecret(e.target.value) }),
-                h(Btn, { onClick: saveFeishu, "data-testid": "feishu-save" }, "保存")),
+                h(Btn, { onClick: saveFeishu, "data-testid": "feishu-save" }, t("p062"))),
           h("div", { className: "kf-actions", style: { marginTop: "6px" } },
             feishuSet
               ? [h(Btn, { key: "test", onClick: testFeishu, "data-testid": "feishu-test" },
-                  "发一条测试消息"),
+                  t("p063")),
                  h(Btn, { key: "clear", onClick: clearFeishu, "data-testid": "feishu-clear" },
-                   "清除")]
+                   t("p064"))]
               : null),
           h("div", { className: "kf-fine" },
-            "把飞书群机器人的地址填进来，提醒会同时发到群里。地址就是钥匙，谁拿到都能往你的群里发消息。机器人设了关键词的话，关键词用 ShiftKey。")),
+            t("p065"))),
         h("div", { className: "kf-fine", style: { marginTop: "10px" } },
           h("label", { className: "kf-order-skip" },
             h("input", { type: "checkbox", checked: (cfg && cfg.update_check) || false,
               onChange: toggleUpdateCheck, "data-testid": "update-check-toggle" }),
-            "检查新版本：" + ((cfg && cfg.update_check) || false ? "开" : "关"))),
+            t("xp10", { state: ((cfg && cfg.update_check) || false) ? t("xp14") : t("xp15") }))),
+        h("div", { className: "kf-fine", style: { marginTop: "8px" }, "data-testid": "language-row" },
+          h("span", null, t("settings.language_label") + "："),
+          h("select", { className: "kf-input", value: (cfg && cfg.language) || "auto",
+            onChange: (e) => changeLanguage(e.target.value),
+            "data-testid": "language-select" },
+            h("option", { value: "auto" }, t("settings.language_auto")),
+            h("option", { value: "zh" }, currentLang() === "en" ? "Chinese" : "中文"),
+            h("option", { value: "en" }, "English"))),
         poolView && poolView.log && poolView.log.length
           ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
               poolView.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))
           : null) : null,
       h("div", { className: "kf-foot" },
-        h("div", null, "切换改的是 kiro-cli 的登录。Kiro Crew 跟着 kiro-cli 时也会一起换，上面的卡片能看到 Crew 现在用的是谁。"),
-        h("div", null, "备份在 ", h("code", null, "~/.shiftkey/accounts/"), "，含登录令牌，请像密码一样保管。"))),
+        h("div", null, t("p066")),
+        h("div", null, t("p067"), h("code", null, "~/.shiftkey/accounts/"), t("p068")))),
 
     toast ? h("div", { className: "kf-toast" }, toast.text) : null,
     modal && modal.type === "login"
@@ -396,22 +416,22 @@ function Page() {
           mode: modal.mode || "add", name: modal.name || "",
           onClose: () => setModal(null), onChanged: refresh, onToast: flash }) : null,
     modal && modal.type === "region"
-      ? h(RegionModal, { busy, busyLabel: running.reason || "有任务在运行",
+      ? h(RegionModal, { busy, busyLabel: running.reason || t("p069"),
           onClose: () => setModal(null), onChanged: refresh, onToast: flash }) : null,
     modal && modal.type === "export" ? h(ExportModal, { onClose: () => setModal(null) }) : null,
     modal && modal.type === "import"
       ? h(ImportModal, { onClose: () => setModal(null), onChanged: refresh }) : null,
     modal && modal.type === "rename"
-      ? h(TextModal, { title: "改名", label: "新名字", initial: modal.name, confirm: "改名",
+      ? h(TextModal, { title: t("p070"), label: t("p071"), initial: modal.name, confirm: t("p072"),
           onClose: () => setModal(null),
           onSubmit: (v) => api("/rename", { name: modal.name, new_name: v }).then((r) => { if (r.ok) refresh(); return r; }) }) : null,
     modal && modal.type === "remove"
-      ? h(ConfirmModal, { title: "删除备份", text: "删除「" + modal.name + "」这份备份？只删备份，不影响当前登录。",
-          confirm: "删除", onClose: () => setModal(null),
-          onConfirm: () => { setModal(null); act("/remove", { name: modal.name }, "已删除备份「" + modal.name + "」"); } }) : null,
+      ? h(ConfirmModal, { title: t("xp11"), text: t("xp12", { name: modal.name }),
+          confirm: t("p073"), onClose: () => setModal(null),
+          onConfirm: () => { setModal(null); act("/remove", { name: modal.name }, t("xp13", { name: modal.name })); } }) : null,
     modal && modal.type === "switch"
-      ? h(ConfirmModal, { title: "确认切换", text: modal.text, notice: modal.confirmNotice,
-          confirm: "切换", onClose: () => setModal(null), onConfirm: confirmSwitch }) : null,
+      ? h(ConfirmModal, { title: t("p074"), text: modal.text, notice: modal.confirmNotice,
+          confirm: t("p075"), onClose: () => setModal(null), onConfirm: confirmSwitch }) : null,
     modal && modal.type === "diagnose" ? h(DiagnoseModal, { onClose: () => setModal(null) }) : null);
 }
 
