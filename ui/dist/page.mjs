@@ -1,4 +1,4 @@
-import { t, applyLanguage, currentLang } from "./i18n.mjs";
+import { t, applyLanguage } from "./i18n.mjs";
 import {
   React, h, useState, useEffect, useCallback, useRef,
   CSS, RESTART_NOTICE, api, Btn, fmtSeen,
@@ -110,7 +110,7 @@ function Page() {
   const act = (path, body, okText) => api(path, body).then((r) => {
     if (r.ok) { flash(okText || r.msg || t("p002"), true); refresh(); }
     else flash(r.reason ? r.reason + (r.sessions && r.sessions.length
-      ? "：" + r.sessions.map((s) => s.title).join("、") : "") : (r.msg || t("p003")), false);
+      ? t("p100") + r.sessions.map((s) => s.title).join(t("p101")) : "") : (r.msg || t("p003")), false);
     return r;
   });
 
@@ -119,7 +119,7 @@ function Page() {
     if (r.ok) { flash(r.notice || r.msg || RESTART_NOTICE, true); afterSwitch(); }
     else if (r.busy) {
       flash((r.reason || r.msg || t("p004")) + ((r.sessions || []).length
-        ? "：" + r.sessions.map((s) => s.title).join("、") : ""), false);
+        ? t("p100") + r.sessions.map((s) => s.title).join(t("p101")) : ""), false);
       refresh();
     } else flash(r.msg || t("p005"), false);
   };
@@ -129,7 +129,7 @@ function Page() {
     const warning = slotWarning(slot);
     setModal({ type: "switch", target: { name: slot.name, arn: slot.arn, same },
       text: t("xp01", { name: slot.name, region: regionShort(slot) })
-        + (warning ? warning + "。" : ""), confirmNotice: data.confirm_notice || "" });
+        + (warning ? warning + t("p102") : ""), confirmNotice: data.confirm_notice || "" });
   };
   const confirmSwitch = () => {
     const target = modal && modal.target;
@@ -362,7 +362,7 @@ function Page() {
         poolView && poolView.detail
           ? h("div", { className: poolView.status === "error" || poolView.status === "all_full" ? "kf-warn" : "kf-fine",
               "data-testid": "auto-result" }, poolView.detail
-              + (poolView.last_check ? "（" + fmtSeen(poolView.last_check) + "）" : "")) : null) : null,
+              + (poolView.last_check ? t("p103") + fmtSeen(poolView.last_check) + t("p104") : "")) : null) : null,
       alertsOpen ? h("section", { className: "kf-card kf-alerts", "data-testid": "alerts-card" },
         h("div", { className: "kf-card-label" }, t("p058")),
         h("div", { className: "kf-fine" },
@@ -397,12 +397,12 @@ function Page() {
               onChange: toggleUpdateCheck, "data-testid": "update-check-toggle" }),
             t("xp10", { state: ((cfg && cfg.update_check) || false) ? t("xp14") : t("xp15") }))),
         h("div", { className: "kf-fine", style: { marginTop: "8px" }, "data-testid": "language-row" },
-          h("span", null, t("settings.language_label") + "："),
+          h("span", null, t("settings.language_label") + t("p100")),
           h("select", { className: "kf-input", value: (cfg && cfg.language) || "auto",
             onChange: (e) => changeLanguage(e.target.value),
             "data-testid": "language-select" },
             h("option", { value: "auto" }, t("settings.language_auto")),
-            h("option", { value: "zh" }, currentLang() === "en" ? "Chinese" : "中文"),
+            h("option", { value: "zh" }, t("settings.language_zh")),
             h("option", { value: "en" }, "English"))),
         poolView && poolView.log && poolView.log.length
           ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
@@ -420,7 +420,8 @@ function Page() {
     modal && modal.type === "region"
       ? h(RegionModal, { busy, busyLabel: running.reason || t("p069"),
           onClose: () => setModal(null), onChanged: refresh, onToast: flash }) : null,
-    modal && modal.type === "export" ? h(ExportModal, UsageExportModal, { onClose: () => setModal(null) }) : null,
+    modal && modal.type === "export" ? h(ExportModal, { onClose: () => setModal(null) }) : null,
+    modal && modal.type === "usage-export" ? h(UsageExportModal, { onClose: () => setModal(null) }) : null,
     modal && modal.type === "import"
       ? h(ImportModal, { onClose: () => setModal(null), onChanged: refresh }) : null,
     modal && modal.type === "rename"
