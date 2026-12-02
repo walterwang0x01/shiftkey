@@ -5,7 +5,7 @@ import {
 } from "./core.mjs";
 import { LoginModal } from "./login.mjs";
 import {
-  RegionModal, ExportModal, ImportModal, TextModal, ConfirmModal,
+  RegionModal, ExportModal, UsageExportModal, ImportModal, TextModal, ConfirmModal,
 } from "./modals.mjs";
 import { DiagnoseModal } from "./diagnose.mjs";
 import { regionShort, slotWarning, poolReady } from "./format.mjs";
@@ -310,6 +310,8 @@ function Page() {
         h(Btn, { disabled: !data.current_email, onClick: openRegions }, t("p040")),
         h(Btn, { onClick: () => setModal({ type: "import" }) }, t("p041")),
         h(Btn, { onClick: () => setModal({ type: "export" }) }, t("p042")),
+        h(Btn, { onClick: () => setModal({ type: "usage-export" }),
+          "data-testid": "usage-export-open" }, t("usage_export.open")),
         h(Btn, { onClick: () => setModal({ type: "diagnose" }), "data-testid": "diagnose-open" }, t("p043")),
         h(Btn, { quiet: true, onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-toggle",
           "aria-expanded": autoOpen }, t("xp05", { state: poolView && poolView.enabled ? t("xp14") : t("xp15") })
@@ -418,7 +420,7 @@ function Page() {
     modal && modal.type === "region"
       ? h(RegionModal, { busy, busyLabel: running.reason || t("p069"),
           onClose: () => setModal(null), onChanged: refresh, onToast: flash }) : null,
-    modal && modal.type === "export" ? h(ExportModal, { onClose: () => setModal(null) }) : null,
+    modal && modal.type === "export" ? h(ExportModal, UsageExportModal, { onClose: () => setModal(null) }) : null,
     modal && modal.type === "import"
       ? h(ImportModal, { onClose: () => setModal(null), onChanged: refresh }) : null,
     modal && modal.type === "rename"

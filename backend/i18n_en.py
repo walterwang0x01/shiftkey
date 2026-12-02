@@ -43,6 +43,14 @@ EN = {
     "settings.update_check_rule": "update_check must be true or false",
     "settings.language_rule": "language must be auto, zh or en",
     "settings.ui_lang_rule": "ui_lang must be zh or en",
+    "usage_export.bad_range": "range must be this_month, last_month or last_30_days",
+    "usage_export.failed": "Export failed",
+    "usage_export.open": "Export usage",
+    "usage_export.range_this_month": "This month",
+    "usage_export.range_last_month": "Last month",
+    "usage_export.range_last_30_days": "Last 30 days",
+    "usage_export.done": "Exported {rows} rows. File path:",
+    "usage_export.note": "Data from before 1.2.0 only goes back 8 days.",
     # ---- server routes ----
     "route.no_such_login_flow": "No such login flow",
     "route.bad_account_name": ("Account names may only use letters, digits, dots, dashes and "

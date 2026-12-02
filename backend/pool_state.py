@@ -23,6 +23,7 @@ import time
 import notify_push
 import settings
 import usage_history
+import daily
 import feishu as feishu_mod
 import i18n
 
@@ -332,6 +333,7 @@ class PoolState:
         now = int(self.clock() if now is None else now)
         with self.lock:
             data = load(self.root)
+            daily.backfill_from_history(self.root or ROOT)
             for r in results:
                 email = (r.get("email") or "").lower()
                 if not email:
@@ -342,6 +344,7 @@ class PoolState:
                     k = slot_key(email, arn)
                     data["readings"][k] = dict(reading, seen_at=now)
                     usage_history.record(self.root or ROOT, k, reading, now)
+                    daily.record(self.root or ROOT, email, arn, reading, now=now)
                     data["errors"].pop(k, None)
                 for arn, error in (r.get("errors") or {}).items():
                     if isinstance(error, dict):

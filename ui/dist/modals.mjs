@@ -218,4 +218,40 @@ function ConfirmModal(props) {
       h(Btn, { solid: true, onClick: props.onConfirm }, props.confirm || t("md245"))));
 }
 
-export { RegionModal, ExportModal, ImportModal, TextModal, ConfirmModal };
+function UsageExportModal(props) {
+  const [range, setRange] = useState("this_month");
+  const [result, setResult] = useState(null);
+  const [err, setErr] = useState("");
+  const [working, setWorking] = useState(false);
+  const go = () => {
+    setErr("");
+    setWorking(true);
+    api("/usage-export", { range }).then((r) => {
+      setWorking(false);
+      if (r.ok) setResult(r); else setErr(r.msg || t("md217"));
+    });
+  };
+  return h(Modal, { onClose: props.onClose },
+    h("h3", null, t("usage_export.open")),
+    result
+      ? h(React.Fragment, null,
+          h("p", null, t("usage_export.done", { rows: result.rows })),
+          h("div", { className: "kf-raw", "data-testid": "usage-export-path" }, result.path),
+          h("p", { style: { marginTop: "10px" } }, t("usage_export.note")),
+          h("div", { className: "kf-rowend" }, h(Btn, { onClick: props.onClose }, t("md220"))))
+      : h(React.Fragment, null,
+          h(Field, { label: t("usage_export.open") },
+            h("select", { className: "kf-input", value: range,
+              onChange: (e) => setRange(e.target.value),
+              "data-testid": "usage-export-range" },
+              h("option", { value: "this_month" }, t("usage_export.range_this_month")),
+              h("option", { value: "last_month" }, t("usage_export.range_last_month")),
+              h("option", { value: "last_30_days" }, t("usage_export.range_last_30_days")))),
+          h("div", { className: "kf-fine" }, t("usage_export.note")),
+          err ? h("div", { className: "kf-err" }, err) : null,
+          h("div", { className: "kf-rowend" },
+            h(Btn, { onClick: props.onClose }, t("md223")),
+            h(Btn, { solid: true, disabled: working, onClick: go }, working ? t("md224") : t("md225")))));
+}
+
+export { RegionModal, ExportModal, ImportModal, TextModal, ConfirmModal, UsageExportModal };

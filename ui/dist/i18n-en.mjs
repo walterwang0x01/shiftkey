@@ -335,4 +335,11 @@ export const EN = {
   "xp15": "Off",
   "xp16": " ▾",
   "xp17": " ▸",
+  // usage export
+  "usage_export.open": "Export usage",
+  "usage_export.range_this_month": "This month",
+  "usage_export.range_last_month": "Last month",
+  "usage_export.range_last_30_days": "Last 30 days",
+  "usage_export.done": "Exported {rows} rows. File path:",
+  "usage_export.note": "Data from before 1.2.0 only goes back 8 days.",
 };
