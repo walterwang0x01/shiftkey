@@ -73,6 +73,12 @@ ZH = {
     "route.feishu_test_sent": "已发出测试消息",
     "route.feishu_cleared": "已清除飞书地址",
     "route.password_required": "请先输入密码",
+    # ---- update_check：新版本检查 ----
+    "update_check.http_error": "GitHub 返回 {code}",
+    "update_check.unreachable": "连不上 GitHub",
+    "update_check.too_big": "GitHub 回包太大",
+    "update_check.unreadable": "GitHub 回包看不懂",
+    "update_check.no_release": "还没有发布过任何版本",
     # ---- notify_push：Kiro Crew 推送 ----
     "notify_push.no_gateway": "没有网关地址或应用密钥",
     "notify_push.bad_proof": "网关地址校验不通过",

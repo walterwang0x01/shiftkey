@@ -78,6 +78,12 @@ EN = {
     "route.feishu_test_sent": "Test message sent",
     "route.feishu_cleared": "Feishu webhook cleared",
     "route.password_required": "Enter a password first",
+    # ---- update_check: new version check ----
+    "update_check.http_error": "GitHub returned {code}",
+    "update_check.unreachable": "Could not reach GitHub",
+    "update_check.too_big": "The reply from GitHub is too big",
+    "update_check.unreadable": "The reply from GitHub is unreadable",
+    "update_check.no_release": "No release has been published yet",
     # ---- notify_push: Kiro Crew push ----
     "notify_push.no_gateway": "No gateway address or app secret",
     "notify_push.bad_proof": "Gateway address verification failed",
