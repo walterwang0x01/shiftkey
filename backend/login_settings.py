@@ -11,14 +11,24 @@ import re
 from urllib.parse import urlsplit
 
 import account_store
+import i18n
 import pool_state
 import regions
 
 MAX_LEN = 200
 FILE_NAME = "login.json"
 PERSONAL_HOST = "view.awsapps.com"
-PERSONAL_MSG = "这是个人号（AWS Builder ID）的登录链接。个人号不用填，留空就行。"
-BAD_MSG = "公司登录链接要像 https://你的公司.awsapps.com/start/ 这样"
+
+
+def personal_msg():
+    """个人号登录链接的提示，按后台语言出。"""
+    return i18n.t("login_settings.personal_msg")
+
+
+def bad_msg():
+    """公司登录链接不合格的提示，按后台语言出。"""
+    return i18n.t("login_settings.bad_msg")
+
 
 # 一段字母数字和短横线，再接 .awsapps.com
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.awsapps\.com$")
@@ -27,24 +37,24 @@ HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.awsapps\.com$")
 def normalize(value):
     """返回 (规范后的链接, 错误提示)。合格时错误提示为空串。"""
     if not isinstance(value, str):
-        return "", BAD_MSG
+        return "", bad_msg()
     text = value.strip().split("#", 1)[0].strip()
     if not text or len(text) > MAX_LEN:
-        return "", BAD_MSG
+        return "", bad_msg()
     try:
         parts = urlsplit(text)
         port = parts.port
     except ValueError:
-        return "", BAD_MSG
+        return "", bad_msg()
     host = (parts.hostname or "").lower()
     if (parts.scheme.lower() != "https" or parts.username is not None
             or parts.password is not None or port is not None
             or parts.query or "?" in text or "@" in parts.netloc):
-        return "", BAD_MSG
+        return "", bad_msg()
     if parts.path not in ("/start", "/start/") or not HOST_RE.match(host):
-        return "", BAD_MSG
+        return "", bad_msg()
     if host == PERSONAL_HOST:
-        return "", PERSONAL_MSG
+        return "", personal_msg()
     return f"https://{host}/start/", ""
 
 

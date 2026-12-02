@@ -56,14 +56,14 @@ class NormalizeTests(unittest.TestCase):
         for raw in bad:
             url, err = login_settings.normalize(raw)
             self.assertEqual(url, "", repr(raw))
-            self.assertEqual(err, login_settings.BAD_MSG, repr(raw))
+            self.assertEqual(err, login_settings.bad_msg(), repr(raw))
 
     def test_personal_builder_id_link_gets_its_own_hint(self):
         for raw in ("https://view.awsapps.com/start/", "https://VIEW.awsapps.com/start",
                     "https://view.awsapps.com/start/#/"):
             url, err = login_settings.normalize(raw)
-            self.assertEqual((url, err), ("", login_settings.PERSONAL_MSG), raw)
-        self.assertIn("个人号", login_settings.PERSONAL_MSG)
+            self.assertEqual((url, err), ("", login_settings.personal_msg()), raw)
+        self.assertIn("个人号", login_settings.personal_msg())
 
 
 class LoginPageTests(unittest.TestCase):
@@ -188,9 +188,9 @@ class CompanyLinkApiTests(ServerCase):
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
 
     def test_bad_link_is_400_and_nothing_starts_or_is_written(self):
-        for raw, msg in (("http://example-co.awsapps.com/start/", login_settings.BAD_MSG),
-                         ("https://awsapps.com.evil.com/start/", login_settings.BAD_MSG),
-                         ("https://view.awsapps.com/start/", login_settings.PERSONAL_MSG)):
+        for raw, msg in (("http://example-co.awsapps.com/start/", login_settings.bad_msg()),
+                         ("https://awsapps.com.evil.com/start/", login_settings.bad_msg()),
+                         ("https://view.awsapps.com/start/", login_settings.personal_msg())):
             status, body = self.post("/api/login/start", {"mode": "add", "start_url": raw})
             self.assertEqual(status, 400, raw)
             self.assertEqual(body["msg"], msg)

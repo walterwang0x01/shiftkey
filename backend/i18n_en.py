@@ -77,4 +77,8 @@ EN = {
     "route.feishu_test_sent": "Test message sent",
     "route.feishu_cleared": "Feishu webhook cleared",
     "route.password_required": "Enter a password first",
+    # ---- login_settings: company login link ----
+    "login_settings.personal_msg": ("This is a personal (AWS Builder ID) login link. "
+                                    "Personal accounts do not need it; leave it empty."),
+    "login_settings.bad_msg": "The company login link should look like https://your-company.awsapps.com/start/",
 }

@@ -72,4 +72,7 @@ ZH = {
     "route.feishu_test_sent": "已发出测试消息",
     "route.feishu_cleared": "已清除飞书地址",
     "route.password_required": "请先输入密码",
+    # ---- login_settings：公司登录链接 ----
+    "login_settings.personal_msg": "这是个人号（AWS Builder ID）的登录链接。个人号不用填，留空就行。",
+    "login_settings.bad_msg": "公司登录链接要像 https://你的公司.awsapps.com/start/ 这样",
 }
