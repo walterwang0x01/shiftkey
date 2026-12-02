@@ -201,7 +201,7 @@ function PoolLine(props) {
     h("span", { "data-testid": "pool-counts" }, parts.join(" · ")),
     h("span", null, t("xc25", { count: fmtN(left) })),
     h("span", null, t("xc26", { count: usedToday })),
-    h("span", null, poolView && poolView.pool_refreshed ? t("xc27", { clock: fmtClock(poolView.pool_refreshed) }) : t("p023")),
+    h("span", null, poolView && poolView.pool_refreshed ? t("xc27", { clock: fmtClock(poolView.pool_refreshed) }) : t("xc28")),
     h(Btn, { disabled: !poolView || poolBusy, onClick: onRefresh, "data-testid": "pool-refresh" },
       poolBusy ? t("c101") : t("c102")));
 }
