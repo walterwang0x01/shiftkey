@@ -1,0 +1,203 @@
+"""~/.shiftkey/settings.json 的统一管理和 /api/settings。
+
+文件不在、坏了、字段不对，都当默认值；POST 一次校验，任何一项不合格整份不保存。
+"""
+import json
+import os
+import tempfile
+import unittest
+
+import _support  # noqa: F401  把 backend 加进 sys.path
+
+import settings
+
+US_KEY = "a@example.com|arn:aws:codewhisperer:us-east-1:123456789012:profile/AAAA"
+EU_KEY = "a@example.com|arn:aws:codewhisperer:eu-central-1:123456789012:profile/BBBB"
+
+
+class DefaultsTests(unittest.TestCase):
+    def test_defaults(self):
+        self.assertEqual(settings.defaults(), {
+            "auto_switch": False, "threshold": 95, "order": [], "skip": [],
+            "busy_override": False, "feishu": {}, "update_check": True})
+
+    def test_missing_file(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, True))
+        self.assertEqual(settings.load(root), settings.defaults())
+
+
+class LoadValidationTests(unittest.TestCase):
+    """load：哪一项不合格，那一项用默认值，别的照用。"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.root, True)
+
+    def write(self, data):
+        with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_bad_threshold_falls_back_but_others_kept(self):
+        self.write({"threshold": "90", "auto_switch": True, "order": [US_KEY]})
+        self.assertEqual(settings.load(self.root),
+                         {"auto_switch": True, "threshold": 95, "order": [US_KEY],
+                          "skip": [], "busy_override": False, "feishu": {},
+                          "update_check": True})
+
+    def test_threshold_bounds(self):
+        for bad in (5, 100, 0, -1, 9, "95", 95.5, True, None, [95]):
+            self.write({"threshold": bad})
+            self.assertEqual(settings.load(self.root)["threshold"], 95, bad)
+        for good in (10, 95, 99, 42):
+            self.write({"threshold": good})
+            self.assertEqual(settings.load(self.root)["threshold"], good, good)
+
+    def test_bad_order_falls_back(self):
+        for bad in ("x", 5, None, [1], [""], ["no-arn"], ["a|b"], ["a@example.com|arn:aws"],
+                    [US_KEY, "bad"], ["x" * 301]):
+            self.write({"order": bad})
+            self.assertEqual(settings.load(self.root)["order"], [], bad)
+
+    def test_bad_skip_falls_back(self):
+        self.write({"skip": "yes"})
+        self.assertEqual(settings.load(self.root)["skip"], [])
+
+    def test_too_many_keys_fall_back(self):
+        self.write({"order": [US_KEY] * 201})
+        self.assertEqual(settings.load(self.root)["order"], [])
+        self.write({"order": [US_KEY] * 200})
+        self.assertEqual(len(settings.load(self.root)["order"]), 200)
+
+    def test_key_length_limit(self):
+        long_key = "a" * 250 + "@example.com|" + "arn:aws:codewhisperer:us-east-1:123456789012:profile/" + "A" * 60
+        self.write({"skip": [long_key]})
+        self.assertEqual(settings.load(self.root)["skip"], [])
+        self.write({"skip": [US_KEY]})
+        self.assertEqual(settings.load(self.root)["skip"], [US_KEY])
+
+    def test_bad_bools_fall_back(self):
+        self.write({"busy_override": "yes", "update_check": 1, "auto_switch": None})
+        cfg = settings.load(self.root)
+        self.assertFalse(cfg["busy_override"])
+        self.assertTrue(cfg["update_check"])
+        self.assertFalse(cfg["auto_switch"])
+
+    def test_bad_feishu_falls_back(self):
+        for bad in ("x", [1], {"webhook": 1, "secret": "s"},
+                    {"webhook": "https://x", "extra": "y"}):
+            self.write({"feishu": bad})
+            self.assertEqual(settings.load(self.root)["feishu"], {}, bad)
+        self.write({"feishu": {"webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/abc12345",
+                               "secret": "s3cret"}})
+        self.assertEqual(settings.load(self.root)["feishu"]["secret"], "s3cret")
+
+
+class ValidateTests(unittest.TestCase):
+    """POST /api/settings 的输入校验：写清是哪一项，全部合法才返回字段。"""
+
+    def test_accepts_the_four_fields(self):
+        got, bad = settings.validate({"threshold": 90, "order": [US_KEY],
+                                      "skip": [EU_KEY], "busy_override": True})
+        self.assertEqual(bad, "")
+        self.assertEqual(got, {"threshold": 90, "order": [US_KEY],
+                               "skip": [EU_KEY], "busy_override": True})
+
+    def test_ignores_other_fields(self):
+        got, bad = settings.validate({"threshold": 90, "feishu": {"webhook": "x"},
+                                      "auto_switch": True})
+        self.assertEqual(bad, "")
+        self.assertEqual(got, {"threshold": 90})
+
+    def test_names_the_offending_field(self):
+        for patch, word in (
+                ({"threshold": "90"}, "threshold"),
+                ({"order": [1]}, "order"),
+                ({"skip": "nope"}, "skip"),
+                ({"busy_override": 1}, "busy_override"),
+        ):
+            got, bad = settings.validate(patch)
+            self.assertEqual(got, {}, patch)
+            self.assertIn(word, bad)
+
+    def test_one_bad_field_blocks_the_whole_save(self):
+        got, bad = settings.validate({"threshold": 90, "order": ["bad"]})
+        self.assertEqual(got, {})
+        self.assertIn("order", bad)
+
+
+class EndpointTests(_support.ServerCase):
+    """/api/settings：读、写、校验、签名。"""
+
+    def get(self, path):
+        import json
+        status, raw = self.request("GET", path, headers=self.signed("GET", path))
+        return status, json.loads(raw)
+
+    def test_defaults_roundtrip(self):
+        status, body = self.get("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertFalse(body["auto_switch"])
+        self.assertEqual(body["threshold"], 95)
+        self.assertEqual(body["order"], [])
+        self.assertEqual(body["skip"], [])
+        self.assertFalse(body["busy_override"])
+        self.assertTrue(body["update_check"])
+        self.assertEqual(body["feishu"], {"set": False, "tail": "", "signed": False})
+
+    def test_post_saves_and_returns_settings(self):
+        status, body = self.post("/api/settings",
+                                 {"threshold": 90, "order": [US_KEY],
+                                  "skip": [EU_KEY], "busy_override": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["settings"]["threshold"], 90)
+        self.assertEqual(body["settings"]["order"], [US_KEY])
+        self.assertEqual(body["settings"]["skip"], [EU_KEY])
+        self.assertTrue(body["settings"]["busy_override"])
+        status, body = self.get("/api/settings")
+        self.assertEqual(body["threshold"], 90)
+
+    def test_bad_threshold_is_400_and_nothing_saved(self):
+        status, body = self.post("/api/settings", {"threshold": 5})
+        self.assertEqual(status, 400)
+        self.assertIn("threshold", body["msg"])
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["threshold"], 95)
+
+    def test_bad_order_is_400_and_names_it(self):
+        status, body = self.post("/api/settings", {"order": ["not-a-key"]})
+        self.assertEqual(status, 400)
+        self.assertIn("order", body["msg"])
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["order"], [])
+
+    def test_one_bad_field_blocks_the_rest(self):
+        status, _ = self.post("/api/settings", {"threshold": 90, "skip": [1, 2]})
+        self.assertEqual(status, 400)
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["threshold"], 95)
+
+    def test_untouched_fields_stay(self):
+        self.post("/api/settings", {"threshold": 90})
+        self.post("/api/settings", {"busy_override": True})
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["threshold"], 90)
+        self.assertTrue(body["busy_override"])
+
+    def test_empty_post_keeps_everything(self):
+        status, body = self.post("/api/settings", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["settings"]["threshold"], 95)
+
+    def test_unsigned_request_is_refused(self):
+        status, _ = self.request("GET", "/api/settings")
+        self.assertEqual(status, 401)
+        status, _ = self.request("POST", "/api/settings", b'{"threshold": 90}')
+        self.assertEqual(status, 401)
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["threshold"], 95)
+
+
+if __name__ == "__main__":
+    unittest.main()

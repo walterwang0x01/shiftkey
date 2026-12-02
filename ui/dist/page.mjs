@@ -19,6 +19,8 @@ function Page() {
   const [credits, setCredits] = useState(null);
   const [crew, setCrew] = useState(null);
   const [poolView, setPoolView] = useState(null);
+  const [cfg, setCfg] = useState(null);
+  const [thresholdDraft, setThresholdDraft] = useState("");
   const [regionList, setRegionList] = useState({ regions: [], current: "" });
   const [modal, setModal] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -45,6 +47,8 @@ function Page() {
     setCrew(r && typeof r.available === "boolean" ? r : null)), []);
   const reloadPoolView = useCallback(() => api("/pool").then((r) =>
     setPoolView(poolReady(r) ? r : null)), []);
+  const loadSettings = useCallback(() => api("/settings").then((r) =>
+    setCfg(r && typeof r.threshold === "number" ? r : null)), []);
 
   useEffect(() => {
     refresh();
@@ -52,6 +56,7 @@ function Page() {
     loadCredits();
     loadCrew();
     reloadPoolView();
+    loadSettings();
     const t = setInterval(refresh, 8000);
     const w = setInterval(() => { loadCrew(); reloadPoolView(); loadCredits(); }, 15000);
     return () => {
@@ -59,7 +64,12 @@ function Page() {
       clearInterval(w);
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [refresh, loadCredits, loadCrew, reloadPoolView]);
+  }, [refresh, loadCredits, loadCrew, reloadPoolView, loadSettings]);
+
+  // 设置加载好或改完后，同步切换线输入框的草稿
+  useEffect(() => {
+    if (cfg && typeof cfg.threshold === "number") setThresholdDraft(String(cfg.threshold));
+  }, [cfg]);
 
   const poolBusy = !!(poolView && poolView.pool_refreshing);
   useEffect(() => {
@@ -136,6 +146,45 @@ function Page() {
     flash(r.msg || "开始检查", !!r.ok);
     setTimeout(reloadPoolView, 3000);
   });
+  const saveSettings = (patch, okText) => api("/settings", patch).then((r) => {
+    flash(r.msg && r.ok ? (okText || r.msg) : (r.msg || "没保存成"), !!r.ok);
+    if (r.settings) setCfg(r.settings);
+    reloadPoolView();
+    return r;
+  });
+  const saveThreshold = () => {
+    const value = Number(thresholdDraft);
+    if (!Number.isInteger(value) || value < 10 || value > 99) {
+      flash("切换线要是 10 到 99 的整数", false);
+      return;
+    }
+    saveSettings({ threshold: value }, "已保存切换线");
+  };
+  // 顺序列表：order 里的排前面（按 order 的顺序），其余按池子顺序接在后面；跳过的也显示（勾着）
+  const orderKeys = (cfg && cfg.order) || [];
+  const skipKeys = (cfg && cfg.skip) || [];
+  const allSlots = (poolView && poolView.slots) || [];
+  const keyOf = (s) => (s.email || "").toLowerCase() + "|" + s.arn;
+  const orderLines = (() => {
+    const known = new Set(allSlots.map(keyOf));
+    const seq = orderKeys.filter((k) => known.has(k))
+      .concat(allSlots.map(keyOf).filter((k) => !orderKeys.includes(k)));
+    return seq.map((key, i) => ({ key, i, skipped: skipKeys.includes(key),
+      slot: allSlots.find((s) => keyOf(s) === key) }));
+  })();
+  const moveOrder = (i, delta) => {
+    const j = i + delta;
+    if (j < 0 || j >= orderLines.length) return;
+    const seq = orderLines.map((row) => row.key);
+    [seq[i], seq[j]] = [seq[j], seq[i]];
+    saveSettings({ order: seq, skip: skipKeys });
+  };
+  const toggleSkip = (key) => {
+    const next = skipKeys.includes(key) ? skipKeys.filter((k) => k !== key)
+      : skipKeys.concat([key]);
+    saveSettings({ order: orderKeys, skip: next });
+  };
+  const resetOrder = () => saveSettings({ order: [], skip: [] }, "已恢复默认顺序");
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
     flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
     setTimeout(reloadPoolView, 800);
@@ -200,6 +249,37 @@ function Page() {
           "打开后每 10 分钟查一次 kiro-cli 的额度，用到 " + String((poolView && poolView.threshold) || 95)
           + "% 就按列表顺序换到下一个还有额度的账号或区域。终端里开着 kiro-cli 聊天、或 Kiro Crew 有任务在跑时先不切，等空下来再切。定时任务和工作流查不到，不算在内。"),
         h("div", { className: "kf-fine" }, "不会切到已经满的、没开通 Kiro 的和登录过期的格。"),
+        h("div", { className: "kf-field", style: { marginTop: "12px" } },
+          h("span", null, "切换线（%）"),
+          h("div", { className: "kf-actions" },
+            h("input", { className: "kf-input", type: "number", min: 10, max: 99,
+              value: thresholdDraft, "data-testid": "threshold-input",
+              onChange: (e) => setThresholdDraft(e.target.value) }),
+            h(Btn, { onClick: saveThreshold, "data-testid": "threshold-save" }, "保存")),
+          h("div", { className: "kf-fine" },
+            "1,000 额度的小格子建议设 90：切走以后，旧号可能还会再用掉一点。")),
+        h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
+          "切换顺序（自动切换按这个顺序挑下一格）"),
+        orderLines.length
+          ? h("div", { className: "kf-order-list", "data-testid": "order-list" },
+              orderLines.map((row) => h("div", { key: row.key, className: "kf-order-row" },
+                h("span", { className: "kf-order-name" },
+                  (row.slot && row.slot.name) || "—",
+                  h("span", { className: "kf-badge" }, (row.slot && row.slot.region) || "")),
+                h("span", { className: "kf-actions" },
+                  h(Btn, { disabled: row.i === 0, onClick: () => moveOrder(row.i, -1),
+                    "data-testid": "order-up-" + row.i, "aria-label": "上移" }, "↑"),
+                  h(Btn, { disabled: row.i === orderLines.length - 1,
+                    onClick: () => moveOrder(row.i, 1),
+                    "data-testid": "order-down-" + row.i, "aria-label": "下移" }, "↓"),
+                  h("label", { className: "kf-order-skip" },
+                    h("input", { type: "checkbox", checked: row.skipped,
+                      onChange: () => toggleSkip(row.key),
+                      "data-testid": "order-skip-" + row.i }),
+                    "跳过")))))
+          : h("div", { className: "kf-fine" }, "还没有能用的格"),
+        h("div", { className: "kf-actions", style: { marginTop: "8px" } },
+          h(Btn, { onClick: resetOrder, "data-testid": "order-reset" }, "恢复默认顺序")),
         poolView && poolView.detail
           ? h("div", { className: poolView.status === "error" || poolView.status === "all_full" ? "kf-warn" : "kf-fine",
               "data-testid": "auto-result" }, poolView.detail
@@ -207,7 +287,8 @@ function Page() {
       alertsOpen ? h("section", { className: "kf-card kf-alerts", "data-testid": "alerts-card" },
         h("div", { className: "kf-card-label" }, "提醒"),
         h("div", { className: "kf-fine" },
-          "每 10 分钟读一次额度。某一格到 95%、用完或开始超额时，在 Kiro Crew 右上角的铃铛里提醒你；推送不出去时改用系统通知。"),
+          "每 10 分钟读一次额度。某一格到 " + String((poolView && poolView.threshold) || 95)
+          + "%、用完或开始超额时，在 Kiro Crew 右上角的铃铛里提醒你；推送不出去时改用系统通知。"),
         poolView && poolView.log && poolView.log.length
           ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
               poolView.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))

@@ -28,6 +28,7 @@ if BACKEND not in sys.path:
 
 import account_store  # noqa: E402
 import pool_state  # noqa: E402
+import settings  # noqa: E402
 import keychain  # noqa: E402
 import proxy_guard  # noqa: E402
 import server  # noqa: E402
@@ -277,7 +278,8 @@ class ServerCase(TempCase):
         # 账号池的记录也放进临时目录，别写到真实的 ~/.shiftkey；
         # 账号池默认换成不联网的假的，要测它的用例自己再换
         import pool_state
-        for target, name, value in ((pool_state, "ROOT", self.tmp), (server, "POOL_STATE", None),
+        for target, name, value in ((pool_state, "ROOT", self.tmp), (settings, "ROOT", self.tmp),
+                                    (server, "POOL_STATE", None),
                                     (server, "POOL", IdlePool())):
             p = mock.patch.object(target, name, value)
             p.start()

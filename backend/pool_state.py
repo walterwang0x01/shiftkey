@@ -21,6 +21,7 @@ import threading
 import time
 
 import notify_push
+import settings
 import usage_history
 
 THRESHOLD = 95.0
@@ -106,7 +107,7 @@ def is_full(reading, today=None, threshold=THRESHOLD):
     return not (resets and today >= resets)
 
 
-def next_slot(slots, current, readings, errors=None, tried=None, today=None):
+def next_slot(slots, current, readings, errors=None, tried=None, today=None, threshold=THRESHOLD):
     """从当前格之后按池子顺序找下一格，环绕后跳过已试过、已满、没开通 Kiro 和登录过期的格。"""
     keys = [slot_key(s["email"], s["arn"]) for s in slots]
     at = keys.index(current) if current in keys else -1
@@ -120,10 +121,36 @@ def next_slot(slots, current, readings, errors=None, tried=None, today=None):
         err = (errors or {}).get(key)
         if isinstance(err, dict) and err.get("kind") == "no_kiro":
             continue
-        if is_full((readings or {}).get(key), today):
+        if is_full((readings or {}).get(key), today, threshold):
             continue
         return slot
     return None
+
+
+def _norm_key(key):
+    """归一设置里的格子键：邮箱转小写，ARN 原样保留（ARN 大小写敏感）。"""
+    text = str(key or "")
+    email, sep, arn = text.partition("|")
+    return email.lower() + sep + arn
+
+
+def ordered_slots(slots, order=None, skip=None):
+    """按设置里的 order / skip 重排池子，交给 next_slot 挑下一格用。
+
+    order 里的格按 order 的顺序排在最前面；order 没提到的格接在后面，保持 pool()
+    的顺序；skip 里的格去掉。order 里有、但池子里没有的键忽略。手动切换和表格
+    的账号顺序不走这里。
+    """
+    skip_keys = {_norm_key(k) for k in (skip or [])}
+    order_keys = [_norm_key(k) for k in (order or [])]
+    keyed = {}
+    for s in slots or []:
+        k = slot_key(s["email"], s["arn"])
+        if k not in skip_keys:
+            keyed[k] = s
+    picked = [keyed[k] for k in order_keys if k in keyed]
+    tail = [s for k, s in keyed.items() if k not in set(order_keys)]
+    return picked + tail
 
 
 # 额度提醒的三级，后面的比前面的严重
@@ -322,14 +349,18 @@ class PoolState:
         return data
 
     # ---------- 额度提醒 ----------
-    def _alerts(self, data):
-        """每一格该不该提醒：只返回这次新冒出来的（同时记进最近记录）。出错就不提醒，不影响记读数。"""
+    def _alerts(self, data, threshold=None):
+        """每一格该不该提醒：只返回这次新冒出来的（同时记进最近记录）。出错就不提醒，不影响记读数。
+
+        threshold 是切换线，None 时用默认值（95）。"""
         try:
+            if threshold is None:
+                threshold = settings.load(self.root)["threshold"]
             found = []
             for s in self.pool(data):
                 k = slot_key(s["email"], s["arn"])
                 reading = data["readings"].get(k)
-                level = alert_level(reading)
+                level = alert_level(reading, threshold)
                 if not level:
                     continue
                 period = reading.get("resets") or ""
@@ -400,8 +431,12 @@ class PoolState:
         self._log_push_failures(failed, reasons)
 
     def view(self):
-        """给页面看：每一格的额度、下一格和最近的提醒记录。"""
+        """给页面看：每一格的额度、下一格和最近的提醒记录。
+
+        切换线、顺序和跳过都来自设置：「下一个」卡按 order/skip 挑，表格顺序不变。"""
         data = load(self.root)
+        cfg = settings.load(self.root)
+        threshold = cfg["threshold"]
         email, arn = self._current()
         cur = slot_key(email, arn)
         today = self.today() if callable(self.today) else self.today
@@ -416,14 +451,15 @@ class PoolState:
             overage_total += cost
             slots.append({"name": s["name"], "email": s["email"], "arn": s["arn"],
                           "region": _region(s["arn"]), "current": k == cur,
-                          "reading": r, "full": is_full(r, today),
-                          "level": alert_level(r), "overage": overage_amount(r),
+                          "reading": r, "full": is_full(r, today, threshold),
+                          "level": alert_level(r, threshold), "overage": overage_amount(r),
                           "prediction": usage_history.forecast(history, k, r, now),
                           "overage_cost": round(cost, 2),
                           "error": data["errors"].get(k)})
-        nxt = next_slot(slots, cur, data["readings"], data["errors"],
-                        tried={cur}, today=today)
-        return {"threshold": THRESHOLD, "overage_total": round(overage_total, 2),
+        nxt = next_slot(ordered_slots(slots, cfg["order"], cfg["skip"]), cur,
+                        data["readings"], data["errors"],
+                        tried={cur}, today=today, threshold=threshold)
+        return {"threshold": threshold, "overage_total": round(overage_total, 2),
                 "pool_refreshed": data["pool_refreshed"], "next": dict(nxt) if nxt else None,
                 "slots": slots, "log": list(reversed(data["log"][-10:]))}
 

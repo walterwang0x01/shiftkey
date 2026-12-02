@@ -139,12 +139,13 @@ class AutoSwitch:
         if not self.lock.acquire(blocking=False):
             return pool_state.load(self.root)
         try:
-            enabled = settings.load(self.root)["auto_switch"]
+            cfg = settings.load(self.root)
+            enabled = cfg["auto_switch"]
             if not enabled and not force:
                 return pool_state.load(self.root)
             data = pool_state.load(self.root)
-            self._check(data, notices, enabled)
-            alerts = self.state._alerts(data)
+            self._check(data, notices, enabled, cfg)
+            alerts = self.state._alerts(data, cfg["threshold"])
             pool_state.save(data, self.root)
             return data
         finally:
@@ -152,14 +153,15 @@ class AutoSwitch:
             self._notify_notices(notices)
             self.state._notify_alerts(alerts)
 
-    def _check(self, data, notices, enabled):
+    def _check(self, data, notices, enabled, cfg=None):
+        cfg = cfg or settings.load(self.root)
+        threshold = cfg["threshold"]
         email, arn = self.state._current()
         if not email or not arn:
             return self._set(data, "error", "kiro-cli 现在没有登录，或者没选 Kiro 区域")
         reading, why = self._read(data, email, arn)
         if reading is None:
             return self._set(data, "error", why)
-        threshold = pool_state.THRESHOLD
         if reading["percentage"] < threshold:
             return self._set(data, "ok", f"已用 {reading['percentage']}%，不用切")
         if not enabled:
@@ -174,10 +176,11 @@ class AutoSwitch:
         tried = {start}
         today = self.today() if callable(self.today) else self.today
         while True:
-            slots = self.state.pool(data)
+            slots = pool_state.ordered_slots(self.state.pool(data),
+                                             cfg["order"], cfg["skip"])
             cur = pool_state.slot_key(*self.state._current())
             nxt = pool_state.next_slot(slots, cur, data["readings"], data["errors"],
-                                       tried=tried, today=today)
+                                       tried=tried, today=today, threshold=threshold)
             if nxt is None:
                 text = "所有账号和区域的额度都快用完了，没有可切的"
                 self.state._log(data, text)

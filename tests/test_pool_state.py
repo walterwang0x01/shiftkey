@@ -7,6 +7,7 @@ import unittest
 import _support  # noqa: F401  把 backend 加进 sys.path
 
 import pool_state
+import settings
 
 US = "arn:aws:codewhisperer:us-east-1:123456789012:profile/AAAA"
 EU = "arn:aws:codewhisperer:eu-central-1:123456789012:profile/BBBB"
@@ -186,6 +187,98 @@ class ViewTests(unittest.TestCase):
         self.assertFalse(pool_state.is_full({"percentage": 94, "resets": "2026-12-01"}, "2026-11-30"))
         self.assertFalse(pool_state.is_full(None))
 
+    def test_view_threshold_comes_from_settings(self):
+        self.seed_profiles()
+        settings.save({"threshold": 90}, self.root)
+        view = self.pool_state.view()
+        self.assertEqual(view["threshold"], 90)
+        data = pool_state.load(self.root)
+        data["readings"][pool_state.slot_key("a@example.com", US)] = {
+            "used": 91, "limit": 100, "remaining": 9, "percentage": 91,
+            "resets": "2026-12-01", "overage": "disabled"}
+        pool_state.save(data, self.root)
+        slot = next(s for s in self.pool_state.view()["slots"] if s["arn"] == US)
+        self.assertEqual(slot["level"], pool_state.NEAR)
+        self.assertTrue(slot["full"])
+        # 默认 95 时，91% 不算快满
+        settings.save({"threshold": 95}, self.root)
+        slot = next(s for s in self.pool_state.view()["slots"] if s["arn"] == US)
+        self.assertEqual(slot["level"], "")
+
+    def test_view_next_respects_skip(self):
+        self.seed_profiles()
+        settings.save({"skip": [pool_state.slot_key("a@example.com", EU)]}, self.root)
+        view = self.pool_state.view()
+        self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("b", US))
+
+    def test_view_next_follows_order(self):
+        self.seed_profiles()
+        settings.save({"order": [
+            pool_state.slot_key("a@example.com", US),
+            pool_state.slot_key("b@example.com", US),
+            pool_state.slot_key("a@example.com", EU),
+            pool_state.slot_key("b@example.com", EU)]}, self.root)
+        view = self.pool_state.view()
+        # 默认下一格是 a 的欧洲；order 把 b 的美国排到当前格后面，下一格变成它
+        self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("b", US))
+
+    def test_view_next_ignores_setting_order_by_default(self):
+        self.seed_profiles()
+        view = self.pool_state.view()
+        self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("a", EU))
+
+
+class OrderedSlotsTests(unittest.TestCase):
+    """ordered_slots：order 排前面，skip 去掉，其余保持 pool 顺序。"""
+
+    def setUp(self):
+        self.slots = [
+            {"name": "a", "email": "a@example.com", "arn": US},
+            {"name": "a", "email": "a@example.com", "arn": EU},
+            {"name": "b", "email": "b@example.com", "arn": US},
+            {"name": "b", "email": "b@example.com", "arn": EU},
+        ]
+
+    def keys(self, slots):
+        return [pool_state.slot_key(s["email"], s["arn"]) for s in slots]
+
+    def test_default_keeps_pool_order(self):
+        self.assertEqual(self.keys(pool_state.ordered_slots(self.slots)), self.keys(self.slots))
+
+    def test_none_arguments_keep_pool_order(self):
+        self.assertEqual(self.keys(pool_state.ordered_slots(self.slots, [], [])),
+                         self.keys(self.slots))
+
+    def test_order_moves_keys_first(self):
+        b_eu = pool_state.slot_key("b@example.com", EU)
+        a_us = pool_state.slot_key("a@example.com", US)
+        out = pool_state.ordered_slots(self.slots, [b_eu, a_us])
+        self.assertEqual(self.keys(out)[:2], [b_eu, a_us])
+        self.assertEqual(self.keys(out)[2:], self.keys(self.slots)[1:3])
+
+    def test_skip_removes_keys(self):
+        out = pool_state.ordered_slots(self.slots, [],
+                                       [pool_state.slot_key("a@example.com", EU)])
+        self.assertEqual(len(out), 3)
+        self.assertNotIn(pool_state.slot_key("a@example.com", EU), self.keys(out))
+
+    def test_order_and_skip_together(self):
+        a_us = pool_state.slot_key("a@example.com", US)
+        b_us = pool_state.slot_key("b@example.com", US)
+        out = pool_state.ordered_slots(self.slots, [a_us], [b_us])
+        self.assertEqual(self.keys(out),
+                         [a_us, pool_state.slot_key("a@example.com", EU),
+                          pool_state.slot_key("b@example.com", EU)])
+
+    def test_unknown_order_keys_are_ignored(self):
+        out = pool_state.ordered_slots(self.slots, ["x@example.com|" + US])
+        self.assertEqual(self.keys(out), self.keys(self.slots))
+
+    def test_skip_beats_order(self):
+        b_us = pool_state.slot_key("b@example.com", US)
+        out = pool_state.ordered_slots(self.slots, [b_us], [b_us])
+        self.assertNotIn(b_us, self.keys(out))
+
 
 class AlertTests(unittest.TestCase):
     """额度提醒：用到 95%、用完、开始超额各提醒一次；升级了再提醒；新周期重新算。"""
@@ -213,6 +306,16 @@ class AlertTests(unittest.TestCase):
 
     def test_below_95_is_quiet(self):
         self.pool({("a@example.com", US): (94.9, 100, "disabled")})
+        self.assertEqual(self.notes, [])
+
+    def test_threshold_90_alerts_at_91(self):
+        settings.save({"threshold": 90}, self.root)
+        self.pool({("a@example.com", US): (91, 100, "disabled")})
+        self.assertEqual(len(self.notes), 1)
+        self.assertIn("已用 91.0%", self.notes[0])
+
+    def test_91_is_quiet_with_the_default_threshold(self):
+        self.pool({("a@example.com", US): (91, 100, "disabled")})
         self.assertEqual(self.notes, [])
 
     def test_record_pool_sends_an_alert_at_95(self):

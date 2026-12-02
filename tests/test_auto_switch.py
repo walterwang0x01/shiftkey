@@ -209,6 +209,49 @@ class Case(unittest.TestCase):
         self.assertEqual(data["status"], "switched")
         self.assertEqual(self.where(), ("b@example.com", US))
 
+    def test_threshold_90_switches_at_91(self):
+        settings.save({"auto_switch": True, "threshold": 90}, self.root)
+        self.pct[("a@example.com", US)] = 91
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual(self.where(), ("a@example.com", EU))
+
+    def test_91_stays_with_the_default_threshold(self):
+        self.pct[("a@example.com", US)] = 91
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(self.where(), ("a@example.com", US))
+
+    def test_skip_setting_is_not_picked(self):
+        self.pct[("a@example.com", US)] = 99
+        settings.save({"auto_switch": True,
+                       "skip": [pool_state.slot_key("a@example.com", EU)]}, self.root)
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual(self.where(), ("b@example.com", US))
+        self.assertNotIn(EU, self.picker.selected)
+
+    def test_skipped_slot_can_still_be_switched_to_by_hand(self):
+        data = pool_state.load(self.root)
+        data["profiles"]["a@example.com"] = [US, EU]
+        pool_state.save(data, self.root)
+        settings.save({"skip": [pool_state.slot_key("a@example.com", EU)]}, self.root)
+        ok, msg = self.auto.state.use_slot("a", EU)
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.where(), ("a@example.com", EU))
+
+    def test_order_setting_changes_what_comes_next(self):
+        # order 把 b 的美国排在当前格后面：下一格从 a 的欧洲变成 b 的美国
+        settings.save({"auto_switch": True, "order": [
+            pool_state.slot_key("a@example.com", US),
+            pool_state.slot_key("b@example.com", US),
+            pool_state.slot_key("a@example.com", EU),
+            pool_state.slot_key("b@example.com", EU)]}, self.root)
+        self.pct[("a@example.com", US)] = 99
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual(self.where(), ("b@example.com", US))
+
     def test_switched_after_switch_logs_and_notifies_once(self):
         self.pct[("a@example.com", US)] = 99
         self.auto.check_once()
@@ -302,26 +345,30 @@ class SettingsDefaults(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
 
+    def assert_off(self, root):
+        """load 的回包等于默认值（开关关着）。"""
+        self.assertEqual(settings.load(root), settings.defaults())
+
     def test_missing_file_is_default(self):
-        self.assertEqual(settings.load(self.root), {"auto_switch": False})
+        self.assert_off(self.root)
 
     def test_broken_json_is_default(self):
         os.makedirs(self.root, exist_ok=True)
         with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
             f.write("{oops")
-        self.assertEqual(settings.load(self.root), {"auto_switch": False})
+        self.assert_off(self.root)
 
     def test_non_dict_json_is_default(self):
         os.makedirs(self.root, exist_ok=True)
         with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
             f.write("[1,2,3]")
-        self.assertEqual(settings.load(self.root), {"auto_switch": False})
+        self.assert_off(self.root)
 
     def test_wrong_type_auto_switch_is_default(self):
         os.makedirs(self.root, exist_ok=True)
         with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
             f.write('{"auto_switch": "yes"}')
-        self.assertEqual(settings.load(self.root), {"auto_switch": False})
+        self.assert_off(self.root)
 
     def test_bad_auto_switch_never_switches(self):
         store = FakeStore()
@@ -349,7 +396,7 @@ class SettingsDefaults(unittest.TestCase):
 
     def test_save_round_trip_and_permissions(self):
         settings.save({"auto_switch": True}, self.root)
-        self.assertEqual(settings.load(self.root), {"auto_switch": True})
+        self.assertTrue(settings.load(self.root)["auto_switch"])
         path = os.path.join(self.root, "settings.json")
         self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
 
@@ -358,9 +405,9 @@ class SettingsDefaults(unittest.TestCase):
         with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
             f.write('{"auto_switch": true, "future_field": 1}')
         # 未知字段不报错也不影响已认识的字段
-        self.assertEqual(settings.load(self.root), {"auto_switch": True})
+        self.assertTrue(settings.load(self.root)["auto_switch"])
         settings.save({"auto_switch": False}, self.root)
-        self.assertEqual(settings.load(self.root), {"auto_switch": False})
+        self.assertFalse(settings.load(self.root)["auto_switch"])
 
 
 class NotificationLockTests(unittest.TestCase):

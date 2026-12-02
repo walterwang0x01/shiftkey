@@ -1,19 +1,25 @@
 """~/.shiftkey/settings.json：持久设置。
 
-文件不在、坏了、字段不对，都当默认值。目录用 account_store.ensure_private_dir 建，
-文件用 account_store._replace_file 写（0600，先写临时文件再改名）。
-
-第 1 步只管 auto_switch（自动切换开关，默认 false）；后面的步骤再加别的字段。
+文件不在、坏了、字段不对，都当默认值。每一项单独校验：哪一项不合格，那一项用
+默认值，别的照用。目录用 account_store.ensure_private_dir 建，文件用
+account_store._replace_file 写（0600，先写临时文件再改名）。
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 
 import account_store
 
 ROOT = os.path.expanduser("~/.shiftkey")
+
+# 格子键：邮箱|arn:aws:...（邮箱不含竖线和空白，arn 以 arn:aws: 开头）
+KEY_RE = re.compile(r"^[^|\s]+\|arn:aws:\S+$")
+
+MAX_KEYS = 200
+MAX_KEY_LEN = 300
 
 # 写文件加锁，避免两个线程同时写丢更新
 _lock = threading.Lock()
@@ -25,7 +31,42 @@ def _path(root=None):
 
 def defaults():
     """返回所有设置项的默认值。"""
-    return {"auto_switch": False}
+    return {"auto_switch": False, "threshold": 95, "order": [], "skip": [],
+            "busy_override": False, "feishu": {}, "update_check": True}
+
+
+def _is_bool(value):
+    return isinstance(value, bool)
+
+
+def _is_threshold(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 10 <= value <= 99
+
+
+def _is_key_list(value):
+    """order / skip：字符串列表，最多 200 个，每个 ≤300 字符，格式「邮箱|arn:aws:...」。"""
+    return (isinstance(value, list) and len(value) <= MAX_KEYS
+            and all(isinstance(x, str) and 0 < len(x) <= MAX_KEY_LEN and KEY_RE.match(x)
+                    for x in value))
+
+
+def _is_feishu(value):
+    """feishu：dict，键只有 webhook / secret，值是字符串。webhook 可空（还没设）。"""
+    if not isinstance(value, dict) or not set(value) <= {"webhook", "secret"}:
+        return False
+    return all(isinstance(value.get(k), str) for k in ("webhook", "secret"))
+
+
+# 每一项的校验器：返回 True = 合法，False = 用默认值
+_VALIDATORS = {
+    "auto_switch": _is_bool,
+    "threshold": _is_threshold,
+    "order": _is_key_list,
+    "skip": _is_key_list,
+    "busy_override": _is_bool,
+    "feishu": _is_feishu,
+    "update_check": _is_bool,
+}
 
 
 def load(root=None):
@@ -38,16 +79,42 @@ def load(root=None):
         return out
     if not isinstance(data, dict):
         return out
-    if isinstance(data.get("auto_switch"), bool):
-        out["auto_switch"] = data["auto_switch"]
+    for key, check in _VALIDATORS.items():
+        if key in data and check(data[key]):
+            out[key] = data[key]
     return out
 
 
 def save(updates, root=None):
-    """把 updates 并进现有设置再写回。返回写完的设置。"""
+    """把 updates 并进现有设置再写回。返回写完的设置。updates 不做校验。"""
     with _lock:
         data = load(root)
         data.update(updates)
         account_store.ensure_private_dir(root or ROOT)
         account_store._replace_file(_path(root), json.dumps(data, ensure_ascii=False))
         return data
+
+
+def validate(updates):
+    """检查 POST /api/settings 的输入。返回 (合法的字段 dict, 第一个错误说明)。
+
+    只认 threshold、order、skip、busy_override 四项；错误说明写清是哪一项。
+    """
+    rules = (
+        ("threshold", _is_threshold, "threshold 要是 10 到 99 的整数"),
+        ("order", _is_key_list,
+         "order 要是「邮箱|arn:aws:...」的列表，最多 " + str(MAX_KEYS) + " 个，每个不超过 "
+         + str(MAX_KEY_LEN) + " 个字符"),
+        ("skip", _is_key_list,
+         "skip 要是「邮箱|arn:aws:...」的列表，最多 " + str(MAX_KEYS) + " 个，每个不超过 "
+         + str(MAX_KEY_LEN) + " 个字符"),
+        ("busy_override", _is_bool, "busy_override 要是 true 或 false"),
+    )
+    out = {}
+    for key, check, msg in rules:
+        if key not in updates:
+            continue
+        if not check(updates[key]):
+            return {}, msg
+        out[key] = updates[key]
+    return out, ""
