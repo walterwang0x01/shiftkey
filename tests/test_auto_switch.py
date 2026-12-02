@@ -606,6 +606,8 @@ class WaitForIdleTests(unittest.TestCase):
         self.now = 1000.0
         self.reads = 0
         self.slept = []
+        self.gate = threading.Event()   # 测试布置完才放行轮询线程的第一轮
+        self.addCleanup(self.gate.set)
         self.state = pool_state.PoolState(self.store, "kiro-cli", FakePicker(self.store),
                                           root=self.root, clock=lambda: int(self.now),
                                           today="2026-11-25", notifier=self.notes.append)
@@ -624,9 +626,10 @@ class WaitForIdleTests(unittest.TestCase):
                               "overage": "disabled"}
 
         def fake_sleep(seconds):
-            # 真实睡一小段：让主线程先把 waiting 状态和等待期间的变化落盘，
-            # 也让轮询线程的每一轮发生在测试布置之后（假时钟只推进数字）。
-            time.sleep(0.05)
+            # 第一次先等测试布置完（gate.set），以后不再等；假时钟只推进数字。
+            if not self.slept:
+                self.gate.wait(5)
+            time.sleep(0)
             self.now += seconds
             self.slept.append((self.now, seconds))
 
@@ -642,6 +645,7 @@ class WaitForIdleTests(unittest.TestCase):
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         self.assertEqual(self.reads, 1)
+        self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "switched":
                 break
@@ -669,6 +673,7 @@ class WaitForIdleTests(unittest.TestCase):
         self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
         self.assertEqual(self.auto._waiting_slot,
                          pool_state.slot_key("a@example.com", EU))
+        self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "switched":
                 break
@@ -680,6 +685,7 @@ class WaitForIdleTests(unittest.TestCase):
         self.build(idle_at=1180)
         self.auto.check_once()
         settings.save({"auto_switch": False}, self.root)
+        self.gate.set()
         for _ in range(100):
             if not self.auto.waiting:
                 break
@@ -703,6 +709,7 @@ class WaitForIdleTests(unittest.TestCase):
         self.assertTrue(ok, msg)
         self.pct[("a@example.com", EU)] = 10.0
         self.reads = 0
+        self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "ok":
                 break
@@ -724,6 +731,7 @@ class WaitForIdleTests(unittest.TestCase):
                                  "percentage": 20, "resets": "2027-01-01",
                                  "overage": "disabled"}
         pool_state.save(data, self.root)
+        self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "ok":
                 break
@@ -745,6 +753,7 @@ class WaitForIdleTests(unittest.TestCase):
                                  "percentage": 96, "resets": "2026-12-01",
                                  "overage": "disabled"}
         pool_state.save(data, self.root)
+        self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "ok":
                 break
@@ -762,6 +771,7 @@ class WaitForIdleTests(unittest.TestCase):
         data = pool_state.load(self.root)
         data["readings"] = {}
         pool_state.save(data, self.root)
+        self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "switched":
                 break
