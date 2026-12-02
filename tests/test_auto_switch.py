@@ -745,6 +745,23 @@ class WaitForIdleTests(unittest.TestCase):
         self.assertEqual(pool_state.load(self.root)["status"], "switched")
         self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
 
+    def test_notices_push_the_bell_before_feishu(self):
+        # 直接切换路径（不走等待线程）：「已切换」提醒和 99% 的额度提醒
+        # 都是铃铛先推（失败退回假 notifier），飞书最后发
+        self.build(idle_at=1000)
+        order = []
+        self.auto.pusher = lambda *a: order.append("bell") or (False, "no gateway")
+        self.auto.state.pusher = lambda *a: order.append("bell") or (False, "no gateway")
+        self.auto.state.feishu_sender = \
+            lambda *a: order.append("feishu") or (True, "")
+        settings.save({"feishu": {
+            "webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/test-hook-token-01",
+            "secret": ""}}, self.root)
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        # 一条「已切换」+ 一条 99% 额度提醒，各自成对：bell 在前、feishu 在后
+        self.assertEqual(order, ["bell", "feishu", "bell", "feishu"], order)
+
 
 class AutoBusy(unittest.TestCase):
     """server.auto_busy：终端和 Kiro Crew 都空着才能切；读不到 Crew 的运行状态也不切。"""
