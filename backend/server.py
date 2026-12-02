@@ -23,6 +23,7 @@ import crew_account
 import diagnose
 import export_import
 import feishu
+import i18n
 import login_flow
 import login_settings
 import pool_credits
@@ -146,6 +147,7 @@ def settings_view():
     return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
             "order": list(cfg["order"]), "skip": list(cfg["skip"]),
             "busy_override": cfg["busy_override"], "update_check": cfg["update_check"],
+            "language": cfg["language"], "ui_lang": cfg["ui_lang"],
             "feishu": {"set": bool(webhook),
                        "tail": webhook[-4:] if webhook else "",
                        "signed": bool(feishu.get("secret"))}}
@@ -391,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                         sid = part[3:]
             session = login_flow_instance().poll(sid)
             if session is None:
-                return self._json(404, {"ok": False, "msg": "没有这个登录流程"})
+                return self._json(404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")})
             return self._json(200, {"ok": True, "session": session})
         return self._json(404, {"error": "not found"})
 
@@ -407,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg, saved = store().save_current()
                 return self._json(200, {"ok": ok, "msg": msg, "name": saved})
             if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": "账号名只能用字母、数字、点、减号、下划线，最长40字符"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.bad_account_name")})
             # 给了名字是「更新备份」：只能用同一个账号的当前登录去更新
             ok, msg = store().update_backup(name)
             return self._json(200, {"ok": ok, "msg": msg, "name": name if ok else ""})
@@ -415,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
         if self._route() == "/api/profile":
             arn = str(data.get("arn", "") or "").strip()
             if not profile_picker.ARN_RE.match(arn):
-                return self._json(400, {"ok": False, "msg": "不认识这个区域"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.unknown_region")})
             state = running_state()
             if state.get("busy"):
                 return self._json(409, busy_reply(state))
@@ -425,11 +427,11 @@ class Handler(BaseHTTPRequestHandler):
         if self._route() == "/api/login/start":
             mode = str(data.get("mode", "") or "add").strip() or "add"
             if mode not in login_flow.MODES:
-                return self._json(400, {"ok": False, "msg": "不认识的模式"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.unknown_mode")})
             raw_region = str(data.get("region", "") or "").strip()
             region = regions.normalize(raw_region)
             if raw_region and not region:
-                return self._json(400, {"ok": False, "msg": "区域名不像区域，例如 us-east-1"})
+                return self._json(400, {"ok": False, "msg": i18n.t("region.bad_shape")})
             # 登录新账号在单独的 HOME 里做，不影响正在跑的任务，所以不做运行检查
             typed = ""
             if mode == "add":
@@ -457,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 login_settings.forget()
             except OSError:
-                return self._json(500, {"ok": False, "msg": "没能清除"})
+                return self._json(500, {"ok": False, "msg": i18n.t("route.clear_failed")})
             return self._json(200, {"ok": True})
 
         if self._route() == "/api/login/open-private":
@@ -465,11 +467,11 @@ class Handler(BaseHTTPRequestHandler):
             sid = str(data.get("id", "")).strip()
             url = login_flow_instance().waiting_url(sid)
             if url is None:
-                return self._json(404, {"ok": False, "msg": "没有这个登录流程"})
+                return self._json(404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")})
             if not url:
-                return self._json(400, {"ok": False, "msg": "还没拿到登录链接"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.no_login_link_yet")})
             if not login_flow_instance().can_open_private(sid):
-                return self._json(400, {"ok": False, "msg": "只有还在等确认的登录才能用无痕窗口打开"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.incognito_only_when_waiting")})
             ok, msg, window = private_browser.open_private(url)
             if ok:
                 login_flow_instance().remember_private_window(sid, window)
@@ -479,12 +481,12 @@ class Handler(BaseHTTPRequestHandler):
             sid = str(data.get("id", "")).strip()
             session = login_flow_instance().cancel(sid)
             if session is None:
-                return self._json(404, {"ok": False, "msg": "没有这个登录流程"})
+                return self._json(404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")})
             return self._json(200, {"ok": True, "session": session})
 
         if self._route() == "/api/use":
             if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             state = running_state()
             if state.get("busy"):
                 return self._json(409, busy_reply(state))
@@ -497,16 +499,16 @@ class Handler(BaseHTTPRequestHandler):
         if self._route() == "/api/use-slot":
             arn = str(data.get("arn", "") or "").strip()
             if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             if not profile_picker.ARN_RE.match(arn):
-                return self._json(400, {"ok": False, "msg": "不认识这个区域"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.unknown_region")})
             source = pool_state_instance()
             slot = next((s for s in source.pool()
                          if s["name"] == name and s["arn"] == arn), None)
             if slot is None:
-                return self._json(400, {"ok": False, "msg": "这一格不在账号池里"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.slot_not_in_pool")})
             if slot["email"].lower() in expired_login_emails():
-                return self._json(400, {"ok": False, "msg": "这个号登录过期了，先重新登录"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.login_expired")})
             state = running_state()
             if state.get("busy"):
                 return self._json(409, busy_reply(state))
@@ -521,33 +523,36 @@ class Handler(BaseHTTPRequestHandler):
 
         if self._route() == "/api/pool/refresh":
             if not pool_instance().refresh_in_background():
-                return self._json(200, {"ok": True, "msg": "正在刷新，请稍等"})
-            return self._json(200, {"ok": True, "msg": "开始刷新每个账号、每个区域的额度，十几秒就好"})
+                return self._json(200, {"ok": True, "msg": i18n.t("route.pool_refreshing")})
+            return self._json(200, {"ok": True, "msg": i18n.t("route.pool_refresh_started")})
 
         if self._route() == "/api/auto-switch":
             on = data.get("enabled")
             if not isinstance(on, bool):
-                return self._json(400, {"ok": False, "msg": "enabled 要是 true 或 false"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.enabled_not_bool")})
             auto_instance().set_enabled(on)
             if on:
                 _check_in_background()          # 打开就先查一次，不用等 10 分钟
-            return self._json(200, {"ok": True, "msg": "已打开自动切换" if on else "已关掉自动切换",
+            return self._json(200, {"ok": True, "msg": i18n.t("route.auto_switch_on") if on else i18n.t("route.auto_switch_off"),
                                     "state": pool_view()})
 
         if self._route() == "/api/auto-switch/check":
             if auto_instance().lock.locked():
                 return self._json(200, {"ok": True, "msg": auto_switch.CHECK_IN_PROGRESS})
             _check_in_background(force=True)
-            return self._json(200, {"ok": True, "msg": "开始检查，几秒就好"})
+            return self._json(200, {"ok": True, "msg": i18n.t("route.check_started")})
 
         if self._route() == "/api/settings":
-            # 只接受这四项；任何一项不合格就整份不保存
+            # 只接受这几项；任何一项不合格就整份不保存
             accepted, bad = settings.validate(data)
             if bad:
                 return self._json(400, {"ok": False, "msg": bad})
             if accepted:
                 settings.save(accepted, pool_state_instance().root)
-            return self._json(200, {"ok": True, "msg": "已保存", "settings": settings_view()})
+                if "ui_lang" in accepted:
+                    i18n.set_ui_lang(accepted["ui_lang"])
+            return self._json(200, {"ok": True, "msg": i18n.t("route.settings_saved"),
+                                    "settings": settings_view()})
 
         if self._route() == "/api/settings/feishu":
             webhook = str(data.get("webhook", "") or "").strip()
@@ -561,23 +566,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "msg": bad})
             settings.save({"feishu": {"webhook": webhook, "secret": secret}},
                           pool_state_instance().root)
-            return self._json(200, {"ok": True, "msg": "已保存飞书地址",
+            return self._json(200, {"ok": True, "msg": i18n.t("route.feishu_saved"),
                                     "settings": settings_view()})
 
         if self._route() == "/api/settings/feishu/test":
             feishu_cfg = settings.load(pool_state_instance().root).get("feishu") or {}
             webhook = feishu_cfg.get("webhook") or ""
             if not webhook:
-                return self._json(400, {"ok": False, "msg": "还没有填飞书地址"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.feishu_not_set")})
             ok, why = feishu.send("ShiftKey 测试消息", webhook,
                                   feishu_cfg.get("secret") or None)
             return self._json(200, {"ok": ok,
-                                    "msg": "已发出测试消息" if ok
+                                    "msg": i18n.t("route.feishu_test_sent") if ok
                                     else "飞书提醒没发出去（" + why + "）"})
 
         if self._route() == "/api/settings/feishu/clear":
             settings.save({"feishu": {}}, pool_state_instance().root)
-            return self._json(200, {"ok": True, "msg": "已清除飞书地址",
+            return self._json(200, {"ok": True, "msg": i18n.t("route.feishu_cleared"),
                                     "settings": settings_view()})
 
         if self._route() == "/api/update/check":
@@ -587,20 +592,20 @@ class Handler(BaseHTTPRequestHandler):
         if self._route() == "/api/rename":
             new_name = str(data.get("new_name", "")).strip()
             if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             ok, msg = store().rename_account(name, new_name)
             return self._json(200 if ok else 400, {"ok": ok, "msg": msg})
 
         if self._route() == "/api/remove":
             if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": "账号名不合法"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             ok, msg = store().remove_account(name)
             return self._json(200, {"ok": ok, "msg": msg})
 
         if self._route() == "/api/export":
             password = str(data.get("password", "") or "")
             if not password:
-                return self._json(400, {"ok": False, "msg": "请先输入密码"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.password_required")})
             try:
                 path, size = export_import.ExportImport(store()).export_to_file(password)
             except export_import.ExportError as e:
@@ -616,7 +621,7 @@ class Handler(BaseHTTPRequestHandler):
             file_b64 = str(data.get("file_b64", "") or "")
             file_name = str(data.get("file_name", "") or "")
             if not password:
-                return self._json(400, {"ok": False, "msg": "请先输入密码"})
+                return self._json(400, {"ok": False, "msg": i18n.t("route.password_required")})
             if file_b64:
                 try:
                     blob = base64.b64decode(file_b64, validate=True)

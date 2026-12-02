@@ -32,11 +32,16 @@ def _path(root=None):
 def defaults():
     """返回所有设置项的默认值。"""
     return {"auto_switch": False, "threshold": 95, "order": [], "skip": [],
-            "busy_override": False, "feishu": {}, "update_check": True}
+            "busy_override": False, "feishu": {}, "update_check": True,
+            "language": "auto", "ui_lang": "zh"}
 
 
 def _is_bool(value):
     return isinstance(value, bool)
+
+
+def _is_lang(value):
+    return isinstance(value, str) and value in ("zh", "en")
 
 
 def _is_threshold(value):
@@ -66,6 +71,8 @@ _VALIDATORS = {
     "busy_override": _is_bool,
     "feishu": _is_feishu,
     "update_check": _is_bool,
+    "language": lambda v: isinstance(v, str) and v in ("auto", "zh", "en"),
+    "ui_lang": _is_lang,
 }
 
 
@@ -98,18 +105,17 @@ def save(updates, root=None):
 def validate(updates):
     """检查 POST /api/settings 的输入。返回 (合法的字段 dict, 第一个错误说明)。
 
-    只认 threshold、order、skip、busy_override、update_check 几项；错误说明写清是哪一项。
-    """
+    只认 threshold、order、skip、busy_override、update_check、language、ui_lang
+    几项；错误说明写清是哪一项。"""
+    import i18n
     rules = (
-        ("threshold", _is_threshold, "threshold 要是 10 到 99 的整数"),
-        ("order", _is_key_list,
-         "order 要是「邮箱|arn:aws:...」的列表，最多 " + str(MAX_KEYS) + " 个，每个不超过 "
-         + str(MAX_KEY_LEN) + " 个字符"),
-        ("skip", _is_key_list,
-         "skip 要是「邮箱|arn:aws:...」的列表，最多 " + str(MAX_KEYS) + " 个，每个不超过 "
-         + str(MAX_KEY_LEN) + " 个字符"),
-        ("busy_override", _is_bool, "busy_override 要是 true 或 false"),
-        ("update_check", _is_bool, "update_check 要是 true 或 false"),
+        ("threshold", _is_threshold, i18n.t("settings.threshold_range")),
+        ("order", _is_key_list, i18n.t("settings.order_rule")),
+        ("skip", _is_key_list, i18n.t("settings.skip_rule")),
+        ("busy_override", _is_bool, i18n.t("settings.busy_override_rule")),
+        ("update_check", _is_bool, i18n.t("settings.update_check_rule")),
+        ("language", _VALIDATORS["language"], i18n.t("settings.language_rule")),
+        ("ui_lang", _is_lang, i18n.t("settings.ui_lang_rule")),
     )
     out = {}
     for key, check, msg in rules:
