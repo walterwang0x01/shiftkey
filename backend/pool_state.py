@@ -23,6 +23,7 @@ import time
 import notify_push
 import settings
 import usage_history
+import feishu as feishu_mod
 
 THRESHOLD = 95.0
 LOG_KEEP = 50
@@ -238,7 +239,7 @@ SWITCH_BUSY = "正在更新额度或正在切换，请几秒后再试"
 
 class PoolState:
     def __init__(self, store, cli_path, picker, root=None, clock=time.time,
-                 today=None, notifier=None, pusher=None):
+                 today=None, notifier=None, pusher=None, feishu_sender=None):
         self.store = store
         self.cli_path = cli_path
         self.picker = picker
@@ -250,6 +251,8 @@ class PoolState:
         self.notifier = notifier if notifier is not None else notify
         # 同上：默认的推送函数也在构造时再取，测试才好整条换掉。
         self.pusher = pusher if pusher is not None else notify_push.push
+        # 飞书发送函数：None 表示用 feishu.send（测试替换模块属性就能拦住）。
+        self.feishu_sender = feishu_sender
         self.lock = threading.Lock()
 
     def _log(self, data, text):
@@ -412,9 +415,13 @@ class PoolState:
             save(data, self.root)
 
     def _notify_alerts(self, alerts):
-        """每条提醒先推送；推不出去的那些合并成一条 osascript，并记进最近记录。"""
+        """每条提醒先推送；推不出去的那些合并成一条系统通知，并记进最近记录。
+
+        填了飞书地址就每条也发一份到飞书（都在锁外）。"""
         if not alerts:
             return
+        for alert in alerts:
+            self._feishu(alert["text"])
         failed, reasons = [], []
         for alert in alerts:
             ok, why = self._push(alert["key"], "额度提醒：" + alert["text"])
@@ -429,6 +436,28 @@ class PoolState:
         else:
             self.notifier(f"额度提醒（{len(texts)} 条）：" + "；".join(texts))
         self._log_push_failures(failed, reasons)
+
+    def _feishu(self, text):
+        """把一条提醒发到飞书群（填了地址才发）。
+
+        文本开头固定带 ShiftKey，机器人设了关键词时可以用它。失败记进最近记录，
+        原因里不带地址；飞书发失败不影响铃铛推送。"""
+        feishu_cfg = settings.load(self.root).get("feishu") or {}
+        webhook = feishu_cfg.get("webhook") or ""
+        if not webhook:
+            return
+        sender = self.feishu_sender or feishu_mod.send
+        try:
+            ok, why = sender("ShiftKey 额度提醒\n" + text, webhook,
+                             feishu_cfg.get("secret") or None)
+        except Exception:
+            ok, why = False, "发送出错"
+        if ok:
+            return
+        with self.lock:
+            data = load(self.root)
+            self._log(data, f"飞书提醒没发出去（{why or '未知原因'}）")
+            save(data, self.root)
 
     def view(self):
         """给页面看：每一格的额度、下一格和最近的提醒记录。

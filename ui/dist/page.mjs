@@ -21,6 +21,8 @@ function Page() {
   const [poolView, setPoolView] = useState(null);
   const [cfg, setCfg] = useState(null);
   const [thresholdDraft, setThresholdDraft] = useState("");
+  const [feishuWebhook, setFeishuWebhook] = useState("");
+  const [feishuSecret, setFeishuSecret] = useState("");
   const [regionList, setRegionList] = useState({ regions: [], current: "" });
   const [modal, setModal] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -187,6 +189,23 @@ function Page() {
   const resetOrder = () => saveSettings({ order: [], skip: [] }, "已恢复默认顺序");
   const toggleBusyOverride = () => saveSettings(
     { busy_override: !((cfg && cfg.busy_override) || false) }, "已保存");
+  const saveFeishu = () => api("/settings/feishu",
+    { webhook: feishuWebhook, secret: feishuSecret }).then((r) => {
+      flash(r.msg || "操作失败", !!r.ok);
+      if (r.settings) setCfg(r.settings);
+      if (r.ok) { setFeishuWebhook(""); setFeishuSecret(""); }
+      return r;
+    });
+  const testFeishu = () => api("/settings/feishu/test", {}).then((r) => {
+    flash(r.msg || "操作失败", !!r.ok);
+    return r;
+  });
+  const clearFeishu = () => api("/settings/feishu/clear", {}).then((r) => {
+    flash(r.msg || "操作失败", !!r.ok);
+    if (r.settings) setCfg(r.settings);
+    return r;
+  });
+  const feishuSet = !!(cfg && cfg.feishu && cfg.feishu.set);
   const refreshPool = () => api("/pool/refresh", {}).then((r) => {
     flash(r.msg || (r.ok ? "开始刷新" : "刷新失败"), !!r.ok);
     setTimeout(reloadPoolView, 800);
@@ -287,6 +306,30 @@ function Page() {
         h("div", { className: "kf-fine" },
           "每 10 分钟读一次额度。某一格到 " + String((poolView && poolView.threshold) || 95)
           + "%、用完或开始超额时，在 Kiro Crew 右上角的铃铛里提醒你；推送不出去时改用系统通知。"),
+        h("div", { className: "kf-feishu", "data-testid": "feishu-block" },
+          feishuSet
+            ? h("div", { className: "kf-fine", "data-testid": "feishu-state" },
+                "已设置，地址末 4 位 " + String((cfg && cfg.feishu && cfg.feishu.tail) || "")
+                + "，" + (cfg.feishu.signed ? "带签名" : "不带签名"))
+            : h("div", { className: "kf-fields", "data-testid": "feishu-form" },
+                h("input", { className: "kf-input", type: "url",
+                  placeholder: "https://open.feishu.cn/open-apis/bot/v2/hook/…",
+                  value: feishuWebhook, "data-testid": "feishu-webhook",
+                  onChange: (e) => setFeishuWebhook(e.target.value) }),
+                h("input", { className: "kf-input", type: "password",
+                  placeholder: "签名密钥（可不填）",
+                  value: feishuSecret, "data-testid": "feishu-secret",
+                  onChange: (e) => setFeishuSecret(e.target.value) }),
+                h(Btn, { onClick: saveFeishu, "data-testid": "feishu-save" }, "保存")),
+          h("div", { className: "kf-actions", style: { marginTop: "6px" } },
+            feishuSet
+              ? [h(Btn, { key: "test", onClick: testFeishu, "data-testid": "feishu-test" },
+                  "发一条测试消息"),
+                 h(Btn, { key: "clear", onClick: clearFeishu, "data-testid": "feishu-clear" },
+                   "清除")]
+              : null),
+          h("div", { className: "kf-fine" },
+            "把飞书群机器人的地址填进来，提醒会同时发到群里。地址就是钥匙，谁拿到都能往你的群里发消息。机器人设了关键词的话，关键词用 ShiftKey。")),
         poolView && poolView.log && poolView.log.length
           ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
               poolView.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))

@@ -22,6 +22,7 @@ import auto_switch
 import crew_account
 import diagnose
 import export_import
+import feishu
 import login_flow
 import login_settings
 import pool_credits
@@ -544,6 +545,37 @@ class Handler(BaseHTTPRequestHandler):
             if accepted:
                 settings.save(accepted, pool_state_instance().root)
             return self._json(200, {"ok": True, "msg": "已保存", "settings": settings_view()})
+
+        if self._route() == "/api/settings/feishu":
+            webhook = str(data.get("webhook", "") or "").strip()
+            secret = data.get("secret")
+            secret = secret if isinstance(secret, str) else ""
+            bad = feishu.validate_webhook(webhook)
+            if bad:
+                return self._json(400, {"ok": False, "msg": bad})
+            bad = feishu.validate_secret(secret)
+            if bad:
+                return self._json(400, {"ok": False, "msg": bad})
+            settings.save({"feishu": {"webhook": webhook, "secret": secret}},
+                          pool_state_instance().root)
+            return self._json(200, {"ok": True, "msg": "已保存飞书地址",
+                                    "settings": settings_view()})
+
+        if self._route() == "/api/settings/feishu/test":
+            feishu_cfg = settings.load(pool_state_instance().root).get("feishu") or {}
+            webhook = feishu_cfg.get("webhook") or ""
+            if not webhook:
+                return self._json(400, {"ok": False, "msg": "还没有填飞书地址"})
+            ok, why = feishu.send("ShiftKey 测试消息", webhook,
+                                  feishu_cfg.get("secret") or None)
+            return self._json(200, {"ok": ok,
+                                    "msg": "已发出测试消息" if ok
+                                    else "飞书提醒没发出去（" + why + "）"})
+
+        if self._route() == "/api/settings/feishu/clear":
+            settings.save({"feishu": {}}, pool_state_instance().root)
+            return self._json(200, {"ok": True, "msg": "已清除飞书地址",
+                                    "settings": settings_view()})
 
         if self._route() == "/api/rename":
             new_name = str(data.get("new_name", "")).strip()
