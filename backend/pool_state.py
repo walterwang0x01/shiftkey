@@ -417,25 +417,25 @@ class PoolState:
     def _notify_alerts(self, alerts):
         """每条提醒先推送；推不出去的那些合并成一条系统通知，并记进最近记录。
 
-        填了飞书地址就每条也发一份到飞书（都在锁外）。"""
+        铃铛全部推完之后，填了飞书地址就每条也发一份到飞书（都在锁外）；
+        飞书一条最多等 10 秒，不能让它挡在铃铛前面。"""
         if not alerts:
             return
-        for alert in alerts:
-            self._feishu(alert["text"])
         failed, reasons = [], []
         for alert in alerts:
             ok, why = self._push(alert["key"], "额度提醒：" + alert["text"])
             if not ok:
                 failed.append(alert)
                 reasons.append(why)
-        if not failed:
-            return
-        texts = [alert["text"] for alert in failed]
-        if len(texts) == 1:
-            self.notifier("额度提醒：" + texts[0])
-        else:
-            self.notifier(f"额度提醒（{len(texts)} 条）：" + "；".join(texts))
-        self._log_push_failures(failed, reasons)
+        if failed:
+            texts = [alert["text"] for alert in failed]
+            if len(texts) == 1:
+                self.notifier("额度提醒：" + texts[0])
+            else:
+                self.notifier(f"额度提醒（{len(texts)} 条）：" + "；".join(texts))
+            self._log_push_failures(failed, reasons)
+        for alert in alerts:
+            self._feishu(alert["text"])
 
     def _feishu(self, text):
         """把一条提醒发到飞书群（填了地址才发）。

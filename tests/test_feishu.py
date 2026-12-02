@@ -344,6 +344,27 @@ class ReminderIntegrationTests(unittest.TestCase):
         # 铃铛提醒照常走（推送失败退回假 notifier）
         self.assertTrue(self.notes, self.notes)
 
+    def test_bell_pushes_run_before_feishu(self):
+        # 铃铛全部推完（含失败退回）之后才发飞书；飞书一条最多等 10 秒，不能挡在前面
+        self.set_feishu()
+        order = []
+
+        def pusher(title, body, key, url):
+            order.append("bell")
+            return False, "no gateway"
+
+        def sender(text, webhook, secret):
+            order.append("feishu")
+            return True, ""
+        self.state.pusher = pusher
+        self.state.feishu_sender = sender
+        self.state.record_pool([{"email": "a@example.com", "profiles": [US],
+                                 "readings": {US: {"used": 96, "limit": 100, "remaining": 4,
+                                                   "percentage": 96, "resets": "2026-12-01",
+                                                   "plan": "", "overage": "disabled"}},
+                                 "errors": {}}])
+        self.assertEqual(order, ["bell", "feishu"], order)
+
 
 class EndpointTests(_support.ServerCase):
     """/api/settings/feishu：保存、测试、清除、脱敏。全程假 sender。"""
