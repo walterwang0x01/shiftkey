@@ -200,17 +200,17 @@ class SendTests(unittest.TestCase):
         self.assertEqual(self.requests, [])
 
     def test_default_open_passes_timeout_by_keyword(self):
-        # 不传 opener 时走真的 urllib.request.OpenerDirector.open：
-        # 超时必须是关键字参数，10 不能被当成请求 body（urlopen 的第二个位置参数是 data）。
+        # 不传 opener 时走真的 urllib.request.urlopen（feishu._default_open 里调用的那个）：
+        # 超时必须是关键字参数，10 不能被当成 data（urlopen 的第二个位置参数是 data）。
         calls = []
 
-        def fake_open(opener_self, fullurl, data=None, timeout=None):
-            calls.append({"method": fullurl.get_method(),
-                          "body": fullurl.data,
+        def fake_urlopen(url, data=None, timeout=None, **kw):
+            calls.append({"method": url.get_method(),
+                          "body": url.data,
                           "data": data, "timeout": timeout})
             return self.resp(200, {"code": 0})
 
-        with mock.patch.object(urllib.request.OpenerDirector, "open", fake_open):
+        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
             ok, why = feishu.send("ShiftKey 额度提醒\n正文", HOOK, None)
         self.assertTrue(ok, why)
         self.assertEqual(len(calls), 1)
