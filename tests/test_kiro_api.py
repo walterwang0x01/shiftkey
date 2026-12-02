@@ -72,7 +72,7 @@ class RefreshTests(unittest.TestCase):
                 kiro_api.refresh("us-east-1", "C", "S", "R",
                                  post=FakePost((status, {"error": "invalid_grant"})))
             self.assertEqual(ctx.exception.kind, "auth")
-            self.assertEqual(ctx.exception.msg, kiro_api.RELOGIN)
+            self.assertEqual(ctx.exception.msg, kiro_api.relogin_msg())
 
     def test_refresh_and_usage_requests_identify_as_shiftkey(self):
         post = FakePost((200, {"accessToken": "NEW", "expiresIn": 3600}),

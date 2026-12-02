@@ -107,7 +107,7 @@ class FakeApi:
     def list_profiles(self, access, region):
         self.calls.append(("list", access, region))
         if access in self.reject:
-            raise kiro_api.ApiError("auth", kiro_api.RELOGIN)
+            raise kiro_api.ApiError("auth", kiro_api.relogin_msg())
         email = self.who[access]
         if (email, region) in self.fail_list:
             raise self.fail_list[(email, region)]
@@ -117,7 +117,7 @@ class FakeApi:
     def get_usage(self, access, arn):
         self.calls.append(("usage", access, arn))
         if access in self.reject:
-            raise kiro_api.ApiError("auth", kiro_api.RELOGIN)
+            raise kiro_api.ApiError("auth", kiro_api.relogin_msg())
         email = self.who[access]
         if (email, arn) in self.fail_usage:
             raise self.fail_usage[(email, arn)]
@@ -235,16 +235,16 @@ class ReadTests(PoolCase):
 
     def test_relogin_needed_marks_its_cells_and_keeps_old_readings(self):
         self.seed(B, US_ARN, 40.0, NOW - 7200)
-        self.api.refresh_fail["B-REFRESH"] = kiro_api.ApiError("auth", kiro_api.RELOGIN)
+        self.api.refresh_fail["B-REFRESH"] = kiro_api.ApiError("auth", kiro_api.relogin_msg())
         self.pool.refresh_all()
         self.assertEqual(self.reading(B, US_ARN)["seen_at"], NOW - 7200)
-        self.assertEqual(self.error(B, US_ARN), kiro_api.RELOGIN)
+        self.assertEqual(self.error(B, US_ARN), kiro_api.relogin_msg())
         self.assertEqual(self.error_kind(B, US_ARN), "auth")
         self.assertIsNotNone(self.reading(A, EU_ARN))
         self.assertEqual(self.error(A, EU_ARN), "")
 
     def test_success_clears_the_old_error(self):
-        self.api.refresh_fail["B-REFRESH"] = kiro_api.ApiError("auth", kiro_api.RELOGIN)
+        self.api.refresh_fail["B-REFRESH"] = kiro_api.ApiError("auth", kiro_api.relogin_msg())
         self.pool.refresh_all()
         self.assertTrue(self.error(B, US_ARN))
         del self.api.refresh_fail["B-REFRESH"]
@@ -256,7 +256,7 @@ class ReadTests(PoolCase):
         data = self.data()
         data["profiles"][B] = [US_ARN, EU_ARN]
         pool_state.save(data, self.tmp)
-        self.api.fail_list[(B, "eu-central-1")] = kiro_api.ApiError("network", kiro_api.OFFLINE)
+        self.api.fail_list[(B, "eu-central-1")] = kiro_api.ApiError("network", kiro_api.offline_msg())
         self.pool.refresh_all()
         self.assertEqual(self.data()["profiles"][B], [US_ARN, EU_ARN])
         self.assertIsNotNone(self.reading(B, EU_ARN))
@@ -266,12 +266,12 @@ class ReadTests(PoolCase):
         data["profiles"][B] = [US_ARN, EU_ARN]
         pool_state.save(data, self.tmp)
         for region in kiro_api.REGIONS:
-            self.api.fail_list[(B, region)] = kiro_api.ApiError("network", kiro_api.OFFLINE)
+            self.api.fail_list[(B, region)] = kiro_api.ApiError("network", kiro_api.offline_msg())
         self.pool.refresh_all()
         self.assertEqual(self.data()["profiles"][B], [US_ARN, EU_ARN])
-        self.assertEqual(self.error(B, US_ARN), kiro_api.OFFLINE)
+        self.assertEqual(self.error(B, US_ARN), kiro_api.offline_msg())
         self.assertEqual(self.error_kind(B, US_ARN), "network")
-        self.assertEqual(self.error(B, EU_ARN), kiro_api.OFFLINE)
+        self.assertEqual(self.error(B, EU_ARN), kiro_api.offline_msg())
 
     def test_early_rejected_token_is_replaced_once(self):
         self.api.reject.add("LIVE-ACCESS")
@@ -288,7 +288,7 @@ class ReadTests(PoolCase):
 
     def test_other_errors_are_not_marked_no_kiro(self):
         for region in kiro_api.REGIONS:
-            self.api.fail_list[(B, region)] = kiro_api.ApiError("network", kiro_api.OFFLINE)
+            self.api.fail_list[(B, region)] = kiro_api.ApiError("network", kiro_api.offline_msg())
         self.pool.refresh_all()
         self.assertNotEqual(self.error_kind(B, US_ARN), "no_kiro")
 
@@ -312,7 +312,7 @@ class ReadTests(PoolCase):
         self.assertEqual(self.api.calls, [])
 
     def test_tokens_never_land_in_the_saved_state(self):
-        self.api.refresh_fail["B-REFRESH"] = kiro_api.ApiError("auth", kiro_api.RELOGIN)
+        self.api.refresh_fail["B-REFRESH"] = kiro_api.ApiError("auth", kiro_api.relogin_msg())
         self.pool.refresh_all()
         with open(os.path.join(self.tmp, "pool.json"), encoding="utf-8") as f:
             text = f.read()
@@ -355,8 +355,8 @@ class ReadCurrentTests(PoolCase):
         self.assertIn("另一个账号", why)
 
     def test_api_failure_says_why(self):
-        self.api.fail_usage[(A, EU_ARN)] = kiro_api.ApiError("network", kiro_api.OFFLINE)
-        self.assertEqual(self.pool.read_current(), (False, kiro_api.OFFLINE, None))
+        self.api.fail_usage[(A, EU_ARN)] = kiro_api.ApiError("network", kiro_api.offline_msg())
+        self.assertEqual(self.pool.read_current(), (False, kiro_api.offline_msg(), None))
 
     def test_not_signed_in_reads_nothing(self):
         self.store.cli_runner = _support.fake_cli("")
@@ -470,16 +470,16 @@ class EndpointTests(ServerCase):
         status, body = self.get("/api/credits")
         self.assertFalse(body["available"])
         self.assertIn("正在读", body["reason"])
-        self.seed(A, EU_ARN, error=kiro_api.RELOGIN)
+        self.seed(A, EU_ARN, error=kiro_api.relogin_msg())
         status, body = self.get("/api/credits")
-        self.assertEqual(body["reason"], kiro_api.RELOGIN)
+        self.assertEqual(body["reason"], kiro_api.relogin_msg())
 
     def test_old_reading_with_a_new_error_shows_both(self):
         self.seed(A, EU_ARN, {"used": 1.0, "limit": 2.0, "percentage": 50.0, "seen_at": NOW},
-                  error=kiro_api.OFFLINE)
+                  error=kiro_api.offline_msg())
         _, body = self.get("/api/credits")
         self.assertTrue(body["available"])
-        self.assertEqual(body["stale"], kiro_api.OFFLINE)
+        self.assertEqual(body["stale"], kiro_api.offline_msg())
 
     def test_refresh_button_starts_one_refresh(self):
         status, body = self.post("/api/pool/refresh", {})
@@ -498,12 +498,12 @@ class EndpointTests(ServerCase):
         self.assertEqual(self.pool.started, 0)
 
     def test_pool_view_has_refresh_state_and_cell_errors(self):
-        self.seed(A, EU_ARN, error=kiro_api.OFFLINE)
+        self.seed(A, EU_ARN, error=kiro_api.offline_msg())
         write_backup(self.root, "test.user", A, EU_ARN, token_text("a", "b", FRESH), devreg_text("c"))
         _, body = self.get("/api/pool")
         self.assertIs(body["pool_refreshing"], False)
         cell = next(s for s in body["slots"] if s["arn"] == EU_ARN)
-        self.assertEqual(cell["error"]["text"], kiro_api.OFFLINE)
+        self.assertEqual(cell["error"]["text"], kiro_api.offline_msg())
 
     def test_pool_view_includes_structured_prediction(self):
         now = int(time.time())

@@ -265,7 +265,7 @@ class PoolCredits:
     def _access(self, creds, force=False):
         tok = creds.token
         if not tok.get("access_token") and not tok.get("refresh_token"):
-            raise kiro_api.ApiError("auth", i18n.t("pool_credits.no_token", next=kiro_api.RELOGIN))
+            raise kiro_api.ApiError("auth", i18n.t("pool_credits.no_token", next=kiro_api.relogin_msg()))
         now = self.clock()
         key = _digest(tok.get("refresh_token"))
         if not force:
