@@ -95,6 +95,7 @@ class AutoSwitch:
         self.thread = None
         self._wait_lock = threading.Lock()
         self.waiting = False
+        self._waiting_slot = None       # 进入等待时的当前格（邮箱|ARN）
 
     # ---------- 状态 ----------
     def _set(self, data, status, detail=""):
@@ -206,14 +207,20 @@ class AutoSwitch:
                              f"已用 {reading['percentage']}%，自动切换没打开，没有切")
         why = self._busy_reason(cfg)
         if why:
+            self._mark_waiting_slot(email, arn)
             self._start_wait()
             return self._set(data, "waiting", "额度快用完了，但" + why)
         return self._switch_next(data, notices, cfg, threshold)
+
+    def _mark_waiting_slot(self, email, arn):
+        """记下进入等待时的当前格。轮询只切这一格；用户手动换过格就不切。"""
+        self._waiting_slot = pool_state.slot_key(email, arn)
 
     def _switch_next(self, data, notices, cfg, threshold):
         """从当前格往后挑下一格并切过去；新的这格也到线就接着往下找。"""
         email, arn = self.state._current()
         start = pool_state.slot_key(email, arn)
+        self._mark_waiting_slot(email, arn)
         self._cache_profiles(data, email)
         tried = {start}
         today = self.today() if callable(self.today) else self.today
@@ -285,6 +292,24 @@ class AutoSwitch:
                         data = pool_state.load(self.root)
                         if data["status"] != "waiting":
                             return
+                        # 等待期间用户可能手动换了格、月初重置了额度、或调高了切换线。
+                        # 只用 pool.json 里已有的读数判断，不重新读额度。
+                        email, arn = self.state._current()
+                        cur = pool_state.slot_key(email, arn) if email else ""
+                        if cur != self._waiting_slot:
+                            self._set(data, "ok", "当前这格已经换了，这次不切")
+                            pool_state.save(data, self.root)
+                            return
+                        reading = data["readings"].get(cur)
+                        if isinstance(reading, dict):
+                            try:
+                                pct = float(reading.get("percentage"))
+                            except (TypeError, ValueError):
+                                pct = None
+                            if pct is not None and pct < cfg["threshold"]:
+                                self._set(data, "ok", f"已用 {reading['percentage']}%，不用切")
+                                pool_state.save(data, self.root)
+                                return
                         self._switch_next(data, notices, cfg, cfg["threshold"])
                         alerts = self.state._alerts(data, cfg["threshold"])
                         pool_state.save(data, self.root)
