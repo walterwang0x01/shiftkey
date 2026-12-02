@@ -67,6 +67,11 @@ def sign(secret, timestamp):
     return base64.b64encode(hmac.new(key, b"", hashlib.sha256).digest()).decode("ascii")
 
 
+def _default_open(request, timeout):
+    """默认 opener：超时按关键字传（urlopen 的第二个位置参数是 data，不是 timeout）。"""
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
 def send(text, webhook, secret=None, clock=time.time, opener=None, timeout=TIMEOUT):
     """发一条飞书文本消息。返回 (成功, 失败原因)；原因里不含地址。
 
@@ -82,9 +87,9 @@ def send(text, webhook, secret=None, clock=time.time, opener=None, timeout=TIMEO
     request = urllib.request.Request(
         webhook, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         method="POST", headers=headers)
-    opener = opener or urllib.request.urlopen
+    opener = opener or _default_open
     try:
-        with opener(request, timeout) as resp:
+        with opener(request, timeout=timeout) as resp:
             status = getattr(resp, "status", None) or getattr(resp, "code", 0)
             body = resp.read() or b""
     except urllib.error.HTTPError as exc:

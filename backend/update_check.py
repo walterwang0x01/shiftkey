@@ -24,7 +24,11 @@ TIMEOUT = 10
 URL = "https://api.github.com/repos/walterwang0x01/shiftkey/tags?per_page=100"
 TAG_RE = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
-_open = urllib.request.urlopen     # 测试替换这个属性就不用联网
+def _open(request, timeout):
+    """默认 opener：超时按关键字传（urlopen 的第二个位置参数是 data，不是 timeout）。
+
+    测试替换这个模块属性就不用联网。"""
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def _path(root=None):
@@ -95,7 +99,7 @@ def fetch(version, opener=None, timeout=TIMEOUT):
                       "Accept": "application/vnd.github+json"})
     opener = opener or _open
     try:
-        with opener(request, timeout) as resp:
+        with opener(request, timeout=timeout) as resp:
             status = getattr(resp, "status", None) or getattr(resp, "code", 0)
             body = resp.read() or b""
     except urllib.error.HTTPError as exc:

@@ -93,6 +93,42 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(latest, "")
         self.assertIn("500", error)
 
+    def test_default_open_passes_timeout_by_keyword(self):
+        # 不传 opener 时走真的 urllib.request.OpenerDirector.open：
+        # 超时必须是关键字参数，GET 不能被 10 顶成 POST（urlopen 的第二个位置参数是 data）。
+        import urllib.request
+        calls = []
+
+        def fake_open(opener_self, fullurl, data=None, timeout=None):
+            calls.append({"method": fullurl.get_method(),
+                          "body": fullurl.data,
+                          "data": data, "timeout": timeout})
+            class R:
+                def __init__(self):
+                    self.status = 200
+                    self._body = json.dumps([{"name": "v1.1.0"}]).encode("utf-8")
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self, size=-1):
+                    return self._body
+            return R()
+
+        with mock.patch.object(urllib.request.OpenerDirector, "open", fake_open):
+            latest, error = update_check.fetch("1.1.0")
+        self.assertEqual(error, "")
+        self.assertEqual(latest, "v1.1.0")
+        self.assertEqual(len(calls), 1)
+        call = calls[0]
+        self.assertIsNone(call["data"])                       # 10 没有被当成 data
+        self.assertEqual(call["timeout"], 10)
+        self.assertEqual(call["method"], "GET")
+        self.assertIsNone(call["body"])                       # GET 没有请求体
+
 
 class CheckTests(unittest.TestCase):
     def setUp(self):
