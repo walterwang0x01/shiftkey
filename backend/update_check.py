@@ -23,12 +23,21 @@ MIN_GAP = 60          # 手动检查的间隔：一分钟内最多查一次
 TIMEOUT = 10
 URL = "https://api.github.com/repos/walterwang0x01/shiftkey/tags?per_page=100"
 TAG_RE = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+MAX_BODY = 1_000_000  # 回包上限：超过就当出错，不给解析
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """不跟随重定向：302 可能跳到 http 或别的网站。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
 
 def _open(request, timeout):
-    """默认 opener：超时按关键字传（urlopen 的第二个位置参数是 data，不是 timeout）。
+    """默认 opener：不跟随重定向，超时按关键字传（urlopen 的第二个位置参数是 data）。
 
     测试替换这个模块属性就不用联网。"""
-    return urllib.request.urlopen(request, timeout=timeout)
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
 
 
 def _path(root=None):
@@ -101,13 +110,15 @@ def fetch(version, opener=None, timeout=TIMEOUT):
     try:
         with opener(request, timeout=timeout) as resp:
             status = getattr(resp, "status", None) or getattr(resp, "code", 0)
-            body = resp.read() or b""
+            body = resp.read(MAX_BODY + 1) or b""
     except urllib.error.HTTPError as exc:
         return "", f"GitHub 返回 {exc.code}"
     except Exception:
         return "", "连不上 GitHub"
     if status != 200:
         return "", f"GitHub 返回 {status}"
+    if len(body) > MAX_BODY:
+        return "", "GitHub 回包太大"
     try:
         tags = json.loads(body or b"null")
     except ValueError:
@@ -132,7 +143,9 @@ def check(root=None, version=None, opener=None, clock=time.time, min_gap=MIN_GAP
         return view(root, current)
     data = load(root)
     now = int(clock())
-    if data["checked_at"] and now - data["checked_at"] < min_gap:
+    # checked_at 在未来说明系统时间被往回调过：当作已经过期，照常检查
+    if data["checked_at"] and 0 < data["checked_at"] <= now \
+            and now - data["checked_at"] < min_gap:
         return view(root, current)
     latest, error = fetch(current, opener)
     data = {"checked_at": now, "latest": latest, "error": error}
@@ -144,10 +157,14 @@ def check(root=None, version=None, opener=None, clock=time.time, min_gap=MIN_GAP
 
 
 def view(root=None, version=None):
-    """给页面看：当前版本、缓存的最新版本、有没有新的。不发请求。"""
+    """给页面看：当前版本、缓存的最新版本、有没有新的。不发请求。
+
+    latest 先过 parse_tag：不像 vX.Y.Z 的值不给页面（页面会把它拼进要复制的命令）。"""
     data = load(root)
     current = version if version is not None else current_version()
     latest = data["latest"]
+    if parse_tag(latest) is None:
+        latest = ""
     return {"current": current, "latest": latest,
             "newer": bool(latest) and not data["error"] and is_newer(latest, current),
             "checked_at": data["checked_at"], "error": data["error"]}

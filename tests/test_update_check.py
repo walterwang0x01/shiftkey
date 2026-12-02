@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import urllib.request
 from unittest import mock
 
 import _support  # noqa: F401  把 backend 加进 sys.path
@@ -48,7 +49,7 @@ class FetchTests(unittest.TestCase):
             def __exit__(self, *exc):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return self._body
 
         def _open(request, timeout=None):
@@ -94,15 +95,15 @@ class FetchTests(unittest.TestCase):
         self.assertIn("500", error)
 
     def test_default_open_passes_timeout_by_keyword(self):
-        # 不传 opener 时走真的 urllib.request.urlopen（update_check._open 里调用的那个）：
-        # 超时必须是关键字参数，GET 不能被 10 顶成 POST（urlopen 的第二个位置参数是 data）。
-        import urllib.request
+        # 不传 opener 时走 update_check._open：build_opener(_NoRedirect()).open。
+        # 超时必须是关键字参数，GET 不能被 10 顶成 POST（open 的第二个位置参数是 data）。
         calls = []
 
-        def fake_urlopen(url, data=None, timeout=None, **kw):
-            calls.append({"method": url.get_method(),
-                          "body": url.data,
+        def fake_open(opener_self, fullurl, data=None, timeout=None):
+            calls.append({"method": fullurl.get_method(),
+                          "body": fullurl.data,
                           "data": data, "timeout": timeout})
+
             class R:
                 def __init__(self):
                     self.status = 200
@@ -118,7 +119,7 @@ class FetchTests(unittest.TestCase):
                     return self._body
             return R()
 
-        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
+        with mock.patch.object(urllib.request.OpenerDirector, "open", fake_open):
             latest, error = update_check.fetch("1.1.0")
         self.assertEqual(error, "")
         self.assertEqual(latest, "v1.1.0")
@@ -149,7 +150,7 @@ class CheckTests(unittest.TestCase):
             def __exit__(self, *exc):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return self._body
 
         def _open(request, timeout=None):
@@ -205,6 +206,41 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(result, {"current": "1.0.2", "latest": "v1.1.0",
                                   "newer": True, "checked_at": self.now, "error": ""})
 
+    def test_oversized_reply_is_an_error(self):
+        class R:
+            def __init__(self):
+                self.status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, size=-1):
+                return b"x" * (update_check.MAX_BODY + 1)
+        latest, error = update_check.fetch("1.0.2", opener=lambda req, timeout=None: R())
+        self.assertEqual(latest, "")
+        self.assertIn("太大", error)
+
+    def test_no_redirect_handler_refuses_301_and_302(self):
+        handler = update_check._NoRedirect()
+        req = urllib.request.Request("https://api.github.com/x")
+        for code in (301, 302):
+            self.assertIsNone(handler.redirect_request(
+                req, None, code, "moved", {}, "https://evil.example.com/next"), code)
+
+    def test_future_checked_at_still_checks(self):
+        # 系统时间被往回调过：checked_at 在一小时以后，定时检查照样发请求
+        update_check.check(self.root, "1.0.2", self.open_with([{"name": "v1.1.0"}]),
+                           clock=lambda: 5_000_000, min_gap=0)
+        self.assertEqual(self.calls, 1)
+        result = update_check.check(self.root, "1.0.2",
+                                    self.open_with([{"name": "v1.1.0"}]),
+                                    clock=lambda: 5_000_000 - 3600, min_gap=0)
+        self.assertEqual(self.calls, 2)
+        self.assertEqual(result["latest"], "v1.1.0")
+
 
 class EndpointTests(_support.ServerCase):
     """/api/update 和 /api/update/check：全程假请求。"""
@@ -224,7 +260,7 @@ class EndpointTests(_support.ServerCase):
             def __exit__(self, *exc):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return self._body
 
         def _open(request, timeout=None):
@@ -267,6 +303,16 @@ class EndpointTests(_support.ServerCase):
         self.assertEqual(self.calls, 0)
         status, body = self.get("/api/update")
         self.assertEqual(body["latest"], "")
+
+    def test_malformed_latest_is_hidden_from_the_page(self):
+        # update.json 里混进了不像版本号的值：不给页面（页面会把它拼进要复制的命令）
+        with open(os.path.join(self.tmp, "update.json"), "w", encoding="utf-8") as f:
+            json.dump({"checked_at": 1764000300, "latest": "v1.2.3; echo hi",
+                       "error": ""}, f)
+        status, body = self.get("/api/update")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["latest"], "")
+        self.assertFalse(body["newer"])
 
 
 if __name__ == "__main__":
