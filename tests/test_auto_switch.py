@@ -624,7 +624,9 @@ class WaitForIdleTests(unittest.TestCase):
                               "overage": "disabled"}
 
         def fake_sleep(seconds):
-            time.sleep(0.001)   # 让出 GIL：主线程先把 waiting 状态落盘，线程再读
+            # 真实睡一小段：让主线程先把 waiting 状态和等待期间的变化落盘，
+            # 也让轮询线程的每一轮发生在测试布置之后（假时钟只推进数字）。
+            time.sleep(0.05)
             self.now += seconds
             self.slept.append((self.now, seconds))
 
