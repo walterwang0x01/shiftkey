@@ -1,0 +1,36 @@
+"""后台文案·中文（原文，与 1.1.0 一字不差）。键见 i18n.py 的 t()。"""
+
+ZH = {
+    # ---- settings 校验 ----
+    "settings.threshold_range": "threshold 要是 10 到 99 的整数",
+    "settings.order_rule": "order 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
+    "settings.skip_rule": "skip 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
+    "settings.busy_override_rule": "busy_override 要是 true 或 false",
+    "settings.update_check_rule": "update_check 要是 true 或 false",
+    "settings.language_rule": "language 要是 auto、zh 或 en",
+    "settings.ui_lang_rule": "ui_lang 要是 zh 或 en",
+    # ---- server 路由 ----
+    "route.no_such_login_flow": "没有这个登录流程",
+    "route.bad_account_name": "账号名只能用字母、数字、点、减号、下划线，最长40字符",
+    "route.account_name_invalid": "账号名不合法",
+    "route.unknown_region": "不认识这个区域",
+    "route.unknown_mode": "不认识的模式",
+    "region.bad_shape": "区域名不像区域，例如 us-east-1",
+    "route.clear_failed": "没能清除",
+    "route.no_login_link_yet": "还没拿到登录链接",
+    "route.incognito_only_when_waiting": "只有还在等确认的登录才能用无痕窗口打开",
+    "route.slot_not_in_pool": "这一格不在账号池里",
+    "route.login_expired": "这个号登录过期了，先重新登录",
+    "route.pool_refreshing": "正在刷新，请稍等",
+    "route.pool_refresh_started": "开始刷新每个账号、每个区域的额度，十几秒就好",
+    "route.enabled_not_bool": "enabled 要是 true 或 false",
+    "route.auto_switch_on": "已打开自动切换",
+    "route.auto_switch_off": "已关掉自动切换",
+    "route.check_started": "开始检查，几秒就好",
+    "route.settings_saved": "已保存",
+    "route.feishu_saved": "已保存飞书地址",
+    "route.feishu_not_set": "还没有填飞书地址",
+    "route.feishu_test_sent": "已发出测试消息",
+    "route.feishu_cleared": "已清除飞书地址",
+    "route.password_required": "请先输入密码",
+}

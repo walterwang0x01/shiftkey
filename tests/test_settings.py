@@ -19,7 +19,8 @@ class DefaultsTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(settings.defaults(), {
             "auto_switch": False, "threshold": 95, "order": [], "skip": [],
-            "busy_override": False, "feishu": {}, "update_check": True})
+            "busy_override": False, "feishu": {}, "update_check": True,
+            "language": "auto", "ui_lang": "zh"})
 
     def test_missing_file(self):
         root = tempfile.mkdtemp()
@@ -43,7 +44,7 @@ class LoadValidationTests(unittest.TestCase):
         self.assertEqual(settings.load(self.root),
                          {"auto_switch": True, "threshold": 95, "order": [US_KEY],
                           "skip": [], "busy_override": False, "feishu": {},
-                          "update_check": True})
+                          "update_check": True, "language": "auto", "ui_lang": "zh"})
 
     def test_threshold_bounds(self):
         for bad in (5, 100, 0, -1, 9, "95", 95.5, True, None, [95]):
@@ -197,6 +198,52 @@ class EndpointTests(_support.ServerCase):
         self.assertEqual(status, 401)
         _, body = self.get("/api/settings")
         self.assertEqual(body["threshold"], 95)
+
+
+class LanguageTests(_support.ServerCase):
+    """language / ui_lang：页面语言选择、后台回复语言。"""
+
+    def get(self, path):
+        import json
+        status, raw = self.request("GET", path, headers=self.signed("GET", path))
+        return status, json.loads(raw)
+
+    def test_defaults_and_bad_values(self):
+        status, body = self.get("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["language"], "auto")
+        self.assertEqual(body["ui_lang"], "zh")
+        status, body = self.post("/api/settings", {"language": "fr"})
+        self.assertEqual(status, 400)
+        self.assertIn("language", body["msg"])
+        status, body = self.post("/api/settings", {"ui_lang": "fr"})
+        self.assertEqual(status, 400)
+        self.assertIn("ui_lang", body["msg"])
+        status, body = self.post("/api/settings", {"language": "en"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["settings"]["language"], "en")
+        self.assertEqual(body["settings"]["ui_lang"], "zh")     # 别的字段不受影响
+
+    def test_ui_lang_switches_backend_replies_to_english(self):
+        status, body = self.post("/api/settings", {"ui_lang": "en"})
+        self.assertEqual(status, 200)
+        status, body = self.post("/api/settings", {"threshold": 5})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["msg"], "threshold must be an integer between 10 and 99")
+        status, body = self.post("/api/auto-switch", {"enabled": "yes"})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["msg"], "enabled must be true or false")
+        status, body = self.post("/api/use-slot", {"name": "bad name!", "arn": "bad"})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["msg"], "Invalid account name")
+
+    def test_default_replies_stay_chinese(self):
+        status, body = self.post("/api/settings", {"threshold": 5})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["msg"], "threshold 要是 10 到 99 的整数")
+        status, body = self.post("/api/use-slot", {"name": "bad name!", "arn": "bad"})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["msg"], "账号名不合法")
 
 
 if __name__ == "__main__":
