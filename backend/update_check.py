@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 import account_store
+import i18n
 import settings
 
 ROOT = os.path.expanduser("~/.shiftkey")
@@ -112,23 +113,23 @@ def fetch(version, opener=None, timeout=TIMEOUT):
             status = getattr(resp, "status", None) or getattr(resp, "code", 0)
             body = resp.read(MAX_BODY + 1) or b""
     except urllib.error.HTTPError as exc:
-        return "", f"GitHub 返回 {exc.code}"
+        return "", i18n.t("update_check.http_error", code=exc.code)
     except Exception:
-        return "", "连不上 GitHub"
+        return "", i18n.t("update_check.unreachable")
     if status != 200:
-        return "", f"GitHub 返回 {status}"
+        return "", i18n.t("update_check.http_error", code=status)
     if len(body) > MAX_BODY:
-        return "", "GitHub 回包太大"
+        return "", i18n.t("update_check.too_big")
     try:
         tags = json.loads(body or b"null")
     except ValueError:
-        return "", "GitHub 回包看不懂"
+        return "", i18n.t("update_check.unreadable")
     if not isinstance(tags, list):
-        return "", "GitHub 回包看不懂"
+        return "", i18n.t("update_check.unreadable")
     found = [parse_tag(item.get("name")) for item in tags if isinstance(item, dict)]
     found = [f for f in found if f]
     if not found:
-        return "", "还没有发布过任何版本"
+        return "", i18n.t("update_check.no_release")
     biggest = max(found)
     return f"v{biggest[0]}.{biggest[1]}.{biggest[2]}", ""
 
