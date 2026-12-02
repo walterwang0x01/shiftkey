@@ -30,6 +30,7 @@ import profile_picker
 import proxy_guard
 import regions
 import running_check
+import settings
 import usage
 
 PORT = int(os.environ.get("PORT", 9100))
@@ -132,6 +133,19 @@ def pool_view():
     state["pool_refreshing"] = pool_instance().lock.locked()
     state.update(auto_instance().status_view())
     return state
+
+
+def settings_view():
+    """GET /api/settings：给页面的设置摘要。feishu 只返回设没设、地址末 4 位、带不带签名。"""
+    cfg = settings.load(pool_state_instance().root)
+    feishu = cfg.get("feishu") or {}
+    webhook = feishu.get("webhook") or ""
+    return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
+            "order": list(cfg["order"]), "skip": list(cfg["skip"]),
+            "busy_override": cfg["busy_override"], "update_check": cfg["update_check"],
+            "feishu": {"set": bool(webhook),
+                       "tail": webhook[-4:] if webhook else "",
+                       "signed": bool(feishu.get("secret"))}}
 
 
 def _check_in_background(force=False):
@@ -353,6 +367,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "current": current.get("region", "")})
         if self._route() == "/api/diagnose":
             return self._json(200, diagnose_state())
+        if self._route() == "/api/settings":
+            return self._json(200, settings_view())
         if self._route() == "/api/login/company-link":
             return self._json(200, dict(login_settings.load(), ok=True))
         if self._route() == "/api/login/status":
@@ -512,6 +528,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "msg": auto_switch.CHECK_IN_PROGRESS})
             _check_in_background(force=True)
             return self._json(200, {"ok": True, "msg": "开始检查，几秒就好"})
+
+        if self._route() == "/api/settings":
+            # 只接受这四项；任何一项不合格就整份不保存
+            accepted, bad = settings.validate(data)
+            if bad:
+                return self._json(400, {"ok": False, "msg": bad})
+            if accepted:
+                settings.save(accepted, pool_state_instance().root)
+            return self._json(200, {"ok": True, "msg": "已保存", "settings": settings_view()})
 
         if self._route() == "/api/rename":
             new_name = str(data.get("new_name", "")).strip()
