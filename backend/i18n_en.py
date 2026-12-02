@@ -78,6 +78,14 @@ EN = {
     "route.feishu_test_sent": "Test message sent",
     "route.feishu_cleared": "Feishu webhook cleared",
     "route.password_required": "Enter a password first",
+    # ---- export_import: export / import ----
+    "export_import.empty_password": "The password must not be empty",
+    "export_import.not_ours": "This is not a ShiftKey export file",
+    "export_import.damaged": "The export file is damaged",
+    "export_import.unknown_format": "Unknown export file format",
+    "export_import.wrong_password": "Wrong password, or the file was modified",
+    "export_import.bad_json": "The export file is not valid JSON",
+    "export_import.no_accounts": "The export file has no accounts",
     # ---- pool_credits: reading credits ----
     "pool_credits.no_kiro": "This account has no Kiro subscription and no usable region",
     "pool_credits.not_logged_in": "kiro-cli is not signed in, or no Kiro region is selected",

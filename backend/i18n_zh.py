@@ -73,6 +73,14 @@ ZH = {
     "route.feishu_test_sent": "已发出测试消息",
     "route.feishu_cleared": "已清除飞书地址",
     "route.password_required": "请先输入密码",
+    # ---- export_import：导出 / 导入 ----
+    "export_import.empty_password": "密码不能为空",
+    "export_import.not_ours": "这不是 ShiftKey 的导出文件",
+    "export_import.damaged": "导出文件已损坏",
+    "export_import.unknown_format": "不认识的导出文件格式",
+    "export_import.wrong_password": "密码不对，或者文件被改过",
+    "export_import.bad_json": "导出文件内容不是合法 JSON",
+    "export_import.no_accounts": "导出文件里没有账号",
     # ---- pool_credits：读额度 ----
     "pool_credits.no_kiro": "这个账号没开通 Kiro，没有能用的区域",
     "pool_credits.not_logged_in": "kiro-cli 现在没有登录，或者没选 Kiro 区域",
