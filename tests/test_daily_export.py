@@ -1,0 +1,225 @@
+"""每日用量记录与用量导出：跨月、重置、缺天、补数、公式注入、不覆盖、权限。
+
+全部用临时目录（TempCase 的守门把 ROOT 和 HOME 指过去），不连任何真实服务。
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import unittest
+
+import _support
+from _support import TempCase
+
+import daily
+import usage_export
+import export_import
+import pool_state
+
+US = "arn:aws:codewhisperer:us-east-1:123456789012:profile/AAAA"
+EU = "arn:aws:codewhisperer:eu-central-1:123456789012:profile/BBBB"
+
+
+def reading(used, limit=1000, plan="KIRO POWER", overage="disabled", over_used=0,
+            resets="2026-12-01"):
+    return {"used": used, "limit": limit, "percentage": used / limit * 100,
+            "plan": plan, "overage": overage, "overage_used": over_used, "resets": resets}
+
+
+class RecordTests(TempCase):
+    def test_same_day_keeps_last_entry(self):
+        ts = datetime.datetime(2026, 12, 2, 9, 0, 0).timestamp()
+        daily.record(self.tmp, "test.user@example.com", US, reading(100), now=ts)
+        daily.record(self.tmp, "test.user@example.com", US, reading(180), now=ts + 60)
+        data = daily.load(self.tmp)
+        self.assertEqual(list(data["days"]), ["2026-12-02"])
+        entry = data["days"]["2026-12-02"][pool_state.slot_key("test.user@example.com", US)]
+        self.assertEqual(entry["used"], 180)
+        self.assertEqual(entry["plan"], "KIRO POWER")
+
+    def test_cross_month_two_days(self):
+        for day, used in ((("2026-11-30"), 100), (("2026-12-01"), 400)):
+            ts = datetime.datetime.fromisoformat(day + "T09:00:00").timestamp()
+            daily.record(self.tmp, "test.user@example.com", US, reading(used), day=day, now=ts)
+        data = daily.load(self.tmp)
+        self.assertEqual(sorted(data["days"]), ["2026-11-30", "2026-12-01"])
+
+    def test_file_permission_0600(self):
+        daily.record(self.tmp, "test.user@example.com", US, reading(10), now=0)
+        self.assertEqual(oct(os.stat(daily._path(self.tmp)).st_mode & 0o777), "0o600")
+
+    def test_keep_400_days(self):
+        base = datetime.date(2020, 1, 1)
+        for i in range(405):
+            day = (base + datetime.timedelta(days=i)).isoformat()
+            daily.record(self.tmp, "test.user@example.com", US, reading(i), day=day, now=0)
+        data = daily.load(self.tmp)
+        self.assertEqual(len(data["days"]), 400)
+        self.assertEqual(min(data["days"]),
+                         (base + datetime.timedelta(days=5)).isoformat())
+
+    def test_backfill_from_history_only_when_missing(self):
+        # 先有 history.json 的采样点，再首次触发补数
+        import usage_history
+        ts = datetime.datetime(2026, 12, 1, 8, 0, 0).timestamp()
+        usage_history.record(self.tmp, pool_state.slot_key("test.user@example.com", US),
+                             reading(120), ts)
+        usage_history.record(self.tmp, pool_state.slot_key("test.user@example.com", US),
+                             reading(200), ts + 3600)
+        n = daily.backfill_from_history(self.tmp)
+        self.assertEqual(n, 1)      # 同一天同格只留最后一个点
+        data = daily.load(self.tmp)
+        entry = data["days"]["2026-12-01"][pool_state.slot_key("test.user@example.com", US)]
+        self.assertEqual(entry["used"], 200)
+        self.assertEqual(entry["plan"], "")     # 套餐拿不到就留空
+        # 已有 daily.json 就不再补：新的一天照常记，旧的一天保持补出来的样子
+        daily.record(self.tmp, "test.user@example.com", US, reading(300),
+                     day="2026-12-02", now=0)
+        n = daily.backfill_from_history(self.tmp)
+        self.assertEqual(n, 0)
+        data = daily.load(self.tmp)
+        self.assertEqual(data["days"]["2026-12-01"][
+            pool_state.slot_key("test.user@example.com", US)]["used"], 200)
+        self.assertEqual(data["days"]["2026-12-02"][
+            pool_state.slot_key("test.user@example.com", US)]["used"], 300)
+
+
+class ExportTests(TempCase):
+    def setUp(self):
+        super().setUp()
+        # 假账号列表：按邮箱给备份名
+        self.store.list_accounts = lambda: {"accounts": [
+            {"name": "work", "email": "test.user@example.com"}]}
+
+    def seed(self, rows):
+        for day, email, arn, used, over_used, resets in rows:
+            data = daily.load(self.tmp)
+            key = pool_state.slot_key(email, arn)
+            data["days"].setdefault(day, {})[key] = {
+                "used": used, "limit": 1000, "plan": "KIRO POWER",
+                "overage": "enabled" if over_used else "disabled",
+                "overage_used": over_used, "resets": resets, "seen_at": 0}
+            daily.save(data, self.tmp)
+
+    def export(self, range_name, today=None):
+        now = datetime.datetime.combine(today or datetime.date.today(),
+                                        datetime.time(12, 0)).timestamp()
+        return usage_export.export_usage(self.store, range_name, root=self.tmp,
+                                         now=now,
+                                         day_range=usage_export._range_days(
+                                             range_name, today or datetime.date.today()))
+
+    def test_bad_range_is_rejected(self):
+        with self.assertRaises(export_import.ExportError):
+            usage_export.export_usage(self.store, "forever", root=self.tmp)
+        with self.assertRaises(export_import.ExportError):
+            usage_export.export_usage(self.store, "", root=self.tmp)
+
+    def test_export_writes_csv_with_used_that_day(self):
+        self.seed([
+            ("2026-12-01", "test.user@example.com", US, 100, 0, "2026-12-15"),
+            ("2026-12-02", "test.user@example.com", US, 250, 0, "2026-12-15"),
+            ("2026-12-03", "test.user@example.com", US, 200, 0, "2027-01-01"),   # 中间重置
+            ("2026-12-03", "test.user@example.com", EU, 50, 30, "2027-01-01"),
+            ("2026-12-05", "test.user@example.com", US, 260, 0, "2027-01-01"),   # 缺 04
+        ])
+        today = datetime.date(2026, 12, 6)
+        path, rows = self.export("last_30_days", today=today)
+        self.assertEqual(rows, 5)
+        self.assertIn("shiftkey-usage-", path)
+        self.assertEqual(os.path.realpath(os.path.dirname(path)),
+                         os.path.realpath(self.tmp))
+        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines[0].split(",")[0], "date")
+        self.assertEqual(lines[0].count(","), 9)
+        body = [line.split(",") for line in lines[1:]]
+        by_day_region = {(r[0], r[2]): r for r in body}
+        # 12-02 比 12-01 多用 150；12-03 重置（200 < 250）用当天已用；缺 04 则 05 全算当天用量
+        self.assertEqual(float(by_day_region[("2026-12-02", "美国 us-east-1")][5]), 150)
+        self.assertEqual(float(by_day_region[("2026-12-03", "美国 us-east-1")][5]), 200)
+        self.assertEqual(float(by_day_region[("2026-12-05", "美国 us-east-1")][5]), 60)
+        # 账号用备份名，不写邮箱
+        self.assertEqual(by_day_region[("2026-12-01", "美国 us-east-1")][1], "work")
+        self.assertNotIn("example.com", open(path, encoding="utf-8-sig").read())
+        # 超额估算 = 30 × $0.04（欧洲那格）
+        self.assertEqual(float(by_day_region[("2026-12-03", "欧洲 eu-central-1")][8]), 1.2)
+
+    def test_formula_injection_is_neutralised(self):
+        self.store.list_accounts = lambda: {"accounts": [
+            {"name": "=cmd|' /c calc'!A0", "email": "test.user@example.com"}]}
+        self.seed([("2026-12-01", "test.user@example.com", US, 100, 0, "2026-12-15")])
+        path, rows = self.export("this_month", today=datetime.date(2026, 12, 2))
+        with open(path, encoding="utf-8-sig") as f:
+            body = f.read().splitlines()[1]
+        self.assertTrue(body.split(",")[1].startswith("'="))
+
+    def test_never_overwrites_an_existing_file(self):
+        self.seed([("2026-12-01", "test.user@example.com", US, 100, 0, "2026-12-15")])
+        path1, _ = self.export("last_30_days", today=datetime.date(2026, 12, 2))
+        with open(path1, encoding="utf-8") as f:
+            first = f.read()
+        path2, _ = self.export("last_30_days", today=datetime.date(2026, 12, 2))
+        self.assertNotEqual(path1, path2)
+        with open(path1, encoding="utf-8") as f:
+            self.assertEqual(f.read(), first)     # 原文件一字未动
+        self.assertTrue(os.path.exists(path2))
+
+    def test_no_data_still_writes_a_header_only_csv(self):
+        path, rows = self.export("this_month", today=datetime.date(2026, 12, 2))
+        self.assertEqual(rows, 0)
+        with open(path, encoding="utf-8-sig") as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+
+    def test_last_month_range(self):
+        self.seed([
+            ("2026-11-30", "test.user@example.com", US, 900, 0, "2026-12-01"),
+            ("2026-12-01", "test.user@example.com", US, 100, 0, "2027-01-01"),
+        ])
+        path, rows = self.export("last_month", today=datetime.date(2026, 12, 6))
+        self.assertEqual(rows, 1)
+        with open(path, encoding="utf-8-sig") as f:
+            self.assertIn("2026-11-30", f.read())
+
+
+class EndpointTests(_support.ServerCase):
+    def setUp(self):
+        super().setUp()
+        self.store.list_accounts = lambda: {"accounts": [
+            {"name": "work", "email": "test.user@example.com"}]}
+
+    def post_raw(self, path, payload):
+        import json
+        body = json.dumps(payload).encode()
+        headers = self.signed("POST", path, body)
+        headers["Content-Type"] = "application/json"
+        return self.request("POST", path, body, headers)
+
+    def test_export_endpoint(self):
+        status, raw = self.post_raw("/api/usage-export", {"range": "this_month"})
+        self.assertEqual(status, 200)
+        import json
+        body = json.loads(raw)
+        self.assertTrue(body["ok"])
+        self.assertIn("shiftkey-usage-", body["path"])
+        self.assertEqual(body["rows"], 0)
+        self.assertEqual(os.path.realpath(body["path"].rsplit("/", 1)[0]),
+                         os.path.realpath(self.tmp))
+
+    def test_export_endpoint_rejects_bad_range(self):
+        status, raw = self.post_raw("/api/usage-export", {"range": "yesterday"})
+        self.assertEqual(status, 400)
+        import json
+        self.assertIn("range", json.loads(raw)["msg"])
+
+    def test_export_endpoint_requires_signature(self):
+        import json
+        status, _ = self.request("POST", "/api/usage-export", b'{"range": "this_month"}',
+                                 {"Content-Type": "application/json"})
+        self.assertEqual(status, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

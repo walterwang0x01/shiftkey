@@ -322,6 +322,13 @@ export const ZH = {
   "xp15": "关",
   "xp16": " ▾",
   "xp17": " ▸",
+  // 用量导出
+  "usage_export.open": "导出用量",
+  "usage_export.range_this_month": "本月",
+  "usage_export.range_last_month": "上个月",
+  "usage_export.range_last_30_days": "最近 30 天",
+  "usage_export.done": "已导出 {rows} 行。文件路径：",
+  "usage_export.note": "1.2.0 以前的数据只有最近 8 天。",
   "xt01": "读不到 上次 {pct} {clock}",
   "xt02": "和「{name}」是同一个账号，可以删掉",
   "xt03": "快满 {pct}",

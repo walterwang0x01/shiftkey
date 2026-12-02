@@ -34,6 +34,7 @@ import regions
 import running_check
 import settings
 import update_check
+import usage_export
 import usage
 
 PORT = int(os.environ.get("PORT", 9100))
@@ -585,6 +586,18 @@ class Handler(BaseHTTPRequestHandler):
             settings.save({"feishu": {}}, pool_state_instance().root)
             return self._json(200, {"ok": True, "msg": i18n.t("route.feishu_cleared"),
                                     "settings": settings_view()})
+
+        if self._route() == "/api/usage-export":
+            range_name = str(data.get("range", "") or "")
+            try:
+                path, rows = usage_export.export_usage(store(), range_name,
+                                                       root=pool_state.ROOT)
+            except export_import.ExportError as e:
+                return self._json(400, {"ok": False, "msg": str(e)})
+            except Exception:
+                return self._json(500, {"ok": False,
+                                        "msg": i18n.t("usage_export.failed")})
+            return self._json(200, {"ok": True, "path": path, "rows": rows})
 
         if self._route() == "/api/update/check":
             result = update_check.check(pool_state.ROOT)
