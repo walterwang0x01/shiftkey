@@ -36,6 +36,7 @@ import server  # noqa: E402
 
 
 FORBIDDEN_NOTIFY_CALLS = []
+FORBIDDEN_SECURITY_CALLS = []
 
 
 def _forbidden_notify(text):
@@ -211,10 +212,17 @@ def set_profile(path, arn, name=""):
 
 
 class TempCase(unittest.TestCase):
-    """每个用例一套独立的临时目录 + 临时数据库 + 假钥匙串 + 假 CLI。"""
+    """每个用例一套独立的临时目录 + 临时数据库 + 假钥匙串 + 假 CLI。
+
+    数据路径守门：settings / pool_state / update_check 的 ROOT 在导入时就指向真实的
+    ~/.shiftkey，忘了传 root 的测试会把假数据写进真实目录（1.1.0 出过一次），所以
+    这里统一指到临时目录，并把 HOME 也指过去。真的 /usr/bin/security 一次都不许跑：
+    走 keychain 的代码必须显式传 runner（假钥匙串），漏传的当场抛错，后台线程吞掉
+    异常时 tearDown 兜底。"""
 
     def setUp(self):
         FORBIDDEN_NOTIFY_CALLS.clear()
+        FORBIDDEN_SECURITY_CALLS.clear()
         self.tmp = tempfile.mkdtemp(prefix="shiftkey-test-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = os.path.join(self.tmp, "accounts")
@@ -231,12 +239,42 @@ class TempCase(unittest.TestCase):
             cli_runner=self.cli, keychain_runner=self.kc,
         )
 
+        # 数据路径守门（每个测试都有，不只起 HTTP 服务的那部分）
+        import pool_state
+        for target, name, value in ((pool_state, "ROOT", self.tmp),
+                                    (settings, "ROOT", self.tmp),
+                                    (update_check, "ROOT", self.tmp)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        home = mock.patch.dict(os.environ, {"HOME": self.tmp})
+        home.start()
+        self.addCleanup(home.stop)
+
+        # 钥匙串守门：runner 为空 = 代码想跑真的 /usr/bin/security，直接失败
+        real_run = keychain._run
+
+        def guarded_run(args, runner=None, timeout=20):
+            if runner is None:
+                FORBIDDEN_SECURITY_CALLS.append(" ".join(args))
+                raise AssertionError("测试里调到了真的 /usr/bin/security：" + " ".join(args))
+            return real_run(args, runner, timeout)
+
+        p = mock.patch.object(keychain, "_run", guarded_run)
+        p.start()
+        self.addCleanup(p.stop)
+
     def tearDown(self):
         calls = list(FORBIDDEN_NOTIFY_CALLS)
         FORBIDDEN_NOTIFY_CALLS.clear()
         if calls:
             self.fail("测试调到了真的系统通知，即使异常被后台线程吞掉也算失败："
                       + "；".join(calls))
+        sec_calls = list(FORBIDDEN_SECURITY_CALLS)
+        FORBIDDEN_SECURITY_CALLS.clear()
+        if sec_calls:
+            self.fail("测试调到了真的 /usr/bin/security，即使异常被后台线程吞掉也算失败："
+                      + "；".join(sec_calls))
 
 
 def sign(secret, method, target, body=b"", ts=None, nonce=None):
@@ -276,12 +314,9 @@ class ServerCase(TempCase):
         patcher = mock.patch.object(server, "STORE_OBJ", self.store)
         patcher.start()
         self.addCleanup(patcher.stop)
-        # 账号池的记录也放进临时目录，别写到真实的 ~/.shiftkey；
-        # 账号池默认换成不联网的假的，要测它的用例自己再换
-        import pool_state
-        for target, name, value in ((pool_state, "ROOT", self.tmp), (settings, "ROOT", self.tmp),
-                                    (update_check, "ROOT", self.tmp),
-                                    (server, "POOL_STATE", None),
+        # 数据路径和 HOME 的守门在 TempCase 里（每个测试都有）；这里只换账号池
+        # 默认为不联网的假的，要测它的用例自己再换
+        for target, name, value in ((server, "POOL_STATE", None),
                                     (server, "POOL", IdlePool())):
             p = mock.patch.object(target, name, value)
             p.start()
