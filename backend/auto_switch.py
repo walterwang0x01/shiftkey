@@ -64,23 +64,37 @@ def terminal_busy():
     return TERMINAL_BUSY if terminal_chat_running() else ""
 
 
-class AutoSwitch:
-    """自动检查和切换。持有 PoolState，和手动切换、额度刷新共用同一把锁。"""
+def _idle_crew():
+    """没接 Crew 检查时的默认值：不拦（生产环境 server 一定传真的检查）。"""
+    return ""
 
-    def __init__(self, state, usage_reader, busy=None, clock=time.time, today=None,
-                 notifier=None, pusher=None, on_switched=None):
+
+class AutoSwitch:
+    """自动检查和切换。持有 PoolState，和手动切换、额度刷新共用同一把锁。
+
+    terminal / crew 是两个「能不能切」的检查：返回不能切的原因，空串 = 能切。
+    终端里开着 kiro-cli 聊天谁来了都不切；Crew 在忙时 busy_override 开着也切。
+    """
+
+    def __init__(self, state, usage_reader, terminal=None, crew=None, clock=time.time,
+                 today=None, notifier=None, pusher=None, on_switched=None,
+                 idle_sleep=time.sleep):
         self.state = state                  # pool_state.PoolState：切格子用它，锁也用它
         self.lock = state.lock
         self.root = state.root
         self.usage_reader = usage_reader    # () -> (ok, 说明, 读数)
-        self.busy = busy or terminal_busy   # () -> 不能切的原因，空串 = 能切
+        self.terminal = terminal or terminal_busy
+        self.crew = crew if crew is not None else _idle_crew
         self.clock = clock
         self.today = today
+        self.idle_sleep = idle_sleep        # 等空下来的 60 秒轮询用，测试换假时钟
         # 用到时才取 pool_state.notify：构造时就绑死的话，测试替换模块属性就挡不住。
         self.notifier = notifier
         self.pusher = pusher if pusher is not None else notify_push.push
         self.on_switched = on_switched
         self.thread = None
+        self._wait_lock = threading.Lock()
+        self.waiting = False
 
     # ---------- 状态 ----------
     def _set(self, data, status, detail=""):
@@ -88,15 +102,38 @@ class AutoSwitch:
         data["detail"] = detail
         data["last_check"] = int(self.clock())
 
-    def _why_busy(self):
-        """现在不能切的原因，能切就是空串。检查本身出错也当不能切。"""
+    def _why_terminal(self):
+        """终端里能不能切。检查本身出错也当忙。"""
         try:
-            got = self.busy()
+            got = self.terminal()
         except Exception:
             return "读不到运行状态，先不切"
         if not got:
             return ""
         return got if isinstance(got, str) else "有任务在运行，等它跑完再切"
+
+    def _why_crew(self):
+        """Kiro Crew 能不能切。检查本身出错也当忙。"""
+        try:
+            got = self.crew()
+        except Exception:
+            return "读不到 Kiro Crew 的运行状态：检查过程出错，先不切"
+        if not got:
+            return ""
+        return got if isinstance(got, str) else "Kiro Crew 有任务在运行，等跑完再切"
+
+    def _busy_reason(self, cfg):
+        """现在不能切的原因，空串 = 能切。
+
+        终端里开着 kiro-cli 聊天永远不切——那里可能有人在打字。Crew 在忙或读不到
+        Crew 的运行状态时，busy_override 开着（实验）也切。"""
+        why = self._why_terminal()
+        if why:
+            return why
+        why = self._why_crew()
+        if why and not cfg.get("busy_override"):
+            return why
+        return ""
 
     def _read(self, data, email, arn):
         """读一次当前格的额度，并进状态。读不到就记下错误，返回 (None, 原因)。"""
@@ -167,10 +204,15 @@ class AutoSwitch:
         if not enabled:
             return self._set(data, "off",
                              f"已用 {reading['percentage']}%，自动切换没打开，没有切")
-        why = self._why_busy()
+        why = self._busy_reason(cfg)
         if why:
+            self._start_wait()
             return self._set(data, "waiting", "额度快用完了，但" + why)
+        return self._switch_next(data, notices, cfg, threshold)
 
+    def _switch_next(self, data, notices, cfg, threshold):
+        """从当前格往后挑下一格并切过去；新的这格也到线就接着往下找。"""
+        email, arn = self.state._current()
         start = pool_state.slot_key(email, arn)
         self._cache_profiles(data, email)
         tried = {start}
@@ -189,8 +231,9 @@ class AutoSwitch:
             k = pool_state.slot_key(nxt["email"], nxt["arn"])
             tried.add(k)
             # 列区域要开 kiro-cli，几秒钟里可能有任务开始跑：真要切之前再看一次
-            why = self._why_busy()
+            why = self._busy_reason(cfg)
             if why:
+                self._start_wait()
                 return self._set(data, "waiting", "额度快用完了，但" + why)
             ok, msg = self.state._apply(nxt)
             if not ok:
@@ -211,6 +254,49 @@ class AutoSwitch:
                 return self._set(data, "switched", "已切换到" + text)
             self.state._log(data, f"「{nxt['name']}」{pool_state._region(nxt['arn'])}"
                                   f"也快满了（{got['percentage']}%），接着找")
+
+    # ---------- 等空下来 ----------
+    def _start_wait(self):
+        """到线但在忙：起一个每 60 秒的轮询，一空就切。
+
+        只问本机的 Kiro Crew 和进程表，不重新读 Kiro 的额度（额度还是每 10 分钟
+        读一次）。已经在等就不再起。"""
+        with self._wait_lock:
+            if self.waiting:
+                return
+            self.waiting = True
+
+        def loop():
+            try:
+                while True:
+                    self.idle_sleep(60)
+                    cfg = settings.load(self.root)
+                    if not cfg["auto_switch"]:
+                        return
+                    data = pool_state.load(self.root)
+                    if data["status"] != "waiting":
+                        return          # 别的检查已经切走了或出了错
+                    if self._busy_reason(cfg):
+                        continue
+                    if not self.lock.acquire(blocking=False):
+                        continue        # 别处在切换，下一轮再看
+                    alerts, notices = [], []
+                    try:
+                        data = pool_state.load(self.root)
+                        if data["status"] != "waiting":
+                            return
+                        self._switch_next(data, notices, cfg, cfg["threshold"])
+                        alerts = self.state._alerts(data, cfg["threshold"])
+                        pool_state.save(data, self.root)
+                    finally:
+                        self.lock.release()
+                        self._notify_notices(notices)
+                        self.state._notify_alerts(alerts)
+                    return              # 切完（或全满）就收工
+            finally:
+                self.waiting = False
+
+        threading.Thread(target=loop, daemon=True).start()
 
     # ---------- 后台定时 ----------
     def start(self, interval=INTERVAL):
