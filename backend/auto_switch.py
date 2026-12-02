@@ -220,7 +220,6 @@ class AutoSwitch:
         """从当前格往后挑下一格并切过去；新的这格也到线就接着往下找。"""
         email, arn = self.state._current()
         start = pool_state.slot_key(email, arn)
-        self._mark_waiting_slot(email, arn)
         self._cache_profiles(data, email)
         tried = {start}
         today = self.today() if callable(self.today) else self.today
@@ -240,6 +239,8 @@ class AutoSwitch:
             # 列区域要开 kiro-cli，几秒钟里可能有任务开始跑：真要切之前再看一次
             why = self._busy_reason(cfg)
             if why:
+                # 记进入等待这一刻的当前格（可能已不是起点格）
+                self._mark_waiting_slot(*self.state._current())
                 self._start_wait()
                 return self._set(data, "waiting", "额度快用完了，但" + why)
             ok, msg = self.state._apply(nxt)
