@@ -652,6 +652,30 @@ class WaitForIdleTests(unittest.TestCase):
         self.assertEqual(self.reads, 2)
         self.assertEqual([s for _, s in self.slept], [60, 60, 60])
 
+    def test_wait_started_after_a_hop_remembers_the_hopped_slot(self):
+        # 切到的第一格 (a|EU) 也过了线，接着找下一格时 Crew 变忙：
+        # 记下的格是 a|EU，空下来后轮询接着切到没过线的格，而不是误以为「格已经换了」
+        self.pct[("a@example.com", EU)] = 99.0
+        calls = []
+
+        def crew():
+            calls.append(1)
+            # 第 1、2 次空闲（检查、切第一格前），第 3 次忙，之后空闲
+            return "Kiro Crew 有 1 个任务在运行，等跑完再切" if len(calls) == 3 else ""
+        self.build(idle_at=0)
+        self.auto.crew = crew
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "waiting")
+        self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
+        self.assertEqual(self.auto._waiting_slot,
+                         pool_state.slot_key("a@example.com", EU))
+        for _ in range(100):
+            if pool_state.load(self.root)["status"] == "switched":
+                break
+            time.sleep(0.02)
+        self.assertEqual(pool_state.load(self.root)["status"], "switched")
+        self.assertEqual((self.store.email, self.store.arn), ("b@example.com", US))
+
     def test_stops_waiting_when_the_switch_is_turned_off(self):
         self.build(idle_at=1180)
         self.auto.check_once()
