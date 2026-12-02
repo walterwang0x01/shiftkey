@@ -78,6 +78,11 @@ EN = {
     "route.feishu_test_sent": "Test message sent",
     "route.feishu_cleared": "Feishu webhook cleared",
     "route.password_required": "Enter a password first",
+    # ---- notify_push: Kiro Crew push ----
+    "notify_push.no_gateway": "No gateway address or app secret",
+    "notify_push.bad_proof": "Gateway address verification failed",
+    "notify_push.status_not_ok": "The notification endpoint returned {status}",
+    "notify_push.no_confirm": "The notification endpoint did not confirm",
     # ---- login_settings: company login link ----
     "login_settings.personal_msg": ("This is a personal (AWS Builder ID) login link. "
                                     "Personal accounts do not need it; leave it empty."),

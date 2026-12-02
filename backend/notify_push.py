@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 
 import running_check
+import i18n
 
 APP_NAME = running_check.DEFAULT_APP_NAME
 
@@ -68,11 +69,11 @@ def push(title, body, key, url=APP_URL, env=None, opener=None, timeout=8):
     proof = (env.get("KIROCREW_GATEWAY_ORIGIN_PROOF") or "").strip().lower()
     app = env.get("KIROCREW_APP_NAME") or APP_NAME
     if not origin or not secret:
-        return False, "没有网关地址或应用密钥"
+        return False, i18n.t("notify_push.no_gateway")
     expected = hmac.new(secret.encode("utf-8"), origin.encode("utf-8"),
                         hashlib.sha256).hexdigest()
     if not proof or not hmac.compare_digest(expected, proof):
-        return False, "网关地址校验不通过"
+        return False, i18n.t("notify_push.bad_proof")
 
     payload = {
         "channel": CHANNEL,
@@ -97,7 +98,7 @@ def push(title, body, key, url=APP_URL, env=None, opener=None, timeout=8):
             return False, str(exc)
         status, reply = _post_json(origin, PUSH_PATH, token, payload, opener, timeout)
     if status != 200:
-        return False, f"通知接口返回 {status}"
+        return False, i18n.t("notify_push.status_not_ok", status=status)
     if not isinstance(reply, dict) or reply.get("ok") is not True:
-        return False, "通知接口没有确认"
+        return False, i18n.t("notify_push.no_confirm")
     return True, ""
