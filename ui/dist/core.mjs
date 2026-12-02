@@ -197,6 +197,12 @@ a.kf-btn{text-decoration:none;display:inline-flex;align-items:center;white-space
 .kf-feishu{margin-top:12px;border-top:1px solid var(--border,#e6e6e6);padding-top:10px}
 .kf-feishu .kf-fields{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .kf-feishu .kf-input{height:30px}
+.kf-updateline{margin-top:14px;padding-left:0}
+.kf-updateline .kf-btn{color:var(--warn,#d97706)}
+.kf-update{margin-top:14px}
+.kf-update-cmds{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+  color:var(--text,#111);background:var(--chip,#f5f5f5);border-radius:6px;padding:10px;
+  white-space:pre-wrap;word-break:break-all;margin:10px 0 8px;user-select:all;-webkit-user-select:all}
 .kf-slots{margin-top:12px;border:1px solid var(--border,#e6e6e6);border-radius:10px;overflow:hidden}
 .kf-slot{display:flex;align-items:center;gap:14px;padding:10px 14px;border-bottom:1px solid var(--border,#e6e6e6)}
 .kf-slot:last-child{border-bottom:none}

@@ -98,7 +98,7 @@ def save(updates, root=None):
 def validate(updates):
     """检查 POST /api/settings 的输入。返回 (合法的字段 dict, 第一个错误说明)。
 
-    只认 threshold、order、skip、busy_override 四项；错误说明写清是哪一项。
+    只认 threshold、order、skip、busy_override、update_check 几项；错误说明写清是哪一项。
     """
     rules = (
         ("threshold", _is_threshold, "threshold 要是 10 到 99 的整数"),
@@ -109,6 +109,7 @@ def validate(updates):
          "skip 要是「邮箱|arn:aws:...」的列表，最多 " + str(MAX_KEYS) + " 个，每个不超过 "
          + str(MAX_KEY_LEN) + " 个字符"),
         ("busy_override", _is_bool, "busy_override 要是 true 或 false"),
+        ("update_check", _is_bool, "update_check 要是 true 或 false"),
     )
     out = {}
     for key, check, msg in rules:

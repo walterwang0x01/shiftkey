@@ -32,6 +32,7 @@ import proxy_guard
 import regions
 import running_check
 import settings
+import update_check
 import usage
 
 PORT = int(os.environ.get("PORT", 9100))
@@ -377,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, diagnose_state())
         if self._route() == "/api/settings":
             return self._json(200, settings_view())
+        if self._route() == "/api/update":
+            return self._json(200, update_check.view(pool_state.ROOT))
         if self._route() == "/api/login/company-link":
             return self._json(200, dict(login_settings.load(), ok=True))
         if self._route() == "/api/login/status":
@@ -577,6 +580,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "msg": "已清除飞书地址",
                                     "settings": settings_view()})
 
+        if self._route() == "/api/update/check":
+            result = update_check.check(pool_state.ROOT)
+            return self._json(200, {"ok": True, "update": result})
+
         if self._route() == "/api/rename":
             new_name = str(data.get("new_name", "")).strip()
             if not account_store.NAME_RE.match(name):
@@ -664,5 +671,7 @@ if __name__ == "__main__":
     auto_instance().start()
     # 账号池每个账号、每个区域的额度：启动 5 秒后读一次，之后每 10 分钟一次
     pool_instance().start()
+    # 新版本检查：启动 60 秒后查一次，之后每 24 小时一次；设置里可以关掉
+    update_check.start(root=pool_state.ROOT)
     print(f"{APP_NAME} backend on port {PORT}")
     make_server().serve_forever()
