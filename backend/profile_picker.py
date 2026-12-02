@@ -26,6 +26,7 @@ import termios
 import threading
 import time
 
+import i18n
 import regions
 
 PROMPT = "Select an IAM Identity Center profile"
@@ -103,16 +104,16 @@ def explain(text):
     """kiro-cli 没给出列表时，它说了什么。"""
     low = (text or "").lower()
     if "no profiles available" in low:
-        return "这个账号没开通 Kiro，没有可选的区域"
+        return i18n.t("profile_picker.no_profiles")
     if "not logged in" in low or "please log in" in low:
-        return "当前没有登录"
+        return i18n.t("profile_picker.not_logged_in")
     if "dispatch failure" in low or "error sending request" in low:
-        return "连不上 AWS，网络断了一下，请稍后再试"
+        return i18n.t("profile_picker.offline")
     lines = [line.strip() for line in (text or "").split("\n") if line.strip()]
     lines = [line for line in lines if "Fetching profiles" not in line]
     if lines:
-        return "kiro-cli 没列出区域：" + lines[-1][:200]
-    return "kiro-cli 没列出区域"
+        return i18n.t("profile_picker.list_failed_with", last=lines[-1][:200])
+    return i18n.t("profile_picker.list_failed")
 
 
 class _Pty:
@@ -230,7 +231,7 @@ def list_profiles(cli_path, home=None, argv=None, menu_timeout=MENU_TIMEOUT):
     with _LOCK:
         session = _session(argv or [cli_path, "profile"], home)
         if session is None:
-            return False, "启动不了 kiro-cli", []
+            return False, i18n.t("profile_picker.cannot_start"), []
         try:
             items = session.wait_menu(menu_timeout)
             if not items:
@@ -244,11 +245,11 @@ def list_profiles(cli_path, home=None, argv=None, menu_timeout=MENU_TIMEOUT):
 def select_profile(cli_path, arn, home=None, argv=None, menu_timeout=MENU_TIMEOUT):
     """在列表里选中 arn 那一项。返回 (ok, 说明)。"""
     if not ARN_RE.match(arn or ""):
-        return False, "不认识这个区域"
+        return False, i18n.t("profile_picker.unknown_region")
     with _LOCK:
         session = _session(argv or [cli_path, "profile"], home)
         if session is None:
-            return False, "启动不了 kiro-cli"
+            return False, i18n.t("profile_picker.cannot_start")
         try:
             items = session.wait_menu(menu_timeout)
             if not items:
@@ -257,10 +258,10 @@ def select_profile(cli_path, arn, home=None, argv=None, menu_timeout=MENU_TIMEOU
             at = cursor_index(items)
             if target is None:
                 _quit(session)
-                return False, "这个账号没有这个区域"
+                return False, i18n.t("profile_picker.region_missing")
             if at is None:
                 _quit(session)
-                return False, "看不出列表里选中的是哪一项，什么都没改"
+                return False, i18n.t("profile_picker.cannot_see_selection")
             for _ in range(abs(target - at)):
                 session.send(DOWN if target > at else UP)
                 time.sleep(0.05)
@@ -268,10 +269,10 @@ def select_profile(cli_path, arn, home=None, argv=None, menu_timeout=MENU_TIMEOU
                 5, want=lambda its: cursor_index(its) == target and its[target]["arn"] == arn)
             if not moved:
                 _quit(session)
-                return False, "没能选中这个区域，什么都没改"
+                return False, i18n.t("profile_picker.select_failed")
             session.send(ENTER)
             if not session.wait_exit(EXIT_TIMEOUT):
-                return False, "kiro-cli 选完没有退出"
+                return False, i18n.t("profile_picker.cli_no_exit")
             if session.proc.returncode != 0:
                 return False, explain(session.text())
             return True, ""
@@ -287,7 +288,7 @@ def accept_default(cli_path, home=None, argv=None, menu_timeout=MENU_TIMEOUT):
     with _LOCK:
         session = _session(argv or [cli_path, "profile"], home)
         if session is None:
-            return False, "启动不了 kiro-cli", ""
+            return False, i18n.t("profile_picker.cannot_start"), ""
         try:
             items = session.wait_menu(menu_timeout)
             if not items:
@@ -296,10 +297,10 @@ def accept_default(cli_path, home=None, argv=None, menu_timeout=MENU_TIMEOUT):
             chosen = items[at if at is not None else 0]["arn"]
             if at is None:
                 _quit(session)
-                return False, "看不出列表里选中的是哪一项", ""
+                return False, i18n.t("profile_picker.cannot_see_selection_short"), ""
             session.send(ENTER)
             if not session.wait_exit(EXIT_TIMEOUT):
-                return False, "kiro-cli 选完没有退出", ""
+                return False, i18n.t("profile_picker.cli_no_exit"), ""
             if session.proc.returncode != 0:
                 return False, explain(session.text()), ""
             return True, "", chosen
