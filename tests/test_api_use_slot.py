@@ -9,6 +9,7 @@ import _support
 from _support import ServerCase
 from test_pool_state import EU, US, FakePicker, FakeStore
 
+import i18n
 import pool_state
 import server
 
@@ -114,7 +115,7 @@ class UseSlotTests(ServerCase):
 
         self.assertEqual(status, 409)
         self.assertTrue(body["busy"])
-        self.assertEqual(body["msg"], pool_state.SWITCH_BUSY)
+        self.assertEqual(body["msg"], i18n.t(pool_state.SWITCH_BUSY))
         self.assertEqual(self.fake.used, [])
 
     def test_apply_failure_does_not_refresh_pool(self):

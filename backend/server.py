@@ -514,11 +514,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, busy_reply(state))
             ok, msg = source.use_slot(name, arn)
             if not ok and msg == pool_state.SWITCH_BUSY:
-                return self._json(409, {"ok": False, "busy": True, "msg": msg,
-                                        "reason": msg, "sessions": []})
+                text = i18n.t(msg)
+                return self._json(409, {"ok": False, "busy": True, "msg": text,
+                                        "reason": text, "sessions": []})
             if ok:
                 pool_instance().refresh_in_background()
-            notice = RESTART_NOTICE if ok and msg != "已经是这一格了" else ""
+            notice = RESTART_NOTICE if ok and msg != i18n.t(pool_state.ALREADY_THIS_SLOT) else ""
             return self._json(200, {"ok": ok, "busy": False, "msg": msg, "notice": notice})
 
         if self._route() == "/api/pool/refresh":

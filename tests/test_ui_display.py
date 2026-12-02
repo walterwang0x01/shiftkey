@@ -33,6 +33,12 @@ class DisplayProbeTests(unittest.TestCase):
     def test_pool_view_is_ready_only_with_a_slots_array(self):
         self.probe("ready")
 
+    def test_zh_and_en_key_sets_and_params_match_and_en_has_no_hanzi(self):
+        self.probe("lang")
+
+    def test_chinese_copy_matches_1_1_0_word_for_word(self):
+        self.probe("lang")
+
 
 if __name__ == "__main__":
     unittest.main()

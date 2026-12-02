@@ -44,7 +44,8 @@ box. For a personal account (AWS Builder ID), leave the link empty.
 
 "Log in a new account" and "Log in again" open a Chrome incognito window. The
 first time, macOS asks whether Kiro Crew may control Chrome. Choose OK. The
-interface is currently Chinese only. Kiro Crew runs the backend with its own
+interface comes in Chinese and English; by default it follows the language of
+Kiro Crew. Kiro Crew runs the backend with its own
 Python, which already includes the `cryptography` package. Nothing else needs
 to be installed.
 
@@ -172,8 +173,9 @@ ShiftKey 在这台 Mac 上记住它们（`~/.shiftkey/login.json`），在同一
 个人号（AWS Builder ID）留空。
 
 「登录新账号」和「重新登录」会打开 Chrome 无痕窗口。第一次 macOS 会问要不要让
-Kiro Crew 控制 Chrome，要点「好」。界面目前只有中文。后台由 Kiro Crew 用它自带
-的 Python 运行，里面已经有 `cryptography` 包，不用另外安装。
+Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟随 Kiro Crew 的语言。
+后台由 Kiro Crew 用它自带的 Python 运行，里面已经有 `cryptography` 包，不用另外
+安装。
 
 ## 安装
 

@@ -3,18 +3,19 @@ import {
   CRON_NOTICE, api, toBase64, Btn, Modal, Field, fmtN, fmtSeen,
 } from "./core.mjs";
 import { regionShort } from "./format.mjs";
+import { t } from "./i18n.mjs";
 
 // 区域那一行下面的额度：没看到过就直说，不显示数字
 function regionCredit(p) {
   const c = p.credits;
   if (!c || typeof c.used !== "number" || typeof c.limit !== "number") {
-    return h("div", { className: "kf-line" }, "还没看到过这个区域的额度");
+    return h("div", { className: "kf-line" }, t("md203"));
   }
   return h("div", null,
-    h("div", { className: "kf-line" }, "额度 ", h("b", null, fmtN(c.used) + " / " + fmtN(c.limit)),
-      c.resets ? "，" + c.resets + " 重置" : ""),
+    h("div", { className: "kf-line" }, t("md204"), h("b", null, fmtN(c.used) + " / " + fmtN(c.limit)),
+      c.resets ? t("xm01", { resets: c.resets }) : ""),
     h("div", { className: "kf-line", style: { marginTop: "0" } },
-      fmtSeen(c.seen_at) + " 看到" + (p.active ? "" : "，可能已变化")));
+      t("xm02", { clock: fmtSeen(c.seen_at) }) + (p.active ? "" : t("xm03"))));
 }
 
 // ---------- 切换 Kiro 区域 ----------
@@ -30,7 +31,7 @@ function RegionModal(props) {
     api("/profiles").then((r) => {
       if (!alive) return;
       setList((r && r.profiles) || []);
-      setMsg(r && !r.ok ? (r.msg || "读不到区域") : "");
+      setMsg(r && !r.ok ? (r.msg || t("md205")) : "");
     });
     return () => { alive = false; };
   }, []);
@@ -40,9 +41,9 @@ function RegionModal(props) {
     setWorking(p.arn);
     api("/profile", { arn: p.arn }).then((r) => {
       setWorking("");
-      if (r.ok) { props.onToast(r.notice || r.msg || "已切换区域", true); props.onClose(); props.onChanged(); }
-      else if (r.busy) setErr((r.reason || "有任务在运行") + ((r.sessions || []).length ? "：" + r.sessions.map((s) => s.title).join("、") : ""));
-      else setErr(r.msg || "切换失败");
+      if (r.ok) { props.onToast(r.notice || r.msg || t("md206"), true); props.onClose(); props.onChanged(); }
+      else if (r.busy) setErr((r.reason || t("md207")) + ((r.sessions || []).length ? "：" + r.sessions.map((s) => s.title).join("、") : ""));
+      else setErr(r.msg || t("md208"));
     });
   };
 
@@ -50,9 +51,9 @@ function RegionModal(props) {
   const close = () => { if (!working) props.onClose(); };
   let body;
   if (list === null) {
-    body = h("div", { className: "kf-wait" }, "正在读取这个账号的 Kiro 区域…（要几秒）");
+    body = h("div", { className: "kf-wait" }, t("md209"));
   } else if (!list.length) {
-    body = h("div", { className: "kf-err" }, msg || "这个账号没有可选的 Kiro 区域");
+    body = h("div", { className: "kf-err" }, msg || t("md210"));
   } else {
     body = h("div", null, list.map((p) => h("div", { key: p.arn, className: "kf-region" },
       h("div", null,
@@ -60,19 +61,19 @@ function RegionModal(props) {
         h("div", { className: "kf-mail" }, p.name),
         regionCredit(p)),
       p.active
-        ? h("span", { className: "kf-cur" }, h("span", { className: "kf-dot on" }), "使用中")
-        : h(Btn, { disabled: busy || !!working, onClick: () => pick(p) }, working === p.arn ? "切换中…" : "切换"))));
+        ? h("span", { className: "kf-cur" }, h("span", { className: "kf-dot on" }), t("md211"))
+        : h(Btn, { disabled: busy || !!working, onClick: () => pick(p) }, working === p.arn ? t("md212") : t("md213")))));
   }
 
   return h(Modal, { onClose: close },
-    h("h3", null, "切换 Kiro 区域"),
-    h("p", null, "还是这个账号，换的是用哪个区域的额度。每个区域的额度分开算，换区域不用重新登录。"),
+    h("h3", null, t("md214")),
+    h("p", null, t("md215")),
     body,
     busy ? h("div", { className: "kf-warn", style: { marginTop: "12px" } },
-      (props.busyLabel || "有任务在运行") + "。等它们结束，才能切换区域。") : null,
+      (props.busyLabel || t("md207")) + t("xm04")) : null,
     h("div", { className: "kf-warn", style: { marginTop: busy ? "0" : "12px" } }, CRON_NOTICE),
     err ? h("div", { className: "kf-err" }, err) : null,
-    h("div", { className: "kf-rowend" }, h(Btn, { disabled: !!working, onClick: close }, "关闭")));
+    h("div", { className: "kf-rowend" }, h(Btn, { disabled: !!working, onClick: close }, t("md216"))));
 }
 
 // ---------- 导出 / 导入 ----------
@@ -86,26 +87,26 @@ function ExportModal(props) {
     setWorking(true);
     api("/export", { password }).then((r) => {
       setWorking(false);
-      if (r.ok) setResult(r); else setErr(r.msg || "导出失败");
+      if (r.ok) setResult(r); else setErr(r.msg || t("md217"));
     });
   };
   return h(Modal, { onClose: props.onClose },
-    h("h3", null, "导出"),
+    h("h3", null, t("md218")),
     result
       ? h(React.Fragment, null,
-          h("p", null, "已导出 " + result.size + " 字节。文件路径："),
+          h("p", null, t("xm05", { size: result.size })),
           h("div", { className: "kf-raw" }, result.path),
-          h("p", { style: { marginTop: "10px" } }, "密码不写进文件，忘记密码就解不开。"),
-          h("div", { className: "kf-rowend" }, h(Btn, { onClick: props.onClose }, "关闭")))
+          h("p", { style: { marginTop: "10px" } }, t("md219")),
+          h("div", { className: "kf-rowend" }, h(Btn, { onClick: props.onClose }, t("md220"))))
       : h(React.Fragment, null,
-          h("p", null, "所有账号备份打包成一个文件，AES-256-GCM 加密。"),
-          h(Field, { label: "密码" },
+          h("p", null, t("md221")),
+          h(Field, { label: t("md222") },
             h("input", { className: "kf-input", type: "password", value: password,
               onChange: (e) => setPassword(e.target.value) })),
           err ? h("div", { className: "kf-err" }, err) : null,
           h("div", { className: "kf-rowend" },
-            h(Btn, { onClick: props.onClose }, "取消"),
-            h(Btn, { solid: true, disabled: working || !password, onClick: go }, working ? "导出中…" : "导出"))));
+            h(Btn, { onClick: props.onClose }, t("md223")),
+            h(Btn, { solid: true, disabled: working || !password, onClick: go }, working ? t("md224") : t("md225")))));
 }
 
 function ImportModal(props) {
@@ -127,7 +128,7 @@ function ImportModal(props) {
     if (!file) { setFileB64(""); setFileName(""); setFileSize(0); return; }
     if (file.size > MAX_BYTES) {
       setFileB64(""); setFileName(file.name); setFileSize(file.size);
-      setErr("文件太大（上限 2 MB）");
+      setErr(t("md226"));
       return;
     }
     setFileName(file.name);
@@ -136,7 +137,7 @@ function ImportModal(props) {
       setFileB64(toBase64(buf));
     }).catch(() => {
       setFileB64("");
-      setErr("读不了这个文件");
+      setErr(t("md227"));
     });
   };
 
@@ -148,37 +149,37 @@ function ImportModal(props) {
       : { password, path };
     api("/import", payload).then((r) => {
       setWorking(false);
-      if (r.ok) setDone(r); else setErr(r.msg || "导入失败");
+      if (r.ok) setDone(r); else setErr(r.msg || t("md228"));
     });
   };
 
   const ready = !!password && (!!fileB64 || !!path.trim());
 
   return h(Modal, { onClose: props.onClose },
-    h("h3", null, "导入"),
+    h("h3", null, t("md229")),
     done
       ? h(React.Fragment, null,
-          h("p", null, done.msg || "导入完成"),
+          h("p", null, done.msg || t("md230")),
           h("div", { className: "kf-rowend" },
-            h(Btn, { solid: true, onClick: () => { props.onClose(); props.onChanged(); } }, "好")))
+            h(Btn, { solid: true, onClick: () => { props.onClose(); props.onChanged(); } }, t("md231"))))
       : h(React.Fragment, null,
-          h("p", null, "同名账号不覆盖，会被跳过。"),
-          h(Field, { label: "选择导出文件" },
+          h("p", null, t("md232")),
+          h(Field, { label: t("md233") },
             h("input", { type: "file", accept: ".skex", className: "kf-file", onChange: onFile })),
           fileName
             ? h("div", { className: "kf-hint" }, fileName + (fileSize ? " · " + Math.round(fileSize / 1024) + " KB" : ""))
             : null,
-          h(Field, { label: "或者填文件路径（备用）" },
+          h(Field, { label: t("md234") },
             h("input", { className: "kf-input", value: path, placeholder: "~/Downloads/shiftkey-….skex",
               onChange: (e) => setPath(e.target.value) })),
-          h(Field, { label: "密码" },
+          h(Field, { label: t("md235") },
             h("input", { className: "kf-input", type: "password", value: password,
               onChange: (e) => setPassword(e.target.value) })),
           err ? h("div", { className: "kf-err" }, err) : null,
           h("div", { className: "kf-rowend" },
-            h(Btn, { onClick: props.onClose }, "取消"),
+            h(Btn, { onClick: props.onClose }, t("md236")),
             h(Btn, { solid: true, disabled: working || !ready, onClick: go },
-              working ? "导入中…" : "导入"))));
+              working ? t("md237") : t("md238")))));
 }
 
 function TextModal(props) {
@@ -187,24 +188,24 @@ function TextModal(props) {
   const [working, setWorking] = useState(false);
   const go = () => {
     const v = value.trim();
-    if (!v) { setErr("不能为空"); return; }
+    if (!v) { setErr(t("md239")); return; }
     setWorking(true);
     props.onSubmit(v).then((r) => {
       setWorking(false);
       if (r && r.ok) props.onClose();
-      else setErr((r && r.msg) || "操作失败");
+      else setErr((r && r.msg) || t("md240"));
     });
   };
   return h(Modal, { onClose: props.onClose },
     h("h3", null, props.title),
     props.hint ? h("p", null, props.hint) : null,
-    h(Field, { label: props.label || "名字" },
+    h(Field, { label: props.label || t("md241") },
       h("input", { className: "kf-input", value, onChange: (e) => setValue(e.target.value),
         onKeyDown: (e) => { if (e.key === "Enter") go(); } })),
     err ? h("div", { className: "kf-err" }, err) : null,
     h("div", { className: "kf-rowend" },
-      h(Btn, { onClick: props.onClose }, "取消"),
-      h(Btn, { solid: true, disabled: working, onClick: go }, props.confirm || "确定")));
+      h(Btn, { onClick: props.onClose }, t("md242")),
+      h(Btn, { solid: true, disabled: working, onClick: go }, props.confirm || t("md243"))));
 }
 
 function ConfirmModal(props) {
@@ -213,8 +214,8 @@ function ConfirmModal(props) {
     h("p", null, props.text),
     props.notice ? h("div", { className: "kf-warn" }, props.notice) : null,
     h("div", { className: "kf-rowend" },
-      h(Btn, { onClick: props.onClose }, "取消"),
-      h(Btn, { solid: true, onClick: props.onConfirm }, props.confirm || "确定")));
+      h(Btn, { onClick: props.onClose }, t("md244")),
+      h(Btn, { solid: true, onClick: props.onConfirm }, props.confirm || t("md245"))));
 }
 
 export { RegionModal, ExportModal, ImportModal, TextModal, ConfirmModal };

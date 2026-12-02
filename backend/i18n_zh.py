@@ -1,7 +1,38 @@
 """后台文案·中文（原文，与 1.1.0 一字不差）。键见 i18n.py 的 t()。"""
 
 ZH = {
-    # ---- settings 校验 ----
+    # ---- 区域名 ----
+    "region.us": "美国",
+    "region.eu": "欧洲",
+    "region.ap": "亚太",
+    "region.ca": "加拿大",
+    "region.sa": "南美",
+    "region.me": "中东",
+    "region.af": "非洲",
+    "region.il": "以色列",
+    "region.mx": "墨西哥",
+    # ---- 额度提醒 / 最近记录 ----
+    "alert.over_started": "{where}开始超额：已超出 {over_fmt}，超额约 ${cost}（估算，以账单为准），超出的部分要另外付钱",
+    "alert.full_no_overage": "，超额没开，用满就停",
+    "alert.full_used_up": "{where}额度用完了（{used} / {limit}）",
+    "alert.near_used": "{where}已用 {percentage}%（{used} / {limit}）",
+    "alert.prefix": "额度提醒：",
+    "alert.prefix_many": "额度提醒（{count} 条）：",
+    "alert.joiner": "；",
+    "pool_state.switch_busy": "正在更新额度或正在切换，请几秒后再试",
+    "pool_state.region_not_changed": "区域没换成",
+    "pool_state.cli_switch_failed": "kiro-cli 没换成功",
+    "pool_state.slot_not_in_pool": "这一格不在账号池里",
+    "pool_state.already_this_slot": "已经是这一格了",
+    "pool_state.switch_failed": "没有切成功",
+    "pool_state.switched_to": "已切到「{name}」{region}",
+    "pool_state.push_error": "推送出错",
+    "pool_state.push_failed_log": "Kiro Crew 通知没推出去（{why}），改用 osascript：{text}",
+    "pool_state.push_failed_unknown": "未知原因",
+    "pool_state.feishu_failed_log": "飞书提醒没发出去（{why}）",
+    "pool_state.feishu_send_error": "发送出错",
+    "pool_state.feishu_prefix": "ShiftKey 额度提醒\n",
+    # ---- server 路由 ----
     "settings.threshold_range": "threshold 要是 10 到 99 的整数",
     "settings.order_rule": "order 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
     "settings.skip_rule": "skip 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
