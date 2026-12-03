@@ -175,6 +175,7 @@ ZH = {
     "dg.backup_all_encrypted": "备份都是加密的",
     "dg.backup_plain_left": "还有 {count} 个备份文件是明文",
     "dg.backup_migrate_hint": "重启 ShiftKey 后台会自动把它们加密。",
+    "dg.backup_encrypt_next_start": "下次启动 ShiftKey 时会加密。",
     "dg.backup_unreadable": "钥匙串暂时读不到（退出码 {why}）",
     "dg.backup_key_missing": "备份钥匙没了，已有的加密备份解不开",
     "dg.item_error": "这项检查出错了",

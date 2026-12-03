@@ -186,6 +186,7 @@ EN = {
     "dg.backup_all_encrypted": "Backups are all encrypted",
     "dg.backup_plain_left": "{count} backup files are still plaintext",
     "dg.backup_migrate_hint": "Restarting the ShiftKey backend encrypts them automatically.",
+    "dg.backup_encrypt_next_start": "ShiftKey will encrypt them the next time it starts.",
     "dg.backup_unreadable": "The keychain could not be read right now (exit code {why})",
     "dg.backup_key_missing": "The backup key is gone; existing encrypted backups cannot be decrypted",
     "dg.item_error": "This check failed",
