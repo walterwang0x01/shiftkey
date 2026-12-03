@@ -45,7 +45,7 @@ class UseSlotTests(ServerCase):
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"], body)
         self.assertIn("已切到", body["msg"])
-        self.assertEqual(body["notice"], server.RESTART_NOTICE)
+        self.assertEqual(body["notice"], server.restart_notice())
         self.assertEqual((self.fake.email, self.fake.arn), ("b@example.com", EU))
         self.assertEqual(self.fake.used, ["b"])
         self.assertEqual(self.picker.selected, [EU])

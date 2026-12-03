@@ -75,11 +75,13 @@ def store():
     return STORE_OBJ
 
 
-RESTART_NOTICE = ("已切换。Kiro Crew 跟着 kiro-cli 用同一个登录时不用重启：新开的对话用新号，"
-                  "开着的对话发下一条消息时换过去。")
+def restart_notice():
+    """切换成功后的说明：新对话用新号，开着的对话发下一条消息时换。按后台语言出。"""
+    return i18n.t("server.restart_notice_1") + i18n.t("server.restart_notice_2")
 
-REGION_NOTICE = ("已切到{label}。Kiro Crew 跟着 kiro-cli 用同一个登录时不用重启：新开的对话用这个区域，"
-                 "开着的对话发下一条消息时换过去。")
+def region_notice(label):
+    """只换区域（不动账号）后的说明，按后台语言出。"""
+    return i18n.t("server.region_notice_1", label=label) + i18n.t("server.region_notice_2")
 
 # 测试会替换成假的检查函数
 RUNNING_CHECK = running_check.check_running
@@ -188,14 +190,14 @@ def running_state():
     try:
         state = RUNNING_CHECK()
     except Exception:
-        return {"busy": True, "reason": "读不到运行状态：检查过程出错", "sessions": []}
+        return {"busy": True, "reason": i18n.t("running_check.check_failed"), "sessions": []}
     if not isinstance(state, dict) or "busy" not in state:
-        return {"busy": True, "reason": "读不到运行状态：检查结果格式不对", "sessions": []}
+        return {"busy": True, "reason": i18n.t("server.check_result_bad_shape"), "sessions": []}
     return state
 
 
 def busy_reply(state):
-    return {"ok": False, "busy": True, "reason": state.get("reason") or "有任务在运行",
+    return {"ok": False, "busy": True, "reason": state.get("reason") or i18n.t("server.tasks_running"),
             "sessions": state.get("sessions") or []}
 
 
@@ -208,10 +210,14 @@ def auto_crew_busy():
     state = running_state()
     if not state.get("busy"):
         return ""
-    reason = state.get("reason") or "有任务在运行"
-    if reason.startswith("读不到"):
-        return reason.replace("读不到运行状态", "读不到 Kiro Crew 的运行状态", 1) + "，先不切"
-    return "Kiro Crew " + (reason if reason.startswith("有") else "有 " + reason) + "，等跑完再切"
+    reason = state.get("reason") or i18n.t("server.tasks_running")
+    if reason.startswith(i18n.t("server.unreadable_prefix")):
+        return (reason.replace(i18n.t("server.unreadable_state"), i18n.t("server.unreadable_crew_state"), 1)
+                + i18n.t("server.not_switching_suffix"))
+    return ("Kiro Crew "
+            + (reason if reason.startswith(i18n.t("server.have_prefix"))
+               else i18n.t("server.have_prefix") + " " + reason)
+            + i18n.t("server.wait_finish_suffix"))
 
 
 def auto_busy():
@@ -233,7 +239,7 @@ def current_credits():
     out = {"available": False, "region": region,
            "label": regions.kiro_label(region) if region else "", "email": who.get("email") or ""}
     if not out["email"] or not arn:
-        out["reason"] = "kiro-cli 现在没有登录，或者没选 Kiro 区域"
+        out["reason"] = i18n.t("pool_credits.not_logged_in")
         return out
     data = pool_state.load(pool_state_instance().root)
     key = pool_state.slot_key(out["email"], arn)
@@ -246,7 +252,7 @@ def current_credits():
         if error:
             out["stale"] = error.get("text") or ""
         return out
-    out["reason"] = (error.get("text") if error else "") or "正在读这个账号的额度…"
+    out["reason"] = (error.get("text") if error else "") or i18n.t("server.reading_credits")
     return out
 
 
@@ -271,22 +277,24 @@ def crew_account_state():
 
 def switch_region(arn):
     """换 Kiro 区域。返回 (http 状态码, 回给页面的内容)。调用方已经确认没有任务在跑。"""
-    label = regions.kiro_label(profile_picker.region_of(arn)) or "这个区域"
+    label = regions.kiro_label(profile_picker.region_of(arn)) or i18n.t("server.this_region")
     if store().current_profile()["arn"] == arn:
-        return 200, {"ok": True, "msg": f"已经是{label}了", "notice": ""}
+        return 200, {"ok": True, "msg": i18n.t("server.already_this_region", label=label), "notice": ""}
     ok, msg = PROFILE_PICKER.select_profile(KIRO_CLI, arn)
     # 换没换成以 kiro-cli 数据库为准，不信按键那一步自己说的
     if store().current_profile()["arn"] != arn:
-        return 200, {"ok": False, "msg": (msg or "kiro-cli 没换成功") + "。现在的区域没变。"}
+        return 200, {"ok": False, "msg": ((msg or i18n.t("pool_state.cli_switch_failed"))
+                                      + i18n.t("server.region_unchanged_suffix"))}
     pool_instance().refresh_in_background()
     # 这个账号的备份也跟着记下新区域，以后切回这个账号时还是这个区域
     note = ""
     name = store().primary_backup(account_store.login_key(store().current_for_display()))
     if name:
         saved, why = store().update_backup(name)
-        note = f"备份「{name}」也已更新。" if saved else f"备份「{name}」没更新：{why}。"
-    return 200, {"ok": True, "msg": f"已切到{label}。{note}",
-                 "notice": REGION_NOTICE.format(label=label)}
+        note = (i18n.t("server.backup_updated", name=name) if saved
+                else i18n.t("server.backup_not_updated", name=name, why=why))
+    return 200, {"ok": True, "msg": i18n.t("server.switched_region_msg", label=label, note=note),
+                 "notice": region_notice(label)}
 
 
 # ---------- HTTP ----------
@@ -342,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
         if self._route() == "/api/list":
             if not os.path.isfile(store().db_path):
                 return self._json(200, {"current_email": "", "accounts": [],
-                                        "error": "找不到 Kiro CLI 数据库，确认装了 Kiro CLI 并登录过"})
+                                        "error": i18n.t("server.kiro_db_missing")})
             payload = store().list_accounts()
             expired = expired_login_emails()
             for account in payload.get("accounts", []):
@@ -354,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
         if self._route() == "/api/profiles":
             who = store().current_for_display()
             if not who.get("email"):
-                return self._json(200, {"ok": False, "msg": "当前没有登录", "profiles": []})
+                return self._json(200, {"ok": False, "msg": i18n.t("profile_picker.not_logged_in"), "profiles": []})
             ok, msg, items = PROFILE_PICKER.list_profiles(KIRO_CLI)
             current = store().current_profile()["arn"]
             readings = pool_state.load(pool_state_instance().root)["readings"]
@@ -495,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
             if ok:
                 pool_instance().refresh_in_background()
             return self._json(200, {"ok": ok, "busy": False, "msg": msg,
-                                    "notice": RESTART_NOTICE if ok else ""})
+                                    "notice": restart_notice() if ok else ""})
 
         if self._route() == "/api/use-slot":
             arn = str(data.get("arn", "") or "").strip()
@@ -520,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
                                         "reason": text, "sessions": []})
             if ok:
                 pool_instance().refresh_in_background()
-            notice = RESTART_NOTICE if ok and msg != i18n.t(pool_state.ALREADY_THIS_SLOT) else ""
+            notice = restart_notice() if ok and msg != i18n.t(pool_state.ALREADY_THIS_SLOT) else ""
             return self._json(200, {"ok": ok, "busy": False, "msg": msg, "notice": notice})
 
         if self._route() == "/api/pool/refresh":
@@ -576,11 +584,11 @@ class Handler(BaseHTTPRequestHandler):
             webhook = feishu_cfg.get("webhook") or ""
             if not webhook:
                 return self._json(400, {"ok": False, "msg": i18n.t("route.feishu_not_set")})
-            ok, why = feishu.send("ShiftKey 测试消息", webhook,
+            ok, why = feishu.send(i18n.t("server.feishu_test_text"), webhook,
                                   feishu_cfg.get("secret") or None)
             return self._json(200, {"ok": ok,
                                     "msg": i18n.t("route.feishu_test_sent") if ok
-                                    else "飞书提醒没发出去（" + why + "）"})
+                                    else i18n.t("pool_state.feishu_failed_log", why=why)})
 
         if self._route() == "/api/settings/feishu/clear":
             settings.save({"feishu": {}}, pool_state_instance().root)
@@ -625,9 +633,9 @@ class Handler(BaseHTTPRequestHandler):
             except export_import.ExportError as e:
                 return self._json(400, {"ok": False, "msg": str(e)})
             except Exception:
-                return self._json(500, {"ok": False, "msg": "导出失败"})
+                return self._json(500, {"ok": False, "msg": i18n.t("usage_export.failed")})
             return self._json(200, {"ok": True, "path": path, "size": size,
-                                    "msg": f"已导出到 {path}"})
+                                    "msg": i18n.t("server.exported_to", path=path)})
 
         if self._route() == "/api/import":
             password = str(data.get("password", "") or "")
@@ -640,31 +648,32 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     blob = base64.b64decode(file_b64, validate=True)
                 except Exception:
-                    return self._json(400, {"ok": False, "msg": "文件内容不对"})
+                    return self._json(400, {"ok": False, "msg": i18n.t("server.bad_file_content")})
                 if len(blob) > MAX_IMPORT_BYTES:
-                    return self._json(400, {"ok": False, "msg": "文件太大"})
+                    return self._json(400, {"ok": False, "msg": i18n.t("server.file_too_big")})
             elif path:
                 try:
                     with open(os.path.expanduser(path), "rb") as f:
                         blob = f.read()
                 except Exception:
-                    return self._json(400, {"ok": False, "msg": "读不到这个文件"})
+                    return self._json(400, {"ok": False, "msg": i18n.t("server.file_unreadable")})
             else:
-                return self._json(400, {"ok": False, "msg": "请选择文件或填写路径"})
+                return self._json(400, {"ok": False, "msg": i18n.t("server.no_file_or_path")})
             try:
                 result = export_import.ExportImport(store()).import_bytes(blob, password)
             except export_import.ExportError as e:
                 return self._json(400, {"ok": False, "msg": str(e)})
             except Exception:
-                return self._json(500, {"ok": False, "msg": "导入失败"})
-            msg = f"导入了 {len(result['imported'])} 个账号"
+                return self._json(500, {"ok": False, "msg": i18n.t("server.import_failed")})
+            msg = i18n.t("server.imported_count", count=len(result["imported"]))
             if result["skipped"]:
-                msg += f"，跳过同名账号 {len(result['skipped'])} 个：" + "、".join(result["skipped"])
+                msg += (i18n.t("server.skipped_same_name", count=len(result["skipped"]))
+                    + i18n.t("server.name_joiner").join(result["skipped"]))
             if file_name:
-                msg = f"从「{file_name}」{msg}"
+                msg = i18n.t("server.imported_from", name=file_name, msg=msg)
             return self._json(200, {"ok": True, "msg": msg, **result})
 
-        return self._json(404, {"ok": False, "msg": "没有这个接口"})
+        return self._json(404, {"ok": False, "msg": i18n.t("server.no_such_route")})
 
 
 class Server(ThreadingHTTPServer):
