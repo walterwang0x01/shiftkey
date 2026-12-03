@@ -278,10 +278,20 @@ def expired_backup_count(store, root=None):
 
 
 def check_backup_encryption(store):
-    """检查备份加密：全都加密了算正常；还有明文的算不稳；钥匙串读不到算有问题。"""
-    key, state = backup_crypto.get_key(runner=store.keychain_runner,
-                                       accounts_dir=store.root)
-    plain = encrypted = 0
+    """检查备份加密：全都加密了算正常；还有明文的算不稳；钥匙串读不到算有问题。
+
+    只读：不调 backup_crypto.get_key —— 新装机器（钥匙串回 44、还没有加密文件）
+    它会生成新钥匙写进钥匙串，点一下「自检」钥匙串就多出一条记录。这里只用
+    read_key_hex 和 has_encrypted_files 看一眼，绝不改钥匙串。
+    """
+    hex_text, code = backup_crypto.read_key_hex(store.keychain_runner)
+    key_ok = False
+    if hex_text:
+        try:
+            key_ok = len(bytes.fromhex(hex_text)) == backup_crypto.KEY_BYTES
+        except ValueError:
+            key_ok = False
+    plain = 0
     for name in store.names():
         for filename in account_store.ENCRYPTED_FILES:
             try:
@@ -289,19 +299,24 @@ def check_backup_encryption(store):
                     head = f.read(len(backup_crypto.MAGIC))
             except OSError:
                 continue
-            if not head:
-                continue
-            if head.startswith(backup_crypto.MAGIC):
-                encrypted += 1
-            else:
+            if head and not head.startswith(backup_crypto.MAGIC):
                 plain += 1
-    if state == backup_crypto.MISSING:
+    if not key_ok:
+        if code == backup_crypto.NOT_FOUND:
+            # 钥匙串里确实没有这条记录
+            if backup_crypto.has_encrypted_files(store.root):
+                return _item("backup", i18n.t("dg.backup_label"), "problem",
+                             i18n.t("dg.backup_key_missing"), relogin_advice())
+            if plain:
+                # 有明文备份：等下次启动后台再加密，这里不生成钥匙
+                return _item("backup", i18n.t("dg.backup_label"), "unstable",
+                             i18n.t("dg.backup_plain_left", count=plain),
+                             i18n.t("dg.backup_encrypt_next_start"))
+            return _item("backup", i18n.t("dg.backup_label"), "ok",
+                         i18n.t("dg.backup_all_encrypted"), i18n.t("dg.no_action"))
+        # 别的退出码，或读到的不是合格的钥匙
         return _item("backup", i18n.t("dg.backup_label"), "problem",
-                     i18n.t("dg.backup_key_missing"), relogin_advice())
-    if state == backup_crypto.UNAVAILABLE:
-        why = backup_crypto.unavailable_reason(store.keychain_runner)
-        return _item("backup", i18n.t("dg.backup_label"), "problem",
-                     i18n.t("dg.backup_unreadable", why=why), i18n.t("dg.retry_later"))
+                     i18n.t("dg.backup_unreadable", why=code), i18n.t("dg.retry_later"))
     if plain:
         return _item("backup", i18n.t("dg.backup_label"), "unstable",
                      i18n.t("dg.backup_plain_left", count=plain),

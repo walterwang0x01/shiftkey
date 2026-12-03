@@ -182,6 +182,9 @@ class DiagnoseBackupTests(TempCase):
         self.assertTrue(self.store.save_account("acct")[0])
         backup_crypto.reset_cached_key()
         self.kc.backup_key_fail = 0
+        # fail=0 + backup_key=None 其实是「钥匙串 44 找不到」，自检只读时不算有钥匙；
+        # 要测「有钥匙、还有明文」就得真的放一把钥匙
+        self.kc.backup_key = bytes(range(32)).hex()
         item = self.item()
         self.assertEqual(item["status"], "unstable")
         self.assertEqual(item["detail"],
@@ -205,6 +208,29 @@ class DiagnoseBackupTests(TempCase):
         self.assertEqual(item["status"], "problem")
         self.assertEqual(item["detail"], i18n.t("dg.backup_key_missing"))
         self.assertEqual(item["advice"], diagnose.relogin_advice())
+
+    def test_keychain_44_without_encrypted_files_never_writes_a_key(self):
+        """新装机器（44、还没有加密文件）：自检只看，绝不生成钥匙写进钥匙串。"""
+        # 先在没有钥匙时保存（备份全是明文），再让钥匙串回 44
+        self.kc.backup_key_fail = 52
+        self.assertTrue(self.store.save_account("acct")[0])
+        backup_crypto.reset_cached_key()
+        self.kc.backup_key_fail = backup_crypto.NOT_FOUND
+        item = self.item()
+        self.assertEqual(item["status"], "unstable")
+        self.assertEqual(item["detail"], i18n.t("dg.backup_plain_left", count=3))
+        self.assertEqual(item["advice"], i18n.t("dg.backup_encrypt_next_start"))
+        # add-generic-password 一次都没调：自检里连备份钥匙都不许生成
+        self.assertEqual([w for w in self.kc.writes if w[0] == backup_crypto.KEY_SERVICE], [])
+        self.assertIsNone(self.kc.backup_key)
+
+    def test_keychain_44_without_any_backup_is_ok(self):
+        """44、一份备份都没有：正常，也不写钥匙串。"""
+        self.kc.backup_key_fail = backup_crypto.NOT_FOUND
+        item = self.item()
+        self.assertEqual(item["status"], "ok")
+        self.assertEqual(item["detail"], i18n.t("dg.backup_all_encrypted"))
+        self.assertEqual([w for w in self.kc.writes if w[0] == backup_crypto.KEY_SERVICE], [])
 
     def test_the_item_is_part_of_the_self_check(self):
         # 边界：run() 组装的项里有「备份加密」
