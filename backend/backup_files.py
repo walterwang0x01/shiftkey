@@ -48,13 +48,36 @@ def _read_backup_file(store, d, filename):
     return raw.decode("utf-8", "surrogateescape"), ""
 
 
+def _target_is_encrypted(path):
+    """目标文件存在且以 SKENC1 开头（是加密的）。读不了或不在都算不是。"""
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(backup_crypto.MAGIC)).startswith(backup_crypto.MAGIC)
+    except OSError:
+        return False
+
+
+def has_encrypted_target(store, d):
+    """d 这份备份里，要加密落盘的那几个文件有没有任何一个现在就是加密的。"""
+    for filename in ENCRYPTED_FILES:
+        if _target_is_encrypted(os.path.join(d, filename)):
+            return True
+    return False
+
+
 def _write_backup_file(store, d, filename, text):
-    """写一份备份文件：有钥匙就加密，拿不到钥匙就照旧写明文。原子替换，0600。"""
+    """写一份备份文件：有钥匙就加密；拿不到钥匙时，目标已经是加密文件就不写
+    （把密文换成明文，备份就再也解不开了），目标不在或本来是明文才写明文。
+
+    返回 True = 写成了；False = 没写（目标文件一个字节都没动）。原子替换，0600。
+    """
+    path = os.path.join(d, filename)
     raw = text.encode("utf-8")
     key, _state = _backup_key(store)
     if key is not None:
         raw = backup_crypto.encrypt(raw, filename, key)
-    path = os.path.join(d, filename)
+    elif _target_is_encrypted(path):
+        return False
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".bk-")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -67,6 +90,7 @@ def _write_backup_file(store, d, filename, text):
         except OSError:
             pass
         raise
+    return True
 
 
 def read_backup_raw(store, name, filename):
@@ -78,9 +102,11 @@ def read_backup_raw(store, name, filename):
 
 
 def write_backup_raw(store, name, filename, raw):
-    """导入用：把一段明文内容写进备份文件（有钥匙就加密）。"""
-    _write_backup_file(store, store.acct_dir(name), filename,
-                       raw.decode("utf-8", "surrogateescape"))
+    """导入用：把一段明文内容写进备份文件（有钥匙就加密）。
+
+    返回 False = 没写成（目标是加密文件、钥匙又拿不到），调用方要当失败。"""
+    return _write_backup_file(store, store.acct_dir(name), filename,
+                              raw.decode("utf-8", "surrogateescape"))
 
 
 def backup_locked(store, name):
