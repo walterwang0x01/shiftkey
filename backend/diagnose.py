@@ -303,8 +303,8 @@ def check_backup_encryption(store):
                 plain += 1
     if not key_ok:
         if code == backup_crypto.NOT_FOUND:
-            # 钥匙串里确实没有这条记录
-            if backup_crypto.has_encrypted_files(store.root):
+            # 钥匙串里确实没有这条记录：有加密文件（或说不准有没有）都当钥匙没了报
+            if backup_crypto.has_encrypted_files(store.root) is not False:
                 return _item("backup", i18n.t("dg.backup_label"), "problem",
                              i18n.t("dg.backup_key_missing"), relogin_advice())
             if plain:

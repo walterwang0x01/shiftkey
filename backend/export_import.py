@@ -175,6 +175,7 @@ class ExportImport:
                 os.chmod(target, 0o700)
             except Exception:
                 pass
+            ok_account = True
             for filename in FILES:
                 if filename not in files:
                     continue
@@ -183,18 +184,22 @@ class ExportImport:
                 except Exception:
                     continue
                 if filename in ENCRYPTED_FILES:
-                    # 写进去以后按当前钥匙加密（没钥匙时 store 会照旧写明文）
+                    # 写进去以后按当前钥匙加密；目标是加密文件、钥匙又拿不到时
+                    # store 会拒绝写（返回 False），这个账号不算导入成功
                     try:
-                        self.store.write_backup_raw(name, filename, raw)
+                        written = self.store.write_backup_raw(name, filename, raw)
                     except Exception:
                         continue
+                    if not written:
+                        ok_account = False
                     continue
                 path = os.path.join(target, filename)
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as f:
                     f.write(raw)
                 os.chmod(path, 0o600)
-            imported.append(name)
+            if ok_account:
+                imported.append(name)
         return {"imported": sorted(imported), "skipped": sorted(skipped)}
 
 

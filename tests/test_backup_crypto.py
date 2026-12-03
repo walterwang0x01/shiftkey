@@ -144,6 +144,28 @@ class KeyManagementTests(unittest.TestCase):
         self.assertEqual(state, backup_crypto.MISSING)
         self.assertEqual(kc.adds(), [], "已经有加密文件时 44 也不生成")
 
+    def test_has_encrypted_files_tri_state(self):
+        """False = 确实没有；True = 有 SKENC1；读不了的文件不算「没有」。"""
+        self.assertIs(backup_crypto.has_encrypted_files(self.accounts_dir()), False)
+        self.seed_encrypted_file()
+        self.assertIs(backup_crypto.has_encrypted_files(self.accounts_dir()), True)
+
+    def test_unreadable_file_with_44_never_generates(self):
+        """accounts 下有读不了的文件（chmod 000，结束改回来）、钥匙串回 44：
+        说不准有没有加密文件，绝不生成新钥匙（生成了原来的文件就永远解不开了）。"""
+        path = os.path.join(self.accounts_dir(), "acct1", "token.hex")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"probably-encrypted")
+        os.chmod(path, 0o000)
+        self.addCleanup(os.chmod, path, 0o644)
+        self.assertIsNone(backup_crypto.has_encrypted_files(self.accounts_dir()))
+        kc = FakeKeychain()
+        key, state = backup_crypto.get_key(runner=kc, accounts_dir=self.accounts_dir())
+        self.assertIsNone(key)
+        self.assertEqual(state, backup_crypto.UNAVAILABLE)
+        self.assertEqual(kc.adds(), [], "说不准有没有加密文件时，44 也不生成")
+
     def test_duplicate_add_rereads_and_uses_existing(self):
         # 别的写入方已经放好了钥匙：我们的 add 撞 45，再读一次，用读到的
         kc = FakeKeychain(fail_adds=(backup_crypto.ALREADY_EXISTS,))

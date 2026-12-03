@@ -128,6 +128,38 @@ class MigrationTests(TempCase):
             self.assertEqual(read_bytes(os.path.join(d, filename)), before[filename])
         self.assertEqual([n for n in os.listdir(d) if n.endswith(".migrating")], [])
 
+    def test_write_refuses_to_downgrade_encrypted_backup(self):
+        """目标是加密文件、钥匙串读不到：不写、返回失败，原文件一个字节没动；
+        目标不在或本来就是明文时，照旧写明文。"""
+        d = self.save_plain_backup()
+        self.store.migrate_backups_to_encrypted()
+        before = {name: read_bytes(os.path.join(d, name))
+                  for name in ("token.hex", "devreg.hex", "auth_kv.tsv")}
+        backup_crypto.reset_cached_key()
+        self.kc.backup_key_fail = 52     # 钥匙串暂时读不到
+        self.assertFalse(self.store._write_backup_file(d, "token.hex", "new-token-hex"))
+        self.assertEqual(read_bytes(os.path.join(d, "token.hex")), before["token.hex"])
+        self.assertFalse(self.store._write_backup_file(d, "auth_kv.tsv", "k\tv\n"))
+        self.assertEqual(read_bytes(os.path.join(d, "auth_kv.tsv")), before["auth_kv.tsv"])
+        # 目标不在 → 照旧写明文（老行为）
+        os.unlink(os.path.join(d, "devreg.hex"))
+        self.assertTrue(self.store._write_backup_file(d, "devreg.hex", "plain-devreg"))
+        self.assertEqual(read_bytes(os.path.join(d, "devreg.hex")), b"plain-devreg")
+
+    def test_resaving_encrypted_backup_without_key_fails_and_keeps_files(self):
+        """重新备份一份已是加密的备份、钥匙串读不到：整个保存失败，文件原样。"""
+        d = self.save_plain_backup()
+        self.store.migrate_backups_to_encrypted()
+        before = {name: read_bytes(os.path.join(d, name))
+                  for name in ("token.hex", "devreg.hex", "auth_kv.tsv")}
+        backup_crypto.reset_cached_key()
+        self.kc.backup_key_fail = 52
+        ok, msg = self.store.save_account("acct")
+        self.assertFalse(ok)
+        self.assertEqual(msg, i18n.t("account_store.save_needs_key"))
+        for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
+            self.assertEqual(read_bytes(os.path.join(d, filename)), before[filename])
+
     def test_key_missing_marks_locked_and_keeps_files(self):
         d = self.save_plain_backup()
         self.store.migrate_backups_to_encrypted()
@@ -255,6 +287,21 @@ class DiagnoseBackupTests(TempCase):
         item = self.item()
         self.assertEqual(item["status"], "ok")
         self.assertEqual(item["detail"], i18n.t("dg.backup_all_encrypted"))
+        self.assertEqual([w for w in self.kc.writes if w[0] == backup_crypto.KEY_SERVICE], [])
+
+    def test_unreadable_files_with_44_is_a_problem(self):
+        """accounts 下有读不了的文件（chmod 000，结束改回来）、钥匙串 44：
+        说不准有没有加密备份，自检按「钥匙没了」报问题，也不写钥匙串。"""
+        path = os.path.join(self.root, "acct", "token.hex")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"maybe-encrypted")
+        os.chmod(path, 0o000)
+        self.addCleanup(os.chmod, path, 0o644)
+        self.kc.backup_key_fail = backup_crypto.NOT_FOUND
+        item = self.item()
+        self.assertEqual(item["status"], "problem")
+        self.assertEqual(item["detail"], i18n.t("dg.backup_key_missing"))
         self.assertEqual([w for w in self.kc.writes if w[0] == backup_crypto.KEY_SERVICE], [])
 
     def test_the_item_is_part_of_the_self_check(self):

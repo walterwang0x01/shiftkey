@@ -559,8 +559,8 @@ class AccountStore:
 
     # ---------- 写 ----------
     def _write_hex(self, d, filename, raw):
-        """token.hex / devreg.hex：同一对读写函数，有钥匙就加密。"""
-        self._write_backup_file(d, filename, (raw or b"").hex())
+        """token.hex / devreg.hex：同一对读写函数，有钥匙就加密。返回写没写成。"""
+        return self._write_backup_file(d, filename, (raw or b"").hex())
 
     def save_account(self, name, whoami_text=None):
         """把当前登录状态整套备份成 <name>。"""
@@ -581,6 +581,12 @@ class AccountStore:
             os.chmod(d, 0o700)
         except Exception:
             pass
+
+        # 钥匙拿不到、目标文件又是加密的时候，写下去会把密文换成明文（备份就
+        # 再也解不开了）：先探一下，绝不把已有的加密备份降级成明文
+        key, _key_state = self._backup_key()
+        if key is None and backup_files.has_encrypted_target(self, d):
+            return False, i18n.t("account_store.save_needs_key")
 
         self._write_hex(d, "token.hex", token)
         self._write_hex(d, "devreg.hex", devreg)
@@ -653,9 +659,15 @@ class AccountStore:
         return kv, st
 
     def _write_rows(self, d, kv, st):
-        self._write_backup_file(d, "auth_kv.tsv", "".join(f"{k}\t{v}\n" for k, v in kv))
+        """auth_kv.tsv 走加密读写；state.tsv 已确认无令牌，保持明文。
+
+        返回写没写成：auth_kv 被拒（目标加密、钥匙拿不到）就一行都不写。"""
+        if not self._write_backup_file(d, "auth_kv.tsv",
+                                       "".join(f"{k}\t{v}\n" for k, v in kv)):
+            return False
         _replace_file(os.path.join(d, "state.tsv"),
                       "".join(f"{k}\thex:{v}\n" for k, v in st))
+        return True
 
     # ---------- 登录那几行（给读额度用） ----------
     def login_rows(self, name=None):
@@ -715,13 +727,15 @@ class AccountStore:
             lines.append(line)
         if not hit:
             return False
-        self._write_backup_file(d, "auth_kv.tsv", "\n".join(lines) + "\n")
+        if not self._write_backup_file(d, "auth_kv.tsv", "\n".join(lines) + "\n"):
+            return False     # 目标是加密的、钥匙串暂时读不到：不动它
         # token.hex 是同一个令牌的另一份（切换时写进钥匙串），一样只在它还是旧的时才换
         if key == keychain.SERVICE_TOKEN:
             token_text, token_state = self._read_backup_file(d, "token.hex")
             if (token_state == "" and token_text is not None
                     and token_text.strip().lower() == old_hex):
-                self._write_backup_file(d, "token.hex", new_hex)
+                if not self._write_backup_file(d, "token.hex", new_hex):
+                    return False
         return True
 
     @staticmethod

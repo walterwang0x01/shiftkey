@@ -73,10 +73,21 @@ def write_key_hex(hex_text, runner=None):
 
 
 def has_encrypted_files(accounts_dir):
-    """accounts 目录下有没有任何内容以 SKENC1 开头的文件。"""
+    """accounts 目录下有没有任何内容以 SKENC1 开头的文件。
+
+    返回 True = 有；False = 确实没有；None = 说不准（有读不了的文件，可能
+    是加密的）。绝不能把「读不了」当成「没有」：钥匙串这时又正好回 44 的
+    话，get_key 会生成一把新钥匙，原来的加密文件就永远解不开了。
+    """
     if not accounts_dir or not os.path.isdir(accounts_dir):
         return False
-    for base, _dirs, names in os.walk(accounts_dir):
+    uncertain = False
+
+    def _scandir_error(_err):
+        nonlocal uncertain
+        uncertain = True
+
+    for base, _dirs, names in os.walk(accounts_dir, onerror=_scandir_error):
         for name in names:
             path = os.path.join(base, name)
             try:
@@ -84,8 +95,8 @@ def has_encrypted_files(accounts_dir):
                     if f.read(len(MAGIC)) == MAGIC:
                         return True
             except OSError:
-                continue
-    return False
+                uncertain = True
+    return None if uncertain else False
 
 
 def unavailable_reason(runner=None):
@@ -105,9 +116,9 @@ def get_key(runner=None, accounts_dir=None):
     """拿备份加密钥匙。返回 (key bytes 或 None, 状态)。
 
     状态 ok = 拿到钥匙；missing = 钥匙串里没有这条、而且已经有解不开的加密
-    备份（此时绝不生成新钥匙）；unavailable = 钥匙串暂时读不到（别的退出码，
-    或写入时出了别的错）。只有 44 且没有任何已加密文件时才生成新钥匙，
-    生成和写入放在一把锁里。
+    备份（此时绝不生成新钥匙）；unavailable = 钥匙串暂时读不到（别的退出码、
+    加密文件说不准——有读不了的文件，或写入时出了别的错）。只有 44 且确实
+    没有任何加密文件时才生成新钥匙，生成和写入放在一把锁里。
     """
     global _cached_key
     if _cached_key is not None:
@@ -124,8 +135,12 @@ def get_key(runner=None, accounts_dir=None):
         return None, UNAVAILABLE
     if code != NOT_FOUND:
         return None, UNAVAILABLE
-    if has_encrypted_files(accounts_dir):
+    enc = has_encrypted_files(accounts_dir)
+    if enc is True:
         return None, MISSING
+    if enc is None:
+        # 说不准（有读不了的文件，可能是加密的）：绝不生成新钥匙
+        return None, UNAVAILABLE
     with _lock:
         # 双重检查：另一个线程可能刚刚把钥匙写进去
         hex_text, code = read_key_hex(runner)

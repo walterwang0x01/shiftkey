@@ -129,6 +129,8 @@ EN = {
                                     "Use \"Log in again\" in that row's \"···\" menu."),
     "account_store.keychain_unreachable": ("The keychain could not be read right now (exit code {why}); "
                                            "try again soon."),
+    "account_store.save_needs_key": ("The keychain could not be read right now; this backup is already "
+                                     "encrypted and was left unchanged. Back it up again later."),
     "account_store.migrate_key_missing": ("No backup key in the keychain; some plaintext backups are not "
                                           "encrypted yet, trying again on the next start."),
     "account_store.migrate_key_unavailable": ("The keychain could not be read right now (exit code {why}); "
