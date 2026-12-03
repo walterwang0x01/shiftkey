@@ -23,6 +23,7 @@ import subprocess
 import threading
 import time
 
+import i18n
 import notify_push
 import pool_state
 import settings
@@ -30,8 +31,14 @@ import usage_history
 
 INTERVAL = 600
 
-TERMINAL_BUSY = "终端里开着 kiro-cli，等它关掉再切"
-CHECK_IN_PROGRESS = "自动切换正在检查，请稍等再切"
+def terminal_busy_msg():
+    """终端忙的原因，按后台语言出。"""
+    return i18n.t("auto_switch.terminal_busy")
+
+
+def check_in_progress_msg():
+    """自动切换正在检查的提示，按后台语言出。"""
+    return i18n.t("auto_switch.check_in_progress")
 
 
 def terminal_chat_running(ps_output=None):
@@ -61,7 +68,7 @@ def terminal_chat_running(ps_output=None):
 
 def terminal_busy():
     """只看终端。返回不能切的原因，能切就返回空串。"""
-    return TERMINAL_BUSY if terminal_chat_running() else ""
+    return terminal_busy_msg() if terminal_chat_running() else ""
 
 
 def _idle_crew():
@@ -108,20 +115,20 @@ class AutoSwitch:
         try:
             got = self.terminal()
         except Exception:
-            return "读不到运行状态，先不切"
+            return i18n.t("auto_switch.terminal_state_unreadable")
         if not got:
             return ""
-        return got if isinstance(got, str) else "有任务在运行，等它跑完再切"
+        return got if isinstance(got, str) else i18n.t("auto_switch.terminal_busy_generic")
 
     def _why_crew(self):
         """Kiro Crew 能不能切。检查本身出错也当忙。"""
         try:
             got = self.crew()
         except Exception:
-            return "读不到 Kiro Crew 的运行状态：检查过程出错，先不切"
+            return i18n.t("auto_switch.crew_check_failed")
         if not got:
             return ""
-        return got if isinstance(got, str) else "Kiro Crew 有任务在运行，等跑完再切"
+        return got if isinstance(got, str) else i18n.t("auto_switch.crew_busy_generic")
 
     def _busy_reason(self, cfg):
         """现在不能切的原因，空串 = 能切。
@@ -140,7 +147,7 @@ class AutoSwitch:
         """读一次当前格的额度，并进状态。读不到就记下错误，返回 (None, 原因)。"""
         ok, why, reading = self.usage_reader()
         if not ok or not reading:
-            text = why or "读不到额度"
+            text = why or i18n.t("auto_switch.read_failed")
             data["errors"][pool_state.slot_key(email, arn)] = {
                 "at": int(self.clock()), "text": str(text)[:200],
                 "kind": str(getattr(text, "kind", "") or "")[:40]}
@@ -196,20 +203,20 @@ class AutoSwitch:
         threshold = cfg["threshold"]
         email, arn = self.state._current()
         if not email or not arn:
-            return self._set(data, "error", "kiro-cli 现在没有登录，或者没选 Kiro 区域")
+            return self._set(data, "error", i18n.t("pool_credits.not_logged_in"))
         reading, why = self._read(data, email, arn)
         if reading is None:
             return self._set(data, "error", why)
         if reading["percentage"] < threshold:
-            return self._set(data, "ok", f"已用 {reading['percentage']}%，不用切")
+            return self._set(data, "ok", i18n.t("auto_switch.no_switch_needed", pct=reading["percentage"]))
         if not enabled:
             return self._set(data, "off",
-                             f"已用 {reading['percentage']}%，自动切换没打开，没有切")
+                             i18n.t("auto_switch.off_not_switching", pct=reading["percentage"]))
         why = self._busy_reason(cfg)
         if why:
             self._mark_waiting_slot(email, arn)
             self._start_wait()
-            return self._set(data, "waiting", "额度快用完了，但" + why)
+            return self._set(data, "waiting", i18n.t("auto_switch.waiting_prefix") + why)
         return self._switch_next(data, notices, cfg, threshold)
 
     def _mark_waiting_slot(self, email, arn):
@@ -230,7 +237,7 @@ class AutoSwitch:
             nxt = pool_state.next_slot(slots, cur, data["readings"], data["errors"],
                                        tried=tried, today=today, threshold=threshold)
             if nxt is None:
-                text = "所有账号和区域的额度都快用完了，没有可切的"
+                text = i18n.t("auto_switch.all_full")
                 self.state._log(data, text)
                 notices.append({"key": "all-full", "text": text})
                 return self._set(data, "all_full", text)
@@ -242,26 +249,27 @@ class AutoSwitch:
                 # 记进入等待这一刻的当前格（可能已不是起点格）
                 self._mark_waiting_slot(*self.state._current())
                 self._start_wait()
-                return self._set(data, "waiting", "额度快用完了，但" + why)
+                return self._set(data, "waiting", i18n.t("auto_switch.waiting_prefix") + why)
             ok, msg = self.state._apply(nxt)
             if not ok:
-                self.state._log(data, f"切到「{nxt['name']}」没成功：{msg}")
+                self.state._log(data, i18n.t("auto_switch.switch_failed_log", name=nxt["name"], msg=msg))
                 continue
             self._cache_profiles(data, nxt["email"])
             got, why = self._read(data, nxt["email"], nxt["arn"])
             if got is None:
-                self.state._log(data, f"切到「{nxt['name']}」后读不到额度：{why}")
+                self.state._log(data, i18n.t("auto_switch.switch_read_failed_log", name=nxt["name"], why=why))
                 return self._set(data, "error",
-                                 f"已切到「{nxt['name']}」，但读不到额度：{why}")
+                                 i18n.t("auto_switch.switched_read_failed", name=nxt["name"], why=why))
             if got["percentage"] < threshold:
-                text = f"「{nxt['name']}」{pool_state._region(nxt['arn'])}，已用 {got['percentage']}%"
-                self.state._log(data, "已切换到" + text)
-                notices.append({"key": "switched", "text": "额度快用完了，已切换到" + text})
+                text = i18n.t("auto_switch.switched_detail", name=nxt["name"], region=pool_state._region(nxt["arn"]), pct=got["percentage"])
+                self.state._log(data, i18n.t("auto_switch.switched_prefix") + text)
+                notices.append({"key": "switched", "text": i18n.t("auto_switch.switched_notice_prefix") + text})
                 if self.on_switched:
                     self.on_switched()
-                return self._set(data, "switched", "已切换到" + text)
-            self.state._log(data, f"「{nxt['name']}」{pool_state._region(nxt['arn'])}"
-                                  f"也快满了（{got['percentage']}%），接着找")
+                return self._set(data, "switched", i18n.t("auto_switch.switched_prefix") + text)
+            self.state._log(data, i18n.t("auto_switch.next_still_full_1", name=nxt["name"],
+                                  region=pool_state._region(nxt["arn"]))
+                      + i18n.t("auto_switch.next_still_full_2", pct=got["percentage"]))
 
     # ---------- 等空下来 ----------
     def _start_wait(self):
@@ -298,7 +306,7 @@ class AutoSwitch:
                         email, arn = self.state._current()
                         cur = pool_state.slot_key(email, arn) if email else ""
                         if cur != self._waiting_slot:
-                            self._set(data, "ok", "当前这格已经换了，这次不切")
+                            self._set(data, "ok", i18n.t("auto_switch.slot_changed"))
                             pool_state.save(data, self.root)
                             return
                         reading = data["readings"].get(cur)
@@ -308,7 +316,7 @@ class AutoSwitch:
                             except (TypeError, ValueError):
                                 pct = None
                             if pct is not None and pct < cfg["threshold"]:
-                                self._set(data, "ok", f"已用 {reading['percentage']}%，不用切")
+                                self._set(data, "ok", i18n.t("auto_switch.no_switch_needed", pct=reading["percentage"]))
                                 pool_state.save(data, self.root)
                                 return
                         self._switch_next(data, notices, cfg, cfg["threshold"])
@@ -346,7 +354,7 @@ class AutoSwitch:
         settings.save({"auto_switch": on}, self.root)
         with self.lock:
             data = pool_state.load(self.root)
-            self.state._log(data, "打开了自动切换" if on else "关掉了自动切换")
+            self.state._log(data, i18n.t("auto_switch.turned_on") if on else i18n.t("auto_switch.turned_off"))
             if not on:
                 data["status"], data["detail"] = "", ""
             pool_state.save(data, self.root)
@@ -358,7 +366,7 @@ class AutoSwitch:
         try:
             ok, why = self.pusher("ShiftKey", body, key, notify_push.APP_URL)
         except Exception:
-            return False, "推送出错"
+            return False, i18n.t("pool_state.push_error")
         return bool(ok), str(why or "")
 
     def _fallback_notify(self, text):
