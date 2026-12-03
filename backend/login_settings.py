@@ -20,6 +20,15 @@ FILE_NAME = "login.json"
 PERSONAL_HOST = "view.awsapps.com"
 
 
+# 公司登录链接的门户主机，全部只认 AWS 官方文档写明了的格式：
+# - 经典 IPv4：<目录 ID 或别名>.awsapps.com，路径 /start
+# - 双栈：<实例 ID>.portal.<区域>.app.aws；IPv4 备用：<实例 ID>.<区域>.portal.amazonaws.com
+#   （这两个按文档没有 /start 路径）
+# 出处（2026-12 查证）：
+#   https://docs.aws.amazon.com/singlesignon/latest/userguide/multi-region-workforce-access.html
+#   https://docs.aws.amazon.com/signin/latest/userguide/iam-id-center-sign-in-tutorial.html
+#   https://docs.aws.amazon.com/signin/latest/userguide/allowlist-domains.html
+# 中国区（awsapps.cn）和 GovCloud 用不了 Kiro，不加。
 def personal_msg():
     """个人号登录链接的提示，按后台语言出。"""
     return i18n.t("login_settings.personal_msg")
@@ -32,7 +41,10 @@ def bad_msg():
 
 # 一段字母数字和短横线，再接 .awsapps.com
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.awsapps\.com$")
-
+# IAM Identity Center 实例门户（实例 ID 以 ssoins- 开头）：双栈和 IPv4 备用两种
+PORTAL_RE = re.compile(
+    r"^ssoins-[a-z0-9]+\.portal\.[a-z]{2}(?:-[a-z]+)+-\d\.app\.aws"
+    r"$|^ssoins-[a-z0-9]+\.[a-z]{2}(?:-[a-z]+)+-\d\.portal\.amazonaws\.com$")
 
 def normalize(value):
     """返回 (规范后的链接, 错误提示)。合格时错误提示为空串。"""
@@ -51,6 +63,11 @@ def normalize(value):
             or parts.password is not None or port is not None
             or parts.query or "?" in text or "@" in parts.netloc):
         return "", bad_msg()
+    # 实例门户（双栈 / IPv4 备用）：文档写明没有 /start 路径
+    if PORTAL_RE.match(host):
+        if parts.path not in ("", "/"):
+            return "", bad_msg()
+        return f"https://{host}", ""
     if parts.path not in ("/start", "/start/") or not HOST_RE.match(host):
         return "", bad_msg()
     if host == PERSONAL_HOST:
