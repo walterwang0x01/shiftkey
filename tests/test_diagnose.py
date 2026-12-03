@@ -119,7 +119,7 @@ class Case(unittest.TestCase):
         self.assertEqual(diagnose.check_cli_version(lambda *args: "")["status"], "problem")
         no_login = diagnose.check_login('{"error":"expired"}\n')
         self.assertEqual(no_login["status"], "problem")
-        self.assertEqual(no_login["advice"], diagnose.LOGIN_ADVICE)
+        self.assertEqual(no_login["advice"], diagnose.login_advice())
         self.assertEqual(diagnose.check_region(type("Blank", (), {
             "current_profile": staticmethod(lambda: {"arn": ""})})())["status"], "problem")
 
@@ -209,10 +209,10 @@ class Case(unittest.TestCase):
             gateway = FakeGateway(token_status=status)
             denied = diagnose.check_crew_gateway(env=self.env, opener=gateway)
             self.assertEqual(denied["status"], "problem")
-            self.assertEqual(denied["advice"], diagnose.CREW_KEY_EXPIRED)
+            self.assertEqual(denied["advice"], diagnose.crew_key_expired())
         gateway = FakeGateway(usage_status=403)
         denied = diagnose.check_crew_gateway(env=self.env, opener=gateway)
-        self.assertEqual(denied["advice"], diagnose.CREW_KEY_EXPIRED)
+        self.assertEqual(denied["advice"], diagnose.crew_key_expired())
 
     def test_crew_gateway_normal_and_boundary(self):
         self.assertEqual(diagnose.check_crew_gateway(env=self.env, opener=self.gateway)["status"], "ok")
