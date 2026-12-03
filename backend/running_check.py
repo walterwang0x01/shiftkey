@@ -19,6 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import i18n
+
 DEFAULT_APP_NAME = "shiftkey"
 
 # 任一会话行命中这些就算忙
@@ -35,7 +37,10 @@ COUNT_KEYS = ("queue_depth", "subagents_queued")
 
 REQUIRED_KEYS = BOOL_KEYS + COUNT_KEYS
 
-CONFIRM_NOTICE = "定时任务和工作流查不到，切换前请确认它们没在跑。"
+
+def confirm_notice():
+    """切换确认里那句「定时任务查不到」的提示，按后台语言出。"""
+    return i18n.t("running_check.confirm_notice")
 
 
 class _GatewayError(Exception):
@@ -74,17 +79,17 @@ def _exchange_token(origin, app_name, secret, opener, timeout):
         with opener(req, timeout) as resp:
             status = _status_of(resp)
             if status != 200:
-                raise _GatewayError(f"换令牌返回 {status}")
+                raise _GatewayError(i18n.t("running_check.exchange_status", status=status))
             payload = _read_body(resp)
     except _GatewayError:
         raise
     except urllib.error.HTTPError as e:
-        raise _GatewayError(f"换令牌返回 {e.code}") from None
+        raise _GatewayError(i18n.t("running_check.exchange_status", status=e.code)) from None
     except Exception:
-        raise _GatewayError("换令牌失败") from None
+        raise _GatewayError(i18n.t("running_check.exchange_failed")) from None
     token = payload.get("token") if isinstance(payload, dict) else None
     if not isinstance(token, str) or not token:
-        raise _GatewayError("换令牌没有拿到令牌")
+        raise _GatewayError(i18n.t("running_check.exchange_no_token"))
     return token
 
 
@@ -118,7 +123,7 @@ def _session_label(row, index):
     key = row.get("key")
     if isinstance(key, str) and key.strip():
         return key.strip()[:120]
-    return f"会话 {index + 1}"
+    return i18n.t("running_check.session_label", index=index + 1)
 
 
 def _is_truthy(value):
@@ -149,12 +154,12 @@ def check_running(env=None, opener=None, timeout=10, app_name=None):
     app = app_name or env.get("KIROCREW_APP_NAME") or DEFAULT_APP_NAME
 
     if not origin or not secret:
-        return _busy("读不到运行状态：没有网关地址或应用密钥")
+        return _busy(i18n.t("running_check.no_gateway"))
 
     expected = hmac.new(secret.encode("utf-8"), origin.encode("utf-8"),
                         hashlib.sha256).hexdigest()
     if not proof or not hmac.compare_digest(expected, proof):
-        return _busy("读不到运行状态：网关地址校验不通过")
+        return _busy(i18n.t("running_check.bad_proof"))
 
     try:
         token = _exchange_token(origin, app, secret, opener, timeout)
@@ -165,24 +170,24 @@ def check_running(env=None, opener=None, timeout=10, app_name=None):
             status, payload = _get_json(origin, "/api/chat/slots", {"crew": "all"},
                                         token, opener, timeout)
         if status != 200:
-            return _busy(f"读不到运行状态：会话接口返回 {status}")
+            return _busy(i18n.t("running_check.sessions_status", status=status))
 
         rows = _rows_of(payload)
         if rows is None:
-            return _busy("读不到运行状态：会话接口返回的结构不认识")
+            return _busy(i18n.t("running_check.sessions_bad_shape"))
 
         sessions = []
         for index, row in enumerate(rows):
             if not isinstance(row, dict):
-                return _busy("读不到运行状态：会话接口返回的结构不认识")
+                return _busy(i18n.t("running_check.sessions_bad_shape"))
             missing = [k for k in REQUIRED_KEYS if k not in row]
             if missing:
-                return _busy(f"读不到运行状态：会话数据缺字段 {', '.join(missing)}")
+                return _busy(i18n.t("running_check.sessions_missing_fields", fields=", ".join(missing)))
             hit = any(_is_truthy(row.get(k)) for k in BOOL_KEYS)
             for key in COUNT_KEYS:
                 n = _count(row.get(key))
                 if n < 0:
-                    return _busy(f"读不到运行状态：会话字段 {key} 不是数字")
+                    return _busy(i18n.t("running_check.session_field_not_number", key=key))
                 if n > 0:
                     hit = True
             if hit:
@@ -191,19 +196,19 @@ def check_running(env=None, opener=None, timeout=10, app_name=None):
 
         status, payload = _get_json(origin, "/api/status", None, token, opener, timeout)
         if status != 200:
-            return _busy(f"读不到运行状态：状态接口返回 {status}")
+            return _busy(i18n.t("running_check.state_status", status=status))
         if not isinstance(payload, dict) or "subagents" not in payload:
-            return _busy("读不到运行状态：状态接口缺 subagents 字段")
+            return _busy(i18n.t("running_check.state_missing_subagents"))
         subagents = _count(payload.get("subagents"))
         if subagents < 0:
-            return _busy("读不到运行状态：subagents 不是数字")
+            return _busy(i18n.t("running_check.subagents_not_number"))
     except _GatewayError as e:
-        return _busy(f"读不到运行状态：{e}")
+        return _busy(i18n.t("running_check.gateway_error", why=e))
     except Exception:
-        return _busy("读不到运行状态：检查过程出错")
+        return _busy(i18n.t("running_check.check_failed"))
 
     if sessions:
-        return _busy(f"{len(sessions)} 个任务在运行", sessions)
+        return _busy(i18n.t("running_check.busy_sessions", count=len(sessions)), sessions)
     if subagents > 0:
-        return _busy(f"有 {subagents} 个子代理正在运行")
+        return _busy(i18n.t("running_check.subagents_running", count=subagents))
     return _idle()
