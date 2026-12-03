@@ -17,6 +17,7 @@ import time
 import urllib.parse
 
 import account_store
+import i18n
 import pool_state
 import crew_account
 import kiro_api
@@ -28,13 +29,20 @@ LOGIN_LIMIT = 15.0
 NETWORK_LIMIT = 12.0
 CONNECTION_ATTEMPTS = 3
 CONNECTION_TIMEOUT = 5.0
-CREW_KEY_EXPIRED = (
-    "ShiftKey 后台的钥匙过期了，Kiro Crew 升级后常见。"
-    "在终端跑 kirocrew app disable shiftkey，"
-    "再跑 kirocrew app enable shiftkey。"
-)
-LOGIN_ADVICE = "在终端跑 kiro-cli login"
-RELOGIN_ADVICE = "在那一行用「重新登录」"
+def crew_key_expired():
+    """后台钥匙过期时的处理建议，按后台语言出。"""
+    return (i18n.t("dg.crew_key_expired_1") + i18n.t("dg.crew_key_expired_2")
+            + i18n.t("dg.crew_key_expired_3"))
+
+
+def login_advice():
+    """没登录时的处理建议，按后台语言出。"""
+    return i18n.t("dg.login_advice")
+
+
+def relogin_advice():
+    """备份登录过期时的处理建议，按后台语言出。"""
+    return i18n.t("dg.relogin_advice")
 
 
 def _item(key, label, status, detail, advice):
@@ -55,9 +63,10 @@ def check_cli_version(runner):
     """检查 kiro-cli 命令是否存在，并从 --version 读取版本号。"""
     version = " ".join(str(_safe_cli(runner, "--version")).split())[:120]
     if version:
-        return _item("cli", "kiro-cli 命令", "ok", f"找得到，版本 {version}", "不用处理。")
-    return _item("cli", "kiro-cli 命令", "problem", "找不到，或 --version 没有输出",
-                 "确认装了 kiro-cli，并能在终端跑 kiro-cli --version。")
+        return _item("cli", i18n.t("dg.cli_label"), "ok", i18n.t("dg.cli_found", version=version),
+                 i18n.t("dg.no_action"))
+    return _item("cli", i18n.t("dg.cli_label"), "problem", i18n.t("dg.cli_missing"),
+                 i18n.t("dg.cli_install_hint"))
 
 
 def check_login(whoami_text):
@@ -73,8 +82,10 @@ def check_login(whoami_text):
         except ValueError:
             pass
     if info["email"] and not structured_error:
-        return _item("login", "kiro-cli 登录", "ok", f"登录的是 {info['email']}", "不用处理。")
-    return _item("login", "kiro-cli 登录", "problem", "没登录，或登录已过期", LOGIN_ADVICE)
+        return _item("login", i18n.t("dg.login_label"), "ok", i18n.t("dg.login_ok", email=info["email"]),
+                 i18n.t("dg.no_action"))
+    return _item("login", i18n.t("dg.login_label"), "problem", i18n.t("dg.login_expired"),
+                 login_advice())
 
 
 def check_login_cli(runner):
@@ -101,22 +112,23 @@ def check_region(store):
     except Exception:
         arn = ""
     if arn:
-        return _item("region", "Kiro 区域", "ok", "已经选好 Kiro 区域", "不用处理。")
-    return _item("region", "Kiro 区域", "problem", "没有选 Kiro 区域",
-                 "在页面上点「切换区域」选一个。")
+        return _item("region", i18n.t("dg.region_label"), "ok", i18n.t("dg.region_ok"),
+                 i18n.t("dg.no_action"))
+    return _item("region", i18n.t("dg.region_label"), "problem", i18n.t("dg.region_missing"),
+                 i18n.t("dg.region_pick_hint"))
 
 
 def connection_targets(idc_region=""):
     """列出 kiro_api 使用的登录服务器与各区域 Kiro 服务器，去重后返回 (名称, 主机名)。"""
     region = idc_region if kiro_api._IDC_REGION_RE.match(idc_region or "") else "us-east-1"
-    targets = [("登录服务器", f"oidc.{region}.amazonaws.com")]
+    targets = [(i18n.t("dg.oidc_label"), f"oidc.{region}.amazonaws.com")]
     seen = {targets[0][1]}
     for region_name, url in kiro_api._HOSTS.items():
         host = urllib.parse.urlsplit(url).hostname or ""
         if not host or host in seen:
             continue
         seen.add(host)
-        targets.append((f"{region_name} Kiro 服务器", host))
+        targets.append((i18n.t("dg.kiro_server_label", region=region_name), host))
     return targets
 
 
@@ -172,15 +184,16 @@ def check_network(connector=socket_connect, idc_region="", attempts=CONNECTION_A
         total += attempts
         if ok_count != attempts:
             all_good = False
-        lines.append(f"{label}：{attempts} 次通 {ok_count} 次，平均 {average:.1f} 秒")
-    detail = "；".join(lines)
+        lines.append(i18n.t("dg.connection_line", label=label, attempts=attempts,
+                            ok_count=ok_count, average=f"{average:.1f}"))
+    detail = i18n.t("alert.joiner").join(lines)
     if total_ok == 0:
-        status, advice = "problem", "检查网络、代理和防火墙，过一会再自检。"
+        status, advice = "problem", i18n.t("dg.network_problem")
     elif all_good and total_ok == total:
-        status, advice = "ok", "不用处理。"
+        status, advice = "ok", i18n.t("dg.no_action")
     else:
-        status, advice = "unstable", "网络不太稳，过一会再自检一次。"
-    return _item("network", "Kiro 接口连接", status, detail, advice)
+        status, advice = "unstable", i18n.t("dg.network_unstable")
+    return _item("network", i18n.t("dg.network_label"), status, detail, advice)
 
 
 def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
@@ -192,13 +205,13 @@ def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
     proof = (env.get("KIROCREW_GATEWAY_ORIGIN_PROOF") or "").strip().lower()
     app = env.get("KIROCREW_APP_NAME") or running_check.DEFAULT_APP_NAME
     if not origin or not secret:
-        return _item("crew", "Kiro Crew 网关", "problem", "没有网关地址或应用密钥",
-                     "确认 ShiftKey 后台是由 Kiro Crew 启动的。")
+        return _item("crew", i18n.t("dg.crew_label"), "problem", i18n.t("notify_push.no_gateway"),
+                     i18n.t("dg.crew_started_hint"))
     expected = hmac.new(secret.encode("utf-8"), origin.encode("utf-8"),
                         hashlib.sha256).hexdigest()
     if not proof or not hmac.compare_digest(expected, proof):
-        return _item("crew", "Kiro Crew 网关", "problem", "网关地址校验不通过",
-                     "确认 ShiftKey 后台是由 Kiro Crew 启动的。")
+        return _item("crew", i18n.t("dg.crew_label"), "problem", i18n.t("notify_push.bad_proof"),
+                     i18n.t("dg.crew_started_hint"))
     try:
         token = running_check._exchange_token(origin, app, secret, opener, timeout)
         code, _ = running_check._get_json(origin, crew_account.USAGE_PATH, None,
@@ -206,46 +219,50 @@ def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
     except running_check._GatewayError as exc:
         reason = str(exc)
         if any(mark in reason for mark in (" 401", " 403")):
-            return _item("crew", "Kiro Crew 网关", "problem", "网关拒绝了请求（401 或 403）",
-                         CREW_KEY_EXPIRED)
-        return _item("crew", "Kiro Crew 网关", "problem", reason,
-                     "确认 ShiftKey 后台是由 Kiro Crew 启动的，过一会再自检。")
+            return _item("crew", i18n.t("dg.crew_label"), "problem", i18n.t("dg.crew_denied"),
+                         crew_key_expired())
+        return _item("crew", i18n.t("dg.crew_label"), "problem", reason,
+                     i18n.t("dg.crew_started_hint_retry"))
     except Exception:
-        return _item("crew", "Kiro Crew 网关", "problem", "网关调用出错",
-                     "过一会再自检；一直不行请重启 Kiro Crew。")
+        return _item("crew", i18n.t("dg.crew_label"), "problem", i18n.t("dg.crew_error"),
+                     i18n.t("dg.crew_retry_hint"))
     if code in (401, 403):
-        return _item("crew", "Kiro Crew 网关", "problem", f"网关拒绝了请求（{code}）",
-                     CREW_KEY_EXPIRED)
+        return _item("crew", i18n.t("dg.crew_label"), "problem", i18n.t("dg.crew_denied_code", code=code),
+                     crew_key_expired())
     if code == 200:
-        return _item("crew", "Kiro Crew 网关", "ok", "读额度用的网关调用正常", "不用处理。")
-    return _item("crew", "Kiro Crew 网关", "unstable", f"网关返回 {code}",
-                 "过一会再自检；一直不行请重启 Kiro Crew。")
+        return _item("crew", i18n.t("dg.crew_label"), "ok", i18n.t("dg.crew_ok"),
+                     i18n.t("dg.no_action"))
+    return _item("crew", i18n.t("dg.crew_label"), "unstable", i18n.t("dg.crew_status", code=code),
+                 i18n.t("dg.crew_retry_hint"))
 
 
 def check_permissions(root=None):
     """只读取 ~/.shiftkey 的目录与文件权限：目录 700、文件 600，不 chmod。"""
     root = root or pool_state.ROOT
     if not os.path.isdir(root):
-        return _item("permissions", "配置目录权限", "problem", "配置目录不存在",
-                     "先保存一次账号或打开一次页面，让配置目录建好。")
+        return _item("permissions", i18n.t("dg.permissions_label"), "problem", i18n.t("dg.config_dir_missing"),
+                     i18n.t("dg.config_dir_create_hint"))
     bad = []
     for current, dirs, files in os.walk(root, followlinks=False):
         mode = stat.S_IMODE(os.stat(current).st_mode)
         if mode != 0o700:
-            bad.append(f"目录 {os.path.basename(current) or current} 是 {oct(mode)}")
+            bad.append(i18n.t("dg.dir_mode_bad", name=os.path.basename(current) or current,
+                              mode=oct(mode)))
         for name in files:
             path = os.path.join(current, name)
             try:
                 fmode = stat.S_IMODE(os.stat(path).st_mode)
             except OSError:
-                bad.append(f"文件 {name} 读不到权限")
+                bad.append(i18n.t("dg.file_mode_unreadable", name=name))
                 continue
             if fmode != 0o600:
-                bad.append(f"文件 {name} 是 {oct(fmode)}")
+                bad.append(i18n.t("dg.file_mode_bad", name=name, mode=oct(fmode)))
     if bad:
-        return _item("permissions", "配置目录权限", "problem", "、".join(bad[:6]),
-                     "把 ~/.shiftkey 设为 700，里面的文件设为 600；自检不会替你修改。")
-    return _item("permissions", "配置目录权限", "ok", "只有自己能读", "不用处理。")
+        return _item("permissions", i18n.t("dg.permissions_label"), "problem",
+                     i18n.t("server.name_joiner").join(bad[:6]),
+                     i18n.t("dg.permissions_fix_hint"))
+    return _item("permissions", i18n.t("dg.permissions_label"), "ok", i18n.t("dg.permissions_ok"),
+                 i18n.t("dg.no_action"))
 
 
 def expired_backup_count(store, root=None):
@@ -263,9 +280,11 @@ def check_expired_backups(store, root=None):
     """检查账号池里有几份备份登录过期，并给出重新登录指引。"""
     count = expired_backup_count(store, root)
     if count:
-        return _item("expired", "过期备份", "problem", f"有 {count} 个备份登录过期了",
-                     RELOGIN_ADVICE + "。")
-    return _item("expired", "过期备份", "ok", "没有登录过期的备份", "不用处理。")
+        return _item("expired", i18n.t("dg.expired_label"), "problem",
+                     i18n.t("dg.expired_backups", count=count),
+                     relogin_advice() + i18n.t("dg.period"))
+    return _item("expired", i18n.t("dg.expired_label"), "ok", i18n.t("dg.expired_ok"),
+                 i18n.t("dg.no_action"))
 
 
 def run_checks(specs, total_limit=TOTAL_LIMIT, clock=time.monotonic):
@@ -283,7 +302,8 @@ def run_checks(specs, total_limit=TOTAL_LIMIT, clock=time.monotonic):
                 results[item["key"]] = item["fn"]()
             except Exception:
                 results[item["key"]] = _item(
-                    item["key"], item["label"], "problem", "这项检查出错了", "过一会再自检。")
+                    item["key"], item["label"], "problem", i18n.t("dg.item_error"),
+                    i18n.t("dg.retry_later"))
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
         threads.append((spec, thread))
@@ -293,8 +313,8 @@ def run_checks(specs, total_limit=TOTAL_LIMIT, clock=time.monotonic):
         thread.join(remaining)
         if spec["key"] not in results:
             results[spec["key"]] = _item(
-                spec["key"], spec["label"], "problem", "这项检查超时",
-                "过一会再自检；一项卡住不会影响其他项。")
+                spec["key"], spec["label"], "problem", i18n.t("dg.item_timeout"),
+                i18n.t("dg.item_timeout_hint"))
     items = [results[spec["key"]] for spec in specs]
     return {"ok": all(item["status"] == "ok" for item in items),
             "total_seconds": round(clock() - started, 2), "items": items}
@@ -307,21 +327,21 @@ def run(store, root=None, cli_runner=None, connector=socket_connect,
     root = root or pool_state.ROOT
     cli_runner = cli_runner or (lambda *args: "")
     specs = [
-        {"key": "cli", "label": "kiro-cli 命令", "limit": ITEM_LIMIT,
+        {"key": "cli", "label": i18n.t("dg.cli_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_cli_version(cli_runner)},
-        {"key": "login", "label": "kiro-cli 登录", "limit": LOGIN_LIMIT,
+        {"key": "login", "label": i18n.t("dg.login_label"), "limit": LOGIN_LIMIT,
          "fn": lambda: check_login_cli(cli_runner)},
-        {"key": "region", "label": "Kiro 区域", "limit": ITEM_LIMIT,
+        {"key": "region", "label": i18n.t("dg.region_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_region(store)},
-        {"key": "network", "label": "Kiro 接口连接", "limit": NETWORK_LIMIT,
+        {"key": "network", "label": i18n.t("dg.network_label"), "limit": NETWORK_LIMIT,
          # 读登录区域（查 sqlite）也得在这一项自己的线程里：run() 在并行检查开始前，
          # 不能留下任何不限时的读取。
          "fn": lambda: check_network(connector=connector, idc_region=login_region(store))},
-        {"key": "crew", "label": "Kiro Crew 网关", "limit": ITEM_LIMIT,
+        {"key": "crew", "label": i18n.t("dg.crew_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_crew_gateway(env=gateway_env, opener=gateway_opener)},
-        {"key": "permissions", "label": "配置目录权限", "limit": ITEM_LIMIT,
+        {"key": "permissions", "label": i18n.t("dg.permissions_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_permissions(root)},
-        {"key": "expired", "label": "过期备份", "limit": ITEM_LIMIT,
+        {"key": "expired", "label": i18n.t("dg.expired_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_expired_backups(store, root)},
     ]
     return runner(specs, total_limit=total_limit, clock=clock)
