@@ -540,7 +540,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self._route() == "/api/auto-switch/check":
             if auto_instance().lock.locked():
-                return self._json(200, {"ok": True, "msg": auto_switch.CHECK_IN_PROGRESS})
+                return self._json(200, {"ok": True, "msg": auto_switch.check_in_progress_msg()})
             _check_in_background(force=True)
             return self._json(200, {"ok": True, "msg": i18n.t("route.check_started")})
 

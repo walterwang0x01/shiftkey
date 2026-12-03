@@ -146,7 +146,7 @@ class Case(unittest.TestCase):
 
     def test_terminal_chat_open_waits(self):
         self.pct[("a@example.com", US)] = 99
-        self.busy = auto_switch.TERMINAL_BUSY
+        self.busy = auto_switch.terminal_busy_msg()
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         self.assertIn("终端里开着 kiro-cli", data["detail"])
@@ -566,7 +566,7 @@ class BusyOverrideTests(unittest.TestCase):
     def test_terminal_chat_waits_even_with_override(self):
         settings.save({"auto_switch": True, "busy_override": True}, self.root)
         self.pct[("a@example.com", US)] = 99
-        self.terminal = auto_switch.TERMINAL_BUSY
+        self.terminal = auto_switch.terminal_busy_msg()
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         self.assertIn("终端", data["detail"])
@@ -819,7 +819,7 @@ class AutoBusy(unittest.TestCase):
 
     def test_terminal_chat_blocks(self):
         self.terminal = True
-        self.assertEqual(self.server.auto_busy(), auto_switch.TERMINAL_BUSY)
+        self.assertEqual(self.server.auto_busy(), auto_switch.terminal_busy_msg())
 
     def test_crew_tasks_block(self):
         self.crew = {"busy": True, "reason": "2 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
@@ -843,7 +843,7 @@ class AutoBusy(unittest.TestCase):
     def test_auto_busy_combines_terminal_and_crew(self):
         self.assertEqual(self.server.auto_busy(), "")
         self.terminal = True
-        self.assertEqual(self.server.auto_busy(), auto_switch.TERMINAL_BUSY)
+        self.assertEqual(self.server.auto_busy(), auto_switch.terminal_busy_msg())
         self.terminal = False
         self.crew = {"busy": True, "reason": "1 个任务在运行", "sessions": []}
         self.assertIn("Kiro Crew", self.server.auto_busy())
