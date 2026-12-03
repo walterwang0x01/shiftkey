@@ -25,7 +25,8 @@ import subprocess
 import tempfile
 import threading
 
-import backup_crypto
+import backup_crypto   # use_account 里的钥匙状态判断还要用
+import backup_files
 import i18n
 import keychain
 import kiro_api
@@ -50,9 +51,8 @@ _ARN_REGION_RE = re.compile(r"^arn:aws:codewhisperer:([a-z0-9-]+):\d{12}:profile
 
 EMPTY_PROFILE = {"arn": "", "name": "", "region": ""}
 
-# 这三个文件里是登录令牌或等价的登录材料，落盘时加密；
-# state.tsv（STATE_KEYS 已确认无令牌）和 whoami.json 不含令牌，保持明文。
-ENCRYPTED_FILES = ("token.hex", "devreg.hex", "auth_kv.tsv")
+# 落盘时加密的备份文件清单和加解密读写都在 backup_files.py（1.2.0 搬过去的）。
+ENCRYPTED_FILES = backup_files.ENCRYPTED_FILES
 
 def no_region_msg():
     """当前登录没选区域时备份的提示，按后台语言出。"""
@@ -329,146 +329,39 @@ class AccountStore:
         except Exception:
             return ""
 
-    # ---------- 备份文件加解密（读写都走这一对） ----------
+    # ---------- 备份文件加解密：实现在 backup_files.py，这里只转发 ----------
 
     def _backup_key(self):
         """备份加密钥匙。返回 (key bytes 或 None, 状态)。"""
-        return backup_crypto.get_key(runner=self.keychain_runner, accounts_dir=self.root)
+        return backup_files._backup_key(self)
 
     def _read_backup_file(self, d, filename):
-        """读一份备份文件。SKENC1 开头就解密，不是就当明文。
-
-        返回 (text, state)：state "" = 正常；missing / unavailable = 加密文件
-        在但钥匙现在拿不到（text 是 None）；"undecryptable" = 解不开（钥匙
-        不对或文件被改过，text 是 None）。"""
-        try:
-            with open(os.path.join(d, filename), "rb") as f:
-                blob = f.read()
-        except Exception:
-            return "", ""
-        if not blob:
-            return "", ""
-        if not blob.startswith(backup_crypto.MAGIC):
-            return blob.decode("utf-8", "surrogateescape"), ""
-        key, state = self._backup_key()
-        if key is None:
-            return None, state
-        try:
-            raw = backup_crypto.decrypt(blob, filename, key)
-        except backup_crypto.DecryptError:
-            return None, "undecryptable"
-        return raw.decode("utf-8", "surrogateescape"), ""
+        """读一份备份文件（SKENC1 开头就解密），见 backup_files._read_backup_file。"""
+        return backup_files._read_backup_file(self, d, filename)
 
     def _write_backup_file(self, d, filename, text):
-        """写一份备份文件：有钥匙就加密，拿不到钥匙就照旧写明文。原子替换，0600。"""
-        raw = text.encode("utf-8")
-        key, _state = self._backup_key()
-        if key is not None:
-            raw = backup_crypto.encrypt(raw, filename, key)
-        path = os.path.join(d, filename)
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".bk-")
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        except OSError:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        """写一份备份文件（有钥匙就加密），见 backup_files._write_backup_file。"""
+        return backup_files._write_backup_file(self, d, filename, text)
 
     def read_backup_raw(self, name, filename):
         """导出用：读一份备份文件的明文内容（原始字节）。解不开返回 None。"""
-        text, _state = self._read_backup_file(self.acct_dir(name), filename)
-        if text is None:
-            return None
-        return text.encode("utf-8", "surrogateescape")
+        return backup_files.read_backup_raw(self, name, filename)
 
     def write_backup_raw(self, name, filename, raw):
         """导入用：把一段明文内容写进备份文件（有钥匙就加密）。"""
-        self._write_backup_file(self.acct_dir(name), filename,
-                                raw.decode("utf-8", "surrogateescape"))
+        return backup_files.write_backup_raw(self, name, filename, raw)
 
     def backup_locked(self, name):
-        """这份备份的 token.hex 是加密的、而钥匙现在解不开它。
-
-        返回 (锁没锁, 状态)：状态 missing = 钥匙没了；unavailable = 钥匙串暂时读不到。"""
-        try:
-            with open(os.path.join(self.acct_dir(name), "token.hex"), "rb") as f:
-                head = f.read(len(backup_crypto.MAGIC))
-        except OSError:
-            return False, ""
-        if not head.startswith(backup_crypto.MAGIC):
-            return False, ""
-        _key, state = self._backup_key()
-        if state == backup_crypto.MISSING:
-            return True, backup_crypto.MISSING
-        if state == backup_crypto.UNAVAILABLE:
-            return True, backup_crypto.UNAVAILABLE
-        return False, ""
+        """这份备份的 token.hex 是加密的、而钥匙现在解不开它，见 backup_files。"""
+        return backup_files.backup_locked(self, name)
 
     def _is_plaintext_backup(self, path):
         """文件存在、非空、还不是加密格式。"""
-        try:
-            with open(path, "rb") as f:
-                head = f.read(len(backup_crypto.MAGIC))
-        except OSError:
-            return False
-        return bool(head) and not head.startswith(backup_crypto.MAGIC)
+        return backup_files._is_plaintext_backup(path)
 
     def migrate_backups_to_encrypted(self):
-        """把还是明文的备份文件加密迁移。一次一个文件：先写加密的临时文件，
-        读回来解密和原文逐字节比，一样才原子替换；不一样或任何一步失败都
-        保住原文件，留着明文。返回 [(备份名, 文件名, 换没换成, 原因)]，
-        原因是 i18n 键或钥匙状态（missing / unavailable）。"""
-        out = []
-        if not os.path.isdir(self.root):
-            return out
-        key, state = self._backup_key()
-        if key is None:
-            # 这次不动任何文件：把还没迁移的列出来，交给调用方记最近记录
-            for name in self.names():
-                for filename in ENCRYPTED_FILES:
-                    if self._is_plaintext_backup(os.path.join(self.acct_dir(name), filename)):
-                        out.append((name, filename, False, state))
-            return out
-        for name in self.names():
-            d = self.acct_dir(name)
-            for filename in ENCRYPTED_FILES:
-                path = os.path.join(d, filename)
-                try:
-                    with open(path, "rb") as f:
-                        raw = f.read()
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    out.append((name, filename, False, "account_store.migrate_failed"))
-                    continue
-                if not raw or not self._is_plaintext_backup(path):
-                    continue
-                blob = backup_crypto.encrypt(raw, filename, key)
-                tmp = path + ".migrating"
-                try:
-                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with os.fdopen(fd, "wb") as f:
-                        f.write(blob)
-                    os.chmod(tmp, 0o600)
-                    with open(tmp, "rb") as f:
-                        check = f.read()
-                    decrypted = backup_crypto.decrypt(check, filename, key)
-                    if decrypted != raw:
-                        raise backup_crypto.DecryptError("verify")
-                    os.replace(tmp, path)
-                    out.append((name, filename, True, ""))
-                except Exception:
-                    try:
-                        os.unlink(tmp)
-                    except OSError:
-                        pass
-                    out.append((name, filename, False, "account_store.migrate_verify_failed"))
-        return out
+        """把还是明文的备份文件加密迁移，见 backup_files.migrate_backups_to_encrypted。"""
+        return backup_files.migrate_backups_to_encrypted(self)
 
     def read_token_bytes(self, name):
         """返回备份里的凭证原始字节；缺失、解不开或不是合法十六进制返回 None。"""
