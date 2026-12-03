@@ -138,6 +138,41 @@ switch (process.argv[2]) {
     assert.equal(text(p), "删除「备份名」这份备份？只删备份，不影响当前登录。");
     break;
   }
+  case "busy-line": {
+    // 启动检查中的提醒行：按 checking 标记区分「检查中」和后台的 busy 原因，
+    // 不再拿翻译文字做判断（切了语言以后旧 reason 和新 t() 对不上）。
+    const { applyLanguage } = await import(new URL("i18n.mjs", dist));
+    const { EN } = await import(new URL("i18n-en.mjs", dist));
+    const props = (running) => ({ accounts: [], slots: [], poolView: null, running,
+      drift: null, auto: null, onRelogin() {}, onAttention() {} });
+    const busyText = (running) => text(findByTestId(ReminderLines(props(running)), "running-reminder")[0]);
+
+    // 页面刚打开（还没拿到后台结果）：只有「检查中」，后面不接「，先不能切」
+    applyLanguage("zh");
+    const opening = { busy: true, checking: true, reason: ZH.p001, sessions: [] };
+    assert.equal(busyText(opening), "检查中");
+    // 拿到后台给的原因：后面接「，先不能切」（默认中文，和 1.1.0 一字不差）
+    const busyZh = { busy: true, reason: ZH.xc10, sessions: [] };
+    assert.equal(busyText(busyZh), ZH.xc10 + ZH.c078);
+
+    // 英文一样：刚打开只有 Checking；后台原因后接 ", not switching now"
+    applyLanguage("en");
+    const openingEn = { busy: true, checking: true, reason: EN.p001, sessions: [] };
+    assert.equal(busyText(openingEn), "Checking");
+    const busyEn = { busy: true, reason: EN.xc10, sessions: [] };
+    assert.equal(busyText(busyEn), EN.xc10 + EN.c078);
+
+    // 先用中文打开、再切成英文：存着的 reason 还是中文的「检查中」，checking
+    // 标记还在 → 不多出 ", not switching now"，也不多出中文的「，先不能切」
+    applyLanguage("en");
+    assert.equal(busyText(opening), "检查中");
+    assert.ok(!busyText(opening).includes(EN.c078));
+    assert.ok(!busyText(opening).includes(ZH.c078));
+    // 切语言后拿到后台的中文旧原因：真实 busy 原因照样接英文后缀
+    assert.equal(busyText(busyZh), ZH.xc10 + EN.c078);
+    applyLanguage("zh");
+    break;
+  }
   default:
     throw new Error("unknown case " + process.argv[2]);
 }
