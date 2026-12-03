@@ -137,15 +137,60 @@ class ExportTests(TempCase):
         self.assertEqual(lines[0].count(","), 9)
         body = [line.split(",") for line in lines[1:]]
         by_day_region = {(r[0], r[2]): r for r in body}
-        # 12-02 比 12-01 多用 150；12-03 重置（200 < 250）用当天已用；缺 04 则 05 全算当天用量
+        # 12-02 比 12-01 多用 150；12-03 重置（200 < 250）用当天已用；缺 04，
+        # 12-05 前一个日历日没有记录 → 留空（不填当天累计，也不跨缺口相减）
         self.assertEqual(float(by_day_region[("2026-12-02", "美国 us-east-1")][5]), 150)
         self.assertEqual(float(by_day_region[("2026-12-03", "美国 us-east-1")][5]), 200)
-        self.assertEqual(float(by_day_region[("2026-12-05", "美国 us-east-1")][5]), 60)
+        self.assertEqual(by_day_region[("2026-12-05", "美国 us-east-1")][5], "")
         # 账号用备份名，不写邮箱
         self.assertEqual(by_day_region[("2026-12-01", "美国 us-east-1")][1], "work")
         self.assertNotIn("example.com", open(path, encoding="utf-8-sig").read())
         # 超额估算 = 30 × $0.04（欧洲那格）
         self.assertEqual(float(by_day_region[("2026-12-03", "欧洲 eu-central-1")][8]), 1.2)
+
+    def test_first_day_of_range_uses_previous_day_outside_the_range(self):
+        """「最近 30 天」第一天：前一天（11-06）在区间外，有记录也算差值。"""
+        self.seed([
+            ("2026-11-06", "test.user@example.com", US, 900, 0, "2026-11-15"),
+            ("2026-11-07", "test.user@example.com", US, 940, 0, "2027-01-01"),
+        ])
+        path, rows = self.export("last_30_days", today=datetime.date(2026, 12, 6))
+        self.assertEqual(rows, 1)     # 11-06 在区间外，不导出
+        with open(path, encoding="utf-8-sig") as f:
+            body = f.read().splitlines()[1].split(",")
+        self.assertEqual(body[0], "2026-11-07")
+        self.assertEqual(float(body[5]), 40)
+
+    def test_first_day_without_previous_day_is_empty(self):
+        """区间第一天前一天没有记录：used_that_day 留空，不填当天累计。"""
+        self.seed([("2026-11-07", "test.user@example.com", US, 940, 0, "2027-01-01")])
+        path, _rows = self.export("last_30_days", today=datetime.date(2026, 12, 6))
+        with open(path, encoding="utf-8-sig") as f:
+            body = f.read().splitlines()[1].split(",")
+        self.assertEqual(body[5], "")
+
+    def test_duplicate_names_get_a_numbered_csv_extension(self):
+        """重名时换 <基础名>-1.csv、-2.csv，扩展名始终是 .csv，绝不覆盖。"""
+        self.seed([("2026-12-01", "test.user@example.com", US, 100, 0, "2026-12-15")])
+        path1, _ = self.export("last_30_days", today=datetime.date(2026, 12, 2))
+        path2, _ = self.export("last_30_days", today=datetime.date(2026, 12, 2))
+        path3, _ = self.export("last_30_days", today=datetime.date(2026, 12, 2))
+        self.assertEqual(os.path.basename(path1).count("."), 1)
+        self.assertTrue(path2.endswith(".csv") and os.path.basename(path2)[:-4].endswith("-1"))
+        self.assertTrue(path3.endswith(".csv") and os.path.basename(path3)[:-4].endswith("-2"))
+        self.assertTrue(os.path.exists(path2) and os.path.exists(path3))
+
+    def test_tab_and_cr_leading_cells_are_escaped(self):
+        """Tab / 回车开头的格子文本前面也要加 '，免得被表格软件当公式。"""
+        self.store.list_accounts = lambda: {"accounts": [
+            {"name": "\t=1+1", "email": "test.user@example.com"}]}
+        self.seed([("2026-12-01", "test.user@example.com", US, 100, 0, "\r2026-12-15")])
+        path, _ = self.export("this_month", today=datetime.date(2026, 12, 2))
+        import csv as csv_mod
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            parsed = list(csv_mod.reader(f))
+        self.assertTrue(parsed[1][1].startswith("'\t"))
+        self.assertTrue(parsed[1][9].startswith("'\r"))
 
     def test_formula_injection_is_neutralised(self):
         self.store.list_accounts = lambda: {"accounts": [
@@ -169,13 +214,16 @@ class ExportTests(TempCase):
         for line in content.splitlines()[1:]:
             self.assertEqual(line.split(",")[1], "")
         self.assertNotIn("example.com", content)
-        # 边界：两个找不到备份名的账号也不会互相撞（各自算自己的 used_that_day）
+        # 边界：两个找不到备份名的账号也不会互相撞（各自算自己的 used_that_day）：
+        # other@ 12-02 的前一个日历日没有它的记录 → 留空，绝不会和 gone@ 的 150 相减
         self.seed([("2026-12-02", "other@example.com", US, 200, 0, "2026-12-15")])
         path2, rows2 = self.export("last_30_days", today=datetime.date(2026, 12, 3))
         self.assertEqual(rows2, 3)
         with open(path2, encoding="utf-8-sig") as f:
-            by_day = {line.split(",")[0]: line.split(",") for line in f.read().splitlines()[1:]}
-        self.assertEqual(float(by_day["2026-12-02"][5]), 200)   # 不会和 gone@ 的 150 相减
+            by_used = {line.split(",")[4]: line.split(",")
+                       for line in f.read().splitlines()[1:]}
+        self.assertEqual(float(by_used["150.0"][5]), 50)  # gone@：12-01 → 12-02 差值
+        self.assertEqual(by_used["200.0"][5], "")         # other@：没有前一天记录 → 空
 
     def test_store_error_also_leaves_the_name_empty(self):
         # 账号列表读不出来：同样留空，不写邮箱

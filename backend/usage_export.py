@@ -1,7 +1,8 @@
 """用量导出：把日用量导成 CSV，写到「导出」用的同一个目录。
 
-CSV 每行是一格一天；used_that_day 是比前一天多用了多少，中间重置过（已用变少）
-就用当天的已用，绝不出负数。表格软件的公式注入按惯例在危险前缀前加一个 '。
+CSV 每行是一格一天；used_that_day 是比前一个日历日多用了多少（前一天没有记录
+就留空），中间重置过（已用变少）就用当天的已用，绝不出负数。表格软件的公式
+注入按惯例在危险前缀前加一个 '。
 """
 from __future__ import annotations
 
@@ -26,9 +27,9 @@ def _fmt_cost(overage_used):
 
 
 def _csv_safe(value):
-    """以 = + - @ 开头的格子文本前面加一个 '，免得被表格软件当公式。"""
+    """以 = + - @ Tab 回车开头的格子文本前面加一个 '，免得被表格软件当公式。"""
     text = str(value if value is not None else "")
-    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 def _range_days(range_name, today=None):
@@ -92,32 +93,52 @@ def export_usage(store, range_name, root=None, now=None, day_range=None):
                 "resets": entry.get("resets") or "",
             })
 
-    # used_that_day：和前一天同格比。按邮箱+区域分组，不用备份名——找不到备份名的
-    # 格子名字留空，用名字分组会把不同账号撞在一起。已用变少（重置）就用当天的已用，
-    # 绝不出负数。email 只在内存里用，不写进 CSV。
-    prev_used = {}
+    # used_that_day：只和同一格（邮箱+区域）「前一个日历日」的那条比；前一天的
+    # 记录在区间外也算（比如「最近 30 天」的第一天，就和它前一天比），前一天
+    # 没有记录（daily.json 里没有，或后台那天没开）就留空，不填当天的累计，
+    # 也不填几天的合计。已用变少（重置）就用当天的已用，绝不出负数。
+    # email 只在内存里用，不写进 CSV。
+    by_day = {}
+    for day_iso, entries in data["days"].items():
+        if not isinstance(entries, dict):
+            continue
+        slots = {}
+        for key, entry in sorted(entries.items()):
+            if not isinstance(entry, dict):
+                continue
+            email, _, arn = key.partition("|")
+            try:
+                used = float(entry.get("used") or 0)
+            except (TypeError, ValueError):
+                continue
+            label = regions.kiro_label(profile_picker.region_of(arn))
+            slots[email.lower() + "|" + label] = used
+        by_day[day_iso] = slots
     for row in rows:
-        key = row["email"] + "|" + row["region"]
-        prev = prev_used.get(key)
-        diff = row["used"] - prev if prev is not None else None
-        row["used_that_day"] = row["used"] if (diff is None or diff < 0) else diff
-        prev_used[key] = row["used"]
+        prev_day = (datetime.date.fromisoformat(row["date"])
+                    - datetime.timedelta(days=1)).isoformat()
+        prev = by_day.get(prev_day, {}).get(row["email"] + "|" + row["region"])
+        if prev is None:
+            row["used_that_day"] = None            # 前一天没有记录：留空
+        elif row["used"] - prev < 0:
+            row["used_that_day"] = row["used"]     # 重置：用当天的已用
+        else:
+            row["used_that_day"] = row["used"] - prev
 
     directory = export_import.default_export_dir()
     base = datetime.datetime.fromtimestamp(now).strftime("%Y%m%d-%H%M%S")
-    path = os.path.join(directory, f"shiftkey-usage-{base}.csv")
-    path = _write_csv(path, rows)
+    path = _write_csv(directory, f"shiftkey-usage-{base}", rows)
     return path, len(rows)
 
 
-def _write_csv(path, rows):
-    """写 CSV；绝不覆盖已有文件，权限 0600。"""
-    if os.path.exists(path):
-        # 换个带序号的名字，绝不覆盖
-        i = 1
-        while os.path.exists(f"{path}.{i}"):
-            i += 1
-        path = f"{path}.{i}"
+def _write_csv(directory, base, rows):
+    """写 CSV；同名就换 <基础名>-1、-2 的序号名，扩展名始终是 .csv，绝不覆盖，
+    权限 0600。"""
+    path = os.path.join(directory, base + ".csv")
+    i = 1
+    while os.path.exists(path):
+        path = os.path.join(directory, f"{base}-{i}.csv")
+        i += 1
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as f:
