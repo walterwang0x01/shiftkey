@@ -307,6 +307,8 @@ export const EN = {
   "xt11": "Used {count} in the last 24 hours",
   "xt12": "Duplicate",
   "xt13": "More actions for {name}",
+  "xt14": "Backup cannot be decrypted; log in again",
+  "xt15": "Keychain could not be read right now; try again soon",
   "xf01": "tomorrow {clock}",
   "xf02": "{month}/{day} {clock}",
   "xf03": "{hours} h",

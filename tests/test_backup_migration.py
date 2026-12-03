@@ -11,6 +11,7 @@ from _support import TempCase, make_db, whoami_text, EU_ARN, US_ARN
 
 import account_store
 import backup_crypto
+import diagnose
 import i18n
 
 EMAIL = "test.user@example.com"
@@ -159,6 +160,82 @@ class MigrationTests(TempCase):
         for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
             got = read_bytes(os.path.join(other_root, "acct", filename))
             self.assertEqual(got, original[filename], filename)
+
+
+class DiagnoseBackupTests(TempCase):
+    """自检的「备份加密」一项：全加密=正常；有明文=不稳；钥匙串读不到=有问题。"""
+
+    def item(self):
+        return diagnose.check_backup_encryption(self.store)
+
+    def test_all_encrypted_is_ok(self):
+        self.kc.backup_key_fail = 0
+        self.assertTrue(self.store.save_account("acct")[0])
+        self.assertEqual(self.store.migrate_backups_to_encrypted(), [])
+        item = self.item()
+        self.assertEqual(item["status"], "ok")
+        self.assertEqual(item["detail"], i18n.t("dg.backup_all_encrypted"))
+
+    def test_plaintext_left_is_unstable_with_count(self):
+        # 先在没有钥匙时保存（明文），再把钥匙接上（还没迁移过）
+        self.kc.backup_key_fail = 52
+        self.assertTrue(self.store.save_account("acct")[0])
+        backup_crypto.reset_cached_key()
+        self.kc.backup_key_fail = 0
+        item = self.item()
+        self.assertEqual(item["status"], "unstable")
+        self.assertEqual(item["detail"],
+                         i18n.t("dg.backup_plain_left", count=3))
+        self.assertEqual(item["advice"], i18n.t("dg.backup_migrate_hint"))
+
+    def test_keychain_unreachable_is_a_problem_with_reason(self):
+        self.kc.backup_key_fail = 51
+        item = self.item()
+        self.assertEqual(item["status"], "problem")
+        self.assertEqual(item["detail"], i18n.t("dg.backup_unreadable", why=51))
+
+    def test_key_missing_is_a_problem_pointing_at_relogin(self):
+        self.kc.backup_key_fail = 0
+        self.kc.backup_key = bytes(range(32)).hex()
+        self.assertTrue(self.store.save_account("acct")[0])
+        self.kc.backup_key = None                     # 钥匙「没了」
+        self.kc.backup_key_fail = backup_crypto.NOT_FOUND
+        backup_crypto.reset_cached_key()              # 内存里缓存的钥匙也一并清掉
+        item = self.item()
+        self.assertEqual(item["status"], "problem")
+        self.assertEqual(item["detail"], i18n.t("dg.backup_key_missing"))
+        self.assertEqual(item["advice"], diagnose.relogin_advice())
+
+    def test_the_item_is_part_of_the_self_check(self):
+        # 边界：run() 组装的项里有「备份加密」
+        seen = []
+
+        def capture(specs, **kw):
+            seen.extend(spec["key"] for spec in specs)
+            return diagnose.run_checks(specs, **kw)
+
+        diagnose.run(store=self.store, cli_runner=lambda *a: "",
+                     connector=lambda host, timeout=5.0: (True, 0.01),
+                     runner=capture)
+        self.assertIn("backup", seen)
+
+
+class PageBackupUiTests(unittest.TestCase):
+    """页面检查：备份「解不开」的样子；自检「备份加密」的三种结果（见 ui_page_probe.mjs）。"""
+
+    def probe(self, case):
+        run = unittest.subprocess_run = __import__("subprocess").run(
+            ["node", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "ui_page_probe.mjs"), case],
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_locked_backup_row_is_marked_in_zh_and_en(self):
+        self.probe("backup-locked")
+
+    def test_diagnose_backup_item_renders_three_states(self):
+        self.probe("backup-diagnose")
 
 
 if __name__ == "__main__":

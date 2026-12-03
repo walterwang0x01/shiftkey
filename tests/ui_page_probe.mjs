@@ -289,6 +289,53 @@ switch (process.argv[2]) {
       "把页面语言 zh 通知了后台");
     break;
   }
+  case "backup-locked": {
+    // 备份「解不开」的样子：列表行上有标记，钥匙没了和暂时读不到两句话不一样
+    const listReply = Object.assign({}, replies["/list"]);
+    listReply.accounts = listReply.accounts.map((a, i) =>
+      i === 0 ? Object.assign({}, a, { backup_locked: true, backup_state: "missing" }) : a);
+    setReply("/list", listReply);
+    setReply("/settings", settings("zh", "zh"));
+    let tree = await settle();
+    let badge = byTestId(tree, "backup-locked");
+    assert.ok(badge, "锁死的备份行上有标记");
+    assert.equal(textOf(badge), "备份解不开，要重新登录");
+    // 边界：钥匙串暂时读不到是另一句话
+    listReply.accounts[0].backup_state = "unavailable";
+    setReply("/list", listReply);
+    tree = await settle();
+    badge = byTestId(tree, "backup-locked");
+    assert.equal(textOf(badge), "钥匙串暂时读不到，过一会再试");
+    // 英文界面：标记也要是英文（状态改回「钥匙没了」这句）
+    listReply.accounts[0].backup_state = "missing";
+    setReply("/list", listReply);
+    setReply("/settings", settings("en", "en"));
+    tree = await settle();
+    badge = byTestId(tree, "backup-locked");
+    assertEnglish(tree, "备份解不开的标记（英文）");
+    assert.equal(textOf(badge), "Backup cannot be decrypted; log in again");
+    break;
+  }
+  case "backup-diagnose": {
+    // 自检「备份加密」的三种结果：正常、不稳、有问题三种状态都渲染出来
+    useEnglishSettings();
+    setReply("/diagnose", { items: [
+      { key: "cli", status: "ok", label: "kiro-cli command", detail: "Found; version 1.2.3", advice: "Nothing to do." },
+      { key: "backup", status: "ok", label: "Backup encryption", detail: "Backups are all encrypted", advice: "Nothing to do." },
+      { key: "backup2", status: "unstable", label: "Backup encryption", detail: "3 backup files are still plaintext", advice: "Restarting the ShiftKey backend encrypts them automatically." },
+      { key: "backup3", status: "problem", label: "Backup encryption", detail: "The keychain could not be read right now (exit code 51)", advice: "Run the self-check again later." },
+    ], total_seconds: 1.2 });
+    let tree = await settle();
+    byTestId(tree, "diagnose-open").props.onClick();
+    tree = await settle();
+    const pills = find(tree, (n) => n.type === "span" && String(n.props.className || "").startsWith("kf-pill "))
+      .map((n) => String(n.props.className));
+    assert.ok(pills.some((c) => c.includes("good")), "正常是绿的");
+    assert.ok(pills.some((c) => c.includes("warn")), "不稳是黄的");
+    assert.ok(pills.some((c) => c.includes("bad")), "有问题是真的红的");
+    assertEnglish(tree, "自检的备份加密三项（英文）");
+    break;
+  }
   default:
     throw new Error("unknown case " + process.argv[2]);
 }
