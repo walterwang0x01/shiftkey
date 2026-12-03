@@ -81,13 +81,18 @@ class NormalizeTests(unittest.TestCase):
                 self.assertEqual((url, err), (canonical, ""), raw)
 
     def test_instance_portal_lookalikes_are_refused(self):
-        # 文档没有写 /start；长得像的假主机和假后缀一律拒收
+        # 文档没有写 /start；长得像的假主机和假后缀一律拒收；
+        # GovCloud / 中国区 / ISO 区域用不了 Kiro，也拒收
         for raw in ("https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws/start",
                     "https://x.portal.us-east-1.app.aws.evil.com",
                     "https://evil-ssoins.portal.us-east-1.app.aws",
                     "https://ssoins-x.eu-west-1.portal.amazonaws.com.evil.example",
                     "https://x.eu-west-1.portal.amazonaws.com",
-                    "http://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws"):
+                    "http://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws",
+                    "https://ssoins-1234567890abcdef.portal.us-gov-west-1.app.aws",
+                    "https://ssoins-1234567890abcdef.us-gov-west-1.portal.amazonaws.com",
+                    "https://ssoins-1234567890abcdef.cn-north-1.portal.amazonaws.com",
+                    "https://ssoins-1234567890abcdef.portal.us-iso-east-1.app.aws"):
             with self.subTest(raw=raw):
                 url, err = login_settings.normalize(raw)
                 self.assertEqual((url, err), ("", login_settings.bad_msg()), raw)

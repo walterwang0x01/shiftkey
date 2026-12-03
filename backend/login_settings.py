@@ -28,7 +28,7 @@ PERSONAL_HOST = "view.awsapps.com"
 #   https://docs.aws.amazon.com/singlesignon/latest/userguide/multi-region-workforce-access.html
 #   https://docs.aws.amazon.com/signin/latest/userguide/iam-id-center-sign-in-tutorial.html
 #   https://docs.aws.amazon.com/signin/latest/userguide/allowlist-domains.html
-# 中国区（awsapps.cn）和 GovCloud 用不了 Kiro，不加。
+# 中国区（awsapps.cn）、GovCloud 和 ISO 区域用不了 Kiro，不加。
 def personal_msg():
     """个人号登录链接的提示，按后台语言出。"""
     return i18n.t("login_settings.personal_msg")
@@ -39,12 +39,28 @@ def bad_msg():
     return i18n.t("login_settings.bad_msg")
 
 
+def region_ok(region):
+    """Kiro 用不了的区域一律拒绝：GovCloud（us-gov-*）、中国区（cn-*）和
+    ISO 区域（名字里带 iso，如 us-iso-east-1、us-isob-east-1）。"""
+    return not (str(region).startswith("cn-") or str(region).startswith("us-gov-")
+                or "iso" in str(region))
+
+
 # 一段字母数字和短横线，再接 .awsapps.com
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.awsapps\.com$")
-# IAM Identity Center 实例门户（实例 ID 以 ssoins- 开头）：双栈和 IPv4 备用两种
+# IAM Identity Center 实例门户（实例 ID 以 ssoins- 开头）：双栈和 IPv4 备用两种，
+# 捕获区域，好按 region_ok 拒掉 GovCloud / 中国区 / ISO
 PORTAL_RE = re.compile(
-    r"^ssoins-[a-z0-9]+\.portal\.[a-z]{2}(?:-[a-z]+)+-\d\.app\.aws"
-    r"$|^ssoins-[a-z0-9]+\.[a-z]{2}(?:-[a-z]+)+-\d\.portal\.amazonaws\.com$")
+    r"^ssoins-[a-z0-9]+\.portal\.(?P<region>[a-z]{2}(?:-[a-z]+)+-\d)\.app\.aws"
+    r"$|^ssoins-[a-z0-9]+\.(?P<region2>[a-z]{2}(?:-[a-z]+)+-\d)\.portal\.amazonaws\.com$")
+
+
+def portal_region(host):
+    """门户主机的区域；不是门户主机返回 None。"""
+    m = PORTAL_RE.match(host)
+    if m:
+        return m.group("region") or m.group("region2")
+    return None
 
 def normalize(value):
     """返回 (规范后的链接, 错误提示)。合格时错误提示为空串。"""
@@ -63,8 +79,12 @@ def normalize(value):
             or parts.password is not None or port is not None
             or parts.query or "?" in text or "@" in parts.netloc):
         return "", bad_msg()
-    # 实例门户（双栈 / IPv4 备用）：文档写明没有 /start 路径
-    if PORTAL_RE.match(host):
+    # 实例门户（双栈 / IPv4 备用）：文档写明没有 /start 路径；GovCloud /
+    # 中国区 / ISO 区域用不了 Kiro，拒收
+    region = portal_region(host)
+    if region is not None:
+        if not region_ok(region):
+            return "", bad_msg()
         if parts.path not in ("", "/"):
             return "", bad_msg()
         return f"https://{host}", ""

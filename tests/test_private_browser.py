@@ -35,11 +35,13 @@ class AllowedUrlTests(unittest.TestCase):
                 self.assertTrue(private_browser.allowed_url(url))
 
     def test_instance_portal_urls_are_allowed_like_normalize(self):
-        # 两种实例门户和它们的设备码验证页（device.sso.<区域>.api.aws）都放行；
-        # 门户主机和 login_settings.normalize 的规则一致
-        for url in ("https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws",
-                    "https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com",
-                    "https://device.sso.eu-west-1.api.aws/?user_code=AB12-CD34"):
+        # 实例门户放行，区域只限 Kiro 能用的商业区；门户主机和
+        # login_settings.normalize 的规则一致
+        for url in ("https://ssoins-1234567890abcdef.portal.us-east-1.app.aws",
+                    "https://ssoins-1234567890abcdef.eu-central-1.portal.amazonaws.com",
+                    "https://ssoins-1234567890abcdef.portal.ap-southeast-1.app.aws",
+                    "https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws",
+                    "https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com"):
             with self.subTest(url=url):
                 self.assertTrue(private_browser.allowed_url(url))
         # 验证页不是公司登录链接，normalize 拒收它是对的；门户本身两边都要认
@@ -50,11 +52,18 @@ class AllowedUrlTests(unittest.TestCase):
             self.assertTrue(private_browser.allowed_url(url2))
 
     def test_portal_lookalikes_are_refused(self):
+        # device.sso.<区域>.api.aws 不在 Sign-In 文档的放行清单里（双栈清单只有
+        # oidc/sso/portal.sso.<区域>.api.aws），拒绝；GovCloud 和中国区的门户、
+        # 设备码验证页用不了 Kiro，也拒绝
         for url in ("https://x.portal.us-east-1.app.aws.evil.com",
                     "https://evil-ssoins.portal.us-east-1.app.aws",
                     "https://ssoins-x.eu-west-1.portal.amazonaws.com.evil.example",
                     "https://x.eu-west-1.portal.amazonaws.com",
                     "https://sso.us-east-1.api.aws/",                # *.api.aws 不全放
+                    "https://device.sso.eu-west-1.api.aws/?user_code=AB12-CD34",
+                    "https://ssoins-1234567890abcdef.portal.us-gov-west-1.app.aws",
+                    "https://ssoins-1234567890abcdef.cn-north-1.portal.amazonaws.com",
+                    "https://device.sso.us-gov-west-1.amazonaws.com/?user_code=AB12-CD34",
                     "https://device.sso.us-east-1.amazonaws.com.evil.example/api.aws"):
             with self.subTest(url=url):
                 self.assertFalse(private_browser.allowed_url(url))

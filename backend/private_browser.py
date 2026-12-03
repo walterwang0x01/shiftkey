@@ -31,10 +31,10 @@ OSASCRIPT = "/usr/bin/osascript"
 OPEN_TIMEOUT = 90
 CLOSE_TIMEOUT = 15
 
-_DEVICE_SSO_RE = re.compile(r"^device\.sso\.[a-z0-9-]+\.amazonaws\.com$")
-# 双栈门户的设备码验证页：device.sso.<区域>.api.aws（Sign-In 文档的 Builder ID
-# 放行清单写明 *.api.aws）；门户主机本身用 login_settings 的同一份规则
-_DEVICE_SSO_API_RE = re.compile(r"^device\.sso\.[a-z0-9-]+\.api\.aws$")
+# 设备码验证页只认 Sign-In 文档 IPv4 放行清单写明的 *.sso.<区域>.amazonaws.com
+# （抓出区域，GovCloud / 中国区 / ISO 用不了 Kiro，一律拒收）；访问门户主机用
+# login_settings 的同一份规则
+_DEVICE_SSO_RE = re.compile(r"^device\.sso\.(?P<region>[a-z0-9-]+)\.amazonaws\.com$")
 
 # 新开一个无痕窗口打开网址，返回窗口号。开出来的不是无痕窗口就关掉并报错。
 OPEN_SCRIPT = """\
@@ -81,10 +81,17 @@ def allowed_url(url):
     host = (parts.hostname or "").lower()
     if parts.scheme != "https" or not host or parts.username or parts.password:
         return False
-    return (host.endswith(".awsapps.com")
-            or bool(_DEVICE_SSO_RE.match(host))
-            or bool(_DEVICE_SSO_API_RE.match(host))
-            or bool(login_settings.PORTAL_RE.match(host)))
+    if host.endswith(".awsapps.com"):
+        return True
+    m = _DEVICE_SSO_RE.match(host)
+    if m:
+        # IPv4 清单写了 *.sso.<区域>.amazonaws.com；区域还是得是 Kiro 能用的
+        return login_settings.region_ok(m.group("region"))
+    region = login_settings.portal_region(host)
+    if region is not None:
+        # 门户主机和 login_settings.normalize 的规则一致（含区域限制）
+        return login_settings.region_ok(region)
+    return False
 
 
 def chrome_installed(exists=os.path.isdir, app_dirs=None):
