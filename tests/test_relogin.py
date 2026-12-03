@@ -211,7 +211,7 @@ class ReloginFlowTests(FlowCase):
         self.stage_login(session["id"], NEW_EMAIL)
         result = self.flow.poll(session["id"])
         self.assertEqual(result["status"], "failed")
-        self.assertIn(login_flow.RELOGIN_HINT, result["message"])
+        self.assertIn(login_flow.relogin_hint(), result["message"])
 
 
 class ErrorKindTests(unittest.TestCase):

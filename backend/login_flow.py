@@ -26,6 +26,7 @@ import threading
 import time
 import urllib.parse
 
+import i18n
 import private_browser
 import profile_picker
 import regions
@@ -56,9 +57,19 @@ MODES = ("add", "relogin")
 
 FINISHED = ("added", "failed", "cancelled", "timeout")
 
-UNTOUCHED = "你现在的账号没受影响。"
-TRY_ANOTHER = "要加别的账号，请点「重新开始」，再点「用无痕窗口打开」，在新开的窗口里用另一个账号登录。"
-RELOGIN_HINT = "要更新这个号的登录，用那一行「···」里的「重新登录」。"
+def untouched():
+    """「你现在的账号没受影响」，按后台语言出。"""
+    return i18n.t("login_flow.untouched")
+
+
+def try_another():
+    """加别的账号的指引，按后台语言出。"""
+    return i18n.t("login_flow.try_another")
+
+
+def relogin_hint():
+    """重新登录的指引，按后台语言出。"""
+    return i18n.t("login_flow.relogin_hint")
 
 
 def strip_ansi(text):
@@ -112,9 +123,10 @@ def network_failure_host(lines):
 
 def network_failure_message(host, note):
     """连不上网时给人看的话。note 说的是原账号现在怎么样。"""
-    where = "AWS 的登录服务器" if host == "AWS" else f"AWS 的登录服务器（{host}）"
-    return (f"连不上{where}，是网络断了一下，不是账号的问题。{note}"
-            "点「重新开始」再试一次。一直不行的话，多半是公司的网络软件或代理挡住了它，请找 IT 放行这个地址。")
+    where = (i18n.t("login_flow.aws_host") if host == "AWS"
+             else i18n.t("login_flow.aws_host_with", host=host))
+    return (i18n.t("login_flow.network_failure", where=where, note=note)
+            + i18n.t("login_flow.network_failure_retry"))
 
 
 class LoginFlow:
@@ -167,12 +179,12 @@ class LoginFlow:
     def start(self, region="", start_url="", mode="add", name=""):
         """开始一次 add 或 relogin 登录；返回 (ok, msg, session)。"""
         if mode not in MODES:
-            return False, "不认识的模式", None
+            return False, i18n.t("route.unknown_mode"), None
         with self._lock:
             if self._active:
                 session = self._sessions.get(self._active)
                 if session and session["status"] not in FINISHED:
-                    return False, "已经有一个登录流程在进行", self._public(session)
+                    return False, i18n.t("login_flow.already_running"), self._public(session)
 
             target = {}
             if mode == "relogin":
@@ -189,12 +201,12 @@ class LoginFlow:
             try:
                 home = self._new_staging_home()
             except Exception:
-                return False, "无法准备单独的登录目录", None
+                return False, i18n.t("login_flow.cannot_prepare_dir"), None
             try:
                 proc = self._spawn(args, env=dict(os.environ, HOME=home))
             except Exception:
                 shutil.rmtree(home, ignore_errors=True)
-                return False, "无法启动 kiro-cli login", None
+                return False, i18n.t("login_flow.cannot_start_login"), None
             session = self._open_session(proc, region, start_url, original_email, home,
                                          mode=mode, target=target)
             return True, "", self._public(session)
@@ -202,16 +214,16 @@ class LoginFlow:
     def _relogin_target(self, name):
         """解析要重新登录的备份；没有区域、当前账号或信息不足时拒绝开始。"""
         if not self.store.exists(name):
-            return False, f"没有叫「{name}」的备份", {}
+            return False, i18n.t("login_flow.no_backup", name=name), {}
         who = self.store.backup_whoami(name)
         profile = self.store.backup_profile(name)
         if not profile["arn"]:
-            return False, "这份备份原来没有选 Kiro 区域，不能重新登录后覆盖它", {}
+            return False, i18n.t("login_flow.relogin_no_region"), {}
         if not who["startUrl"]:
-            return False, "这份备份没有记录公司登录地址，不能安全重新登录", {}
+            return False, i18n.t("login_flow.relogin_no_link"), {}
         current_key = login_key(self.store.current_for_display() or {})
         if current_key is not None and current_key == login_key(who):
-            return False, "这个账号正在使用；它过期时请在自检里看提示，不从这里重新登录", {}
+            return False, i18n.t("login_flow.relogin_current"), {}
         return True, "", {"name": name, "email": who["email"], "start_url": who["startUrl"],
                           "region": who["region"], "arn": profile["arn"]}
 
@@ -326,7 +338,7 @@ class LoginFlow:
             self._stop(session)
             self._drop_staging(session)
             session["status"] = status
-            session["message"] = "已取消登录，" + UNTOUCHED
+            session["message"] = i18n.t("login_flow.cancelled_prefix") + untouched()
             return self._public(session)
 
     # ---------- 内部 ----------
@@ -375,13 +387,13 @@ class LoginFlow:
         session["raw"] = []          # 已经登上了，kiro-cli 的原始输出不用再给页面看
         session["status"] = "failed"
         if known:
-            session["message"] = (f"「{info['email']}」已经存过了，就是列表里的「{known}」，不再存第二份。"
-                                  "美国、欧洲是这个账号的两个 Kiro 区域，切换到它以后点「切换区域」就能换。"
-                                  + TRY_ANOTHER + RELOGIN_HINT)
+            session["message"] = (i18n.t("login_flow.duplicate_email", email=info["email"], known=known)
+                                  + i18n.t("login_flow.duplicate_email_hint")
+                                  + try_another() + relogin_hint())
         else:
-            session["message"] = (f"登上的是你现在用的账号「{info['email']}」，没有新增账号。"
-                                  "美国、欧洲是它的两个 Kiro 区域，点「切换区域」就能换，不用重新登录。"
-                                  + TRY_ANOTHER)
+            session["message"] = (i18n.t("login_flow.same_as_current", email=info["email"])
+                                  + i18n.t("login_flow.same_as_current_hint")
+                                  + try_another())
 
     def _refuse_relogin(self, session, info, reason):
         """重新登录身份或区域不对：不保存，告诉用户实际登上的邮箱，旧备份保持完好。"""
@@ -390,8 +402,8 @@ class LoginFlow:
         session["email"] = info["email"]
         session["raw"] = []
         session["status"] = "failed"
-        session["message"] = (f"没有更新这份备份：{reason}登上的是「{info['email']}」。"
-                              + UNTOUCHED + "旧备份没动，可以点「重新开始」再试一次。")
+        session["message"] = (i18n.t("login_flow.relogin_not_saved", reason=reason, email=info["email"])
+                              + untouched() + i18n.t("login_flow.old_backup_kept"))
 
     def _finish_relogin(self, session, info, whoami_text):
         """验证新备份完整后覆盖目标备份，名字不变；成功后触发账号池刷新。"""
@@ -404,11 +416,11 @@ class LoginFlow:
                 session["expected_email"], session["expected_arn"])
             if not ok:
                 session["status"] = "failed"
-                session["message"] = msg + UNTOUCHED + "旧备份没动。"
+                session["message"] = msg + untouched() + i18n.t("login_flow.old_backup_untouched")
                 return
             session["saved_as"] = session["relogin_name"]
             session["status"] = "added"
-            session["message"] = msg + UNTOUCHED
+            session["message"] = msg + untouched()
             if self.on_relogin:
                 self.on_relogin(session["relogin_name"])
         finally:
@@ -433,20 +445,20 @@ class LoginFlow:
                 if self.store.exists(name):      # 不留半截备份
                     self.store.remove_account(name)
                 session["status"] = "failed"
-                session["message"] = f"新账号保存失败（{msg}）。" + UNTOUCHED
+                session["message"] = i18n.t("login_flow.save_failed", msg=msg) + untouched()
                 return
 
             if (self.store.backup_email(name) or "") != new_email:
                 self.store.remove_account(name)
                 session["status"] = "failed"
-                session["message"] = "新账号备份里的邮箱对不上，已删掉这份备份。" + UNTOUCHED
+                session["message"] = i18n.t("login_flow.email_mismatch_deleted") + untouched()
                 return
 
-            label = regions.kiro_label(info["kiro_region"]) or "Kiro 区域已选好"
+            label = regions.kiro_label(info["kiro_region"]) or i18n.t("login_flow.region_ready")
             session["saved_as"] = name
             session["status"] = "added"
-            session["message"] = (f"新账号已存为「{name}」（{label}）。你现在的账号没变，"
-                                  "要用它时在列表里点「切换」。")
+            session["message"] = i18n.t("login_flow.saved_as", name=name, label=label) \
+                + i18n.t("login_flow.saved_as_hint")
         finally:
             self._drop_staging(session)
 
@@ -459,15 +471,16 @@ class LoginFlow:
         info = parse_whoami(text)
         if info["email"] and info["arn"]:
             if session["mode"] == "relogin" and info["arn"] != session["expected_arn"]:
-                self._refuse_relogin(session, info, "新登录里没有这份备份原来的 Kiro 区域。")
+                self._refuse_relogin(session, info, i18n.t("login_flow.relogin_missing_region"))
                 return
             self._finish(session, info, text)
             return
         self._drop_staging(session)
         session["email"] = info["email"] or session["email"]
         session["status"] = "failed"
-        session["message"] = (f"登上了，但没能选好 Kiro 区域（{msg or 'kiro-cli 没有选'}），没有保存。"
-                              + UNTOUCHED + "请点「重新开始」再试一次。")
+        session["message"] = (i18n.t("login_flow.region_pick_failed",
+                                             msg=msg or i18n.t("login_flow.cli_did_not_pick"))
+                              + untouched() + i18n.t("login_flow.try_again_hint"))
 
     def _refresh(self, session):
         parsed = parse_device_flow("\n".join(session["_lines"]))
@@ -485,10 +498,10 @@ class LoginFlow:
             session["email"] = info["email"]
             if session["mode"] == "relogin":
                 if info["email"].lower() != session["expected_email"].lower():
-                    self._refuse_relogin(session, info, "邮箱和这份备份不一样（不分大小写）。")
+                    self._refuse_relogin(session, info, i18n.t("login_flow.email_mismatch"))
                     return
                 if info["arn"] and info["arn"] != session["expected_arn"]:
-                    self._refuse_relogin(session, info, "新登录里没有这份备份原来的 Kiro 区域。")
+                    self._refuse_relogin(session, info, i18n.t("login_flow.relogin_missing_region"))
                     return
                 if info["arn"]:
                     self._finish_relogin(session, info, text)
@@ -514,19 +527,19 @@ class LoginFlow:
             session["status"] = "failed"
             host = network_failure_host(session["_lines"])
             if NO_PROFILE_MARK in "\n".join(session["_lines"]):
-                session["message"] = ("这个账号没开通 Kiro：网页上批准成功了，但管理员还没给它分配 Kiro，"
-                                      "所以登不上。请找管理员开通后再试。" + UNTOUCHED)
+                session["message"] = (i18n.t("login_flow.no_kiro_admin_1")
+                                      + i18n.t("login_flow.no_kiro_admin_2") + untouched())
             elif host:
-                session["message"] = network_failure_message(host, UNTOUCHED)
+                session["message"] = network_failure_message(host, untouched())
             else:
-                session["message"] = "登录进程已退出，没有登上新账号。" + UNTOUCHED
+                session["message"] = i18n.t("login_flow.process_exited") + untouched()
             return
 
         if self.clock() - session["started"] > self.timeout:
             self._stop(session)
             self._drop_staging(session)
             session["status"] = "timeout"
-            session["message"] = "登录超时，没有登上新账号。" + UNTOUCHED
+            session["message"] = i18n.t("login_flow.login_timeout") + untouched()
 
     def _public(self, session):
         return {
