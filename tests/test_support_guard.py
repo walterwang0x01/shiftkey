@@ -100,8 +100,77 @@ class DataPathGuardTests(_support.TempCase):
         self.assertEqual(keychain.read_secret(keychain.SERVICE_TOKEN), b"")
         self.assertEqual(
             _support.FORBIDDEN_SECURITY_CALLS,
-            ["/usr/bin/security find-generic-password -s kirocli:odic:token -w"])
-        _support.FORBIDDEN_SECURITY_CALLS.clear()   # 故意触发的这条不让 tearDown 再报
+            [f"{keychain.SECURITY} find-generic-password -s {keychain.SERVICE_TOKEN}"])
+        _support.FORBIDDEN_SECURITY_CALLS.clear()   # 故意触发的这条不让 TestCase.run 再报
+
+
+class ProcessGuardTests(unittest.TestCase):
+    """不继承 TempCase、直接继承 unittest.TestCase 的类也受进程级守门保护。
+
+    import 时用 os.path.expanduser 定死的那些路径，必须落在 _support 建的进程
+    专用临时 HOME 里；keychain.SECURITY 必须不是真的 /usr/bin/security。"""
+
+    def test_import_time_paths_point_into_the_process_tmp_home(self):
+        import export_import
+        import login_settings
+        import pool_state
+        import private_browser
+        import server
+        import settings
+        import update_check
+        import usage
+        # 进程 HOME 已经换掉，且确实在进程临时目录里
+        self.assertNotEqual(os.path.expanduser("~"), _support.ORIGINAL_HOME)
+        root = os.path.realpath(_support.PROCESS_TMP_HOME)
+        home_real = os.path.realpath(os.path.expanduser("~"))
+        self.assertTrue(home_real == root or home_real.startswith(root + os.sep),
+                        f"进程 HOME 不在临时目录里：{os.path.expanduser('~')}")
+        paths = {
+            "pool_state.ROOT": pool_state.ROOT,
+            "settings.ROOT": settings.ROOT,
+            "update_check.ROOT": update_check.ROOT,
+            "server.HOME": server.HOME,
+            "server.STORE": server.STORE,
+            "private_browser.HOME": private_browser.HOME,
+            "usage.HOME": usage.HOME,
+            "login_settings._path()": login_settings._path(),
+            "export_import.default_export_dir()": export_import.default_export_dir(),
+        }
+        for name, path in paths.items():
+            real = os.path.realpath(path)
+            self.assertTrue(real == root or real.startswith(root + os.sep),
+                            f"{name} 不在进程临时 HOME 里：{path}")
+
+    def test_keychain_security_is_a_missing_path(self):
+        import keychain
+        self.assertNotEqual(keychain.SECURITY, "/usr/bin/security")
+        self.assertFalse(os.path.exists(keychain.SECURITY))
+
+    def test_swallowed_security_call_fails_its_test_without_tempcase(self):
+        """read_secret 吞掉守门抛的异常，但这个测试类仍要被记成失败。"""
+        import keychain
+
+        class Swallower(unittest.TestCase):
+            def test_calls_real_security(self):
+                keychain.read_secret(keychain.SERVICE_TOKEN)
+
+        result = unittest.TestResult()
+        Swallower("test_calls_real_security").run(result)
+        self.assertFalse(result.wasSuccessful())
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn("真的 /usr/bin/security", result.errors[0][1])
+        self.assertIn("find-generic-password", result.errors[0][1])
+        # 收尾已清空，不串到别的用例
+        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
+        self.assertEqual(_support.FORBIDDEN_NOTIFY_CALLS, [])
+
+    def test_every_test_module_imports_support(self):
+        for name in sorted(os.listdir(HERE)):
+            if not (name.startswith("test_") and name.endswith(".py")):
+                continue
+            with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                src = f.read()
+            self.assertIn("import _support", src, f"{name} 没有 import _support")
 
 
 if __name__ == "__main__":

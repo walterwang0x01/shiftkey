@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import hmac
 import http.client
@@ -25,6 +26,17 @@ ROOT = os.path.dirname(HERE)
 BACKEND = os.path.join(ROOT, "backend")
 if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
+
+# —— 进程级 HOME 改向（必须在 import 任何后台模块之前）——
+# pool_state.ROOT、settings.ROOT、update_check.ROOT、server.HOME、server.STORE、
+# private_browser.HOME、usage.HOME 都在 import 时用 os.path.expanduser 定死。
+# 只靠 TempCase 的守门管不住直接继承 unittest.TestCase 的 63 个类，所以把整个
+# 测试进程的 HOME 指到一个进程专用临时目录：import 时定死的路径全落在那里，
+# 就算漏传 root 也不会写进真的 ~/.shiftkey。进程退出时删掉。
+ORIGINAL_HOME = os.path.expanduser("~")
+PROCESS_TMP_HOME = tempfile.mkdtemp(prefix="shiftkey-test-home-")
+os.environ["HOME"] = PROCESS_TMP_HOME
+atexit.register(shutil.rmtree, PROCESS_TMP_HOME, True)
 
 import account_store  # noqa: E402
 import backup_crypto  # noqa: E402
@@ -54,6 +66,77 @@ pool_state.notify = _forbidden_notify
 # 通知照常走假 notifier。要测推送的用例自己传 env 和假 opener。
 for _name in ("KIROCREW_GATEWAY_ORIGIN", "KIROCREW_GATEWAY_ORIGIN_PROOF"):
     os.environ.pop(_name, None)
+
+
+# —— 进程级钥匙串守门（TempCase 之外的 63 个类也要管住）——
+
+# a) SECURITY 指到进程临时 HOME 里一个不存在的路径：就算有代码绕开 _run 直接
+#    起 subprocess，也跑不到真的 /usr/bin/security。没有测试改过这个值。
+keychain.SECURITY = os.path.join(PROCESS_TMP_HOME, "no-such-security")
+
+
+def _summarize_security_args(args):
+    """守门记录只留子命令和 -s 服务名：-w / -X 后面的钥匙值不落进日志。"""
+    parts = []
+    i = 0
+    while i < len(args):
+        if args[i] in ("-w", "-X"):
+            i += 2
+            continue
+        parts.append(args[i])
+        i += 1
+    return " ".join(parts)
+
+
+# b) _run 换成守门版：runner 为 None = 代码想跑真的 security，记一笔再抛错。
+#    keychain.read_secret / write_secret 会吞掉这个异常，没关系——下面的
+#    TestCase.run 包装会在测试收尾时查到这笔记录，把那个测试记成失败。
+_real_keychain_run = keychain._run
+
+
+def _guarded_keychain_run(args, runner, timeout):
+    if runner is None:
+        summary = _summarize_security_args(args)
+        FORBIDDEN_SECURITY_CALLS.append(summary)
+        raise AssertionError("测试里调到了真的 /usr/bin/security：" + summary)
+    return _real_keychain_run(args, runner, timeout)
+
+
+keychain._run = _guarded_keychain_run
+
+
+# —— unittest.TestCase.run 的包装 ——
+# 原来只有 TempCase.tearDown 做这笔兜底检查；现在挂在 run 上，不管测试类继承
+# 的是 TempCase 还是 unittest.TestCase、异常有没有被吞、是不是发生在后台线程，
+# 收尾时都能查到 FORBIDDEN_* 的新增并把它记成那个测试的失败。
+_original_test_case_run = unittest.TestCase.run
+
+
+def _guarded_test_case_run(self, result=None):
+    """每个测试跑完，查 FORBIDDEN_* 有没有新增：有就记成这个测试的失败，再清空。"""
+    if result is None:
+        result = unittest.TestResult()
+    n_notify = len(FORBIDDEN_NOTIFY_CALLS)
+    n_sec = len(FORBIDDEN_SECURITY_CALLS)
+    try:
+        _original_test_case_run(self, result)
+    finally:
+        new_notify = list(FORBIDDEN_NOTIFY_CALLS[n_notify:])
+        new_sec = list(FORBIDDEN_SECURITY_CALLS[n_sec:])
+        FORBIDDEN_NOTIFY_CALLS.clear()
+        FORBIDDEN_SECURITY_CALLS.clear()
+        if new_notify or new_sec:
+            parts = []
+            if new_notify:
+                parts.append("测试调到了真的系统通知，即使异常被后台线程吞掉也算失败："
+                             + "；".join(new_notify))
+            if new_sec:
+                parts.append("测试调到了真的 /usr/bin/security，即使异常被后台线程吞掉也算失败："
+                             + "；".join(new_sec))
+            result.addError(self, (AssertionError, AssertionError("；".join(parts)), None))
+
+
+unittest.TestCase.run = _guarded_test_case_run
 
 WHOAMI = (
     '{"accountType":"IamIdentityCenter",'
@@ -236,8 +319,8 @@ class TempCase(unittest.TestCase):
     数据路径守门：settings / pool_state / update_check 的 ROOT 在导入时就指向真实的
     ~/.shiftkey，忘了传 root 的测试会把假数据写进真实目录（1.1.0 出过一次），所以
     这里统一指到临时目录，并把 HOME 也指过去。真的 /usr/bin/security 一次都不许跑：
-    走 keychain 的代码必须显式传 runner（假钥匙串），漏传的当场抛错，后台线程吞掉
-    异常时 tearDown 兜底。"""
+    走 keychain 的代码必须显式传 runner（假钥匙串），漏传的当场抛错；后台线程吞掉
+    异常时由 TestCase.run 的包装统一兜底（见模块级守门）。"""
 
     def setUp(self):
         FORBIDDEN_NOTIFY_CALLS.clear()
@@ -272,31 +355,9 @@ class TempCase(unittest.TestCase):
         home = mock.patch.dict(os.environ, {"HOME": self.tmp})
         home.start()
         self.addCleanup(home.stop)
-
-        # 钥匙串守门：runner 为空 = 代码想跑真的 /usr/bin/security，直接失败
-        real_run = keychain._run
-
-        def guarded_run(args, runner=None, timeout=20):
-            if runner is None:
-                FORBIDDEN_SECURITY_CALLS.append(" ".join(args))
-                raise AssertionError("测试里调到了真的 /usr/bin/security：" + " ".join(args))
-            return real_run(args, runner, timeout)
-
-        p = mock.patch.object(keychain, "_run", guarded_run)
-        p.start()
-        self.addCleanup(p.stop)
-
-    def tearDown(self):
-        calls = list(FORBIDDEN_NOTIFY_CALLS)
-        FORBIDDEN_NOTIFY_CALLS.clear()
-        if calls:
-            self.fail("测试调到了真的系统通知，即使异常被后台线程吞掉也算失败："
-                      + "；".join(calls))
-        sec_calls = list(FORBIDDEN_SECURITY_CALLS)
-        FORBIDDEN_SECURITY_CALLS.clear()
-        if sec_calls:
-            self.fail("测试调到了真的 /usr/bin/security，即使异常被后台线程吞掉也算失败："
-                      + "；".join(sec_calls))
+        # 钥匙串守门不再挂在这里：_support 模块级已把 keychain._run 换成守门版、
+        # keychain.SECURITY 指到不存在的路径，对整个测试进程生效；
+        # 记到的违禁调用由 TestCase.run 的包装统一收尾。
 
 
 def sign(secret, method, target, body=b"", ts=None, nonce=None):

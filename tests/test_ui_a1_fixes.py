@@ -5,6 +5,8 @@ import os
 import subprocess
 import unittest
 
+import _support
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.path.join(HERE, "ui_a1_probe.mjs")
 
