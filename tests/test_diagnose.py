@@ -68,6 +68,13 @@ class Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         os.chmod(self.tmp, 0o700)
         self.store = FakeStore()
+        # 「备份加密」这项需要的接口：可读的假钥匙串、账号目录和账号列表
+        self.kc = _support.FakeKeychain()
+        self.kc.backup_key_fail = 0
+        self.store.keychain_runner = self.kc
+        self.store.root = self.tmp
+        self.store.acct_dir = lambda name: os.path.join(self.tmp, name)
+        self.store.names = lambda: []
         self.cli_calls = []
 
         def cli(*args):
@@ -252,7 +259,7 @@ class Case(unittest.TestCase):
         chmod.assert_not_called()
         real_socket.assert_not_called()
         self.assertTrue(result["ok"])
-        self.assertEqual(len(result["items"]), 7)
+        self.assertEqual(len(result["items"]), 8)
         self.assertLessEqual(result["total_seconds"], diagnose.TOTAL_LIMIT)
         for args in self.cli_calls:
             self.assertTrue(args == ("--version",) or args == ("whoami", "-f", "json"), args)
@@ -292,7 +299,8 @@ class Case(unittest.TestCase):
             for key, value in _support.STATE_ROWS])
         store = account_store.AccountStore(
             root=os.path.join(self.tmp, "accounts"), db_path=db,
-            cli_path="/fake/kiro-cli", cli_runner=self.cli)
+            cli_path="/fake/kiro-cli", cli_runner=self.cli,
+            keychain_runner=self.kc)
         self.good_file()
         self.run_all(store=store)
         self.assertIn("oidc.ap-southeast-1.amazonaws.com",
@@ -373,7 +381,8 @@ class EndpointTests(ServerCase):
 
         self.assertEqual(status, 200)
         self.assertEqual([item["key"] for item in body["items"]],
-                         ["cli", "login", "region", "network", "crew", "permissions", "expired"])
+                         ["cli", "login", "region", "network", "crew", "permissions",
+                          "expired", "backup"])
         network = next(item for item in body["items"] if item["key"] == "network")
         self.assertEqual(network["status"], "ok")
         self.assertIn("登录服务器：3 次通 3 次", network["detail"])

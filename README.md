@@ -78,6 +78,10 @@ Uninstalling does not delete the backups in `~/.shiftkey`.
 
 - Backups live in `~/.shiftkey` (directory mode 700, files mode 600). They
   contain login credentials. Treat them like a password.
+- The login tokens in a backup are encrypted with a key that lives in the login
+  keychain (entry `shiftkey-backup-key`). If that entry is deleted, the backups
+  cannot be decrypted and you have to log in again. Export files are encrypted
+  separately with the password you set.
 - `~/.shiftkey/login.json` holds the company sign-in link and region you
   entered. It is not a password.
 - `~/.shiftkey/settings.json` holds your preferences. If you set a Feishu
@@ -89,8 +93,9 @@ Uninstalling does not delete the backups in `~/.shiftkey`.
   `~/Library/Application Support/kiro-cli/data.sqlite3` (the login tokens and the
   selected Kiro region), with the system `sqlite3` command. Current `kiro-cli`
   versions keep the login there.
-- It also reads and writes two keychain items that older `kiro-cli` versions
-  used: `kirocli:odic:token` and `kirocli:odic:device-registration`.
+- It also reads and writes three keychain items: the two that older `kiro-cli`
+  versions used (`kirocli:odic:token` and `kirocli:odic:device-registration`)
+  and ShiftKey's own backup key `shiftkey-backup-key`.
 - It connects to `management.us-east-1.kiro.dev` and
   `management.eu-central-1.kiro.dev` to read the regions and credits of an
   account, and to `oidc.<region>.amazonaws.com` to refresh the login stored by
@@ -203,7 +208,9 @@ kirocrew app enable shiftkey
 ## 数据和安全
 
 - 备份在 `~/.shiftkey`（目录权限 700，文件权限 600）。里面有登录凭证，要和密码
-  一样保管。
+  一样保管。备份里的登录令牌，用一把存在登录钥匙串里的钥匙加密（条目名
+  `shiftkey-backup-key`）；把这一条删了，备份就解不开，要重新登录。导出文件另
+  用你设的密码加密。
 - `~/.shiftkey/login.json` 存的是你填的公司登录链接和区域，不是密码。
 - `~/.shiftkey/settings.json` 存的是你的偏好设置。填了飞书机器人地址时，地址就存
   在这里——谁拿到它都能往你的群里发消息，要和密码一样保管。
@@ -211,8 +218,9 @@ kirocrew app enable shiftkey
 - ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
   `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro
   区域）。现在的 `kiro-cli` 把登录存在这里。
-- 它也会读写钥匙串里旧版 `kiro-cli` 用过的两条记录：`kirocli:odic:token` 和
-  `kirocli:odic:device-registration`。
+- 它也会读写钥匙串里三条记录：旧版 `kiro-cli` 用过的 `kirocli:odic:token` 和
+  `kirocli:odic:device-registration`，以及 ShiftKey 自己的备份钥匙
+  `shiftkey-backup-key`。
 - 它会联网访问 `management.us-east-1.kiro.dev` 和
   `management.eu-central-1.kiro.dev`（读账号能用的区域和额度），以及
   `oidc.<区域>.amazonaws.com`（用 `kiro-cli` 存的登录续期）。请求里的客户端标识

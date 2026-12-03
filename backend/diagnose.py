@@ -17,6 +17,7 @@ import time
 import urllib.parse
 
 import account_store
+import backup_crypto
 import i18n
 import pool_state
 import crew_account
@@ -276,6 +277,39 @@ def expired_backup_count(store, root=None):
                if (account.get("email") or "").lower() in emails)
 
 
+def check_backup_encryption(store):
+    """检查备份加密：全都加密了算正常；还有明文的算不稳；钥匙串读不到算有问题。"""
+    key, state = backup_crypto.get_key(runner=store.keychain_runner,
+                                       accounts_dir=store.root)
+    plain = encrypted = 0
+    for name in store.names():
+        for filename in account_store.ENCRYPTED_FILES:
+            try:
+                with open(os.path.join(store.acct_dir(name), filename), "rb") as f:
+                    head = f.read(len(backup_crypto.MAGIC))
+            except OSError:
+                continue
+            if not head:
+                continue
+            if head.startswith(backup_crypto.MAGIC):
+                encrypted += 1
+            else:
+                plain += 1
+    if state == backup_crypto.MISSING:
+        return _item("backup", i18n.t("dg.backup_label"), "problem",
+                     i18n.t("dg.backup_key_missing"), relogin_advice())
+    if state == backup_crypto.UNAVAILABLE:
+        why = backup_crypto.unavailable_reason(store.keychain_runner)
+        return _item("backup", i18n.t("dg.backup_label"), "problem",
+                     i18n.t("dg.backup_unreadable", why=why), i18n.t("dg.retry_later"))
+    if plain:
+        return _item("backup", i18n.t("dg.backup_label"), "unstable",
+                     i18n.t("dg.backup_plain_left", count=plain),
+                     i18n.t("dg.backup_migrate_hint"))
+    return _item("backup", i18n.t("dg.backup_label"), "ok",
+                 i18n.t("dg.backup_all_encrypted"), i18n.t("dg.no_action"))
+
+
 def check_expired_backups(store, root=None):
     """检查账号池里有几份备份登录过期，并给出重新登录指引。"""
     count = expired_backup_count(store, root)
@@ -323,7 +357,7 @@ def run_checks(specs, total_limit=TOTAL_LIMIT, clock=time.monotonic):
 def run(store, root=None, cli_runner=None, connector=socket_connect,
         gateway_env=None, gateway_opener=None, clock=time.monotonic,
         total_limit=TOTAL_LIMIT, runner=run_checks):
-    """组装并运行七项只读自检；测试可以注入假命令、连接和网关。"""
+    """组装并运行八项只读自检；测试可以注入假命令、连接和网关。"""
     root = root or pool_state.ROOT
     cli_runner = cli_runner or (lambda *args: "")
     specs = [
@@ -343,5 +377,7 @@ def run(store, root=None, cli_runner=None, connector=socket_connect,
          "fn": lambda: check_permissions(root)},
         {"key": "expired", "label": i18n.t("dg.expired_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_expired_backups(store, root)},
+        {"key": "backup", "label": i18n.t("dg.backup_label"), "limit": ITEM_LIMIT,
+         "fn": lambda: check_backup_encryption(store)},
     ]
     return runner(specs, total_limit=total_limit, clock=clock)
