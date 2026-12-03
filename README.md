@@ -82,6 +82,10 @@ Uninstalling does not delete the backups in `~/.shiftkey`.
   keychain (entry `shiftkey-backup-key`). If that entry is deleted, the backups
   cannot be decrypted and you have to log in again. Export files are encrypted
   separately with the password you set.
+- 1.2.0 encrypts the backups the first time it starts, and 1.1.0 cannot read
+  encrypted backups. To go back to 1.1.0, export your accounts in 1.2.0 first.
+  After you install 1.1.0, delete those backups on the page, then import the
+  export file. 1.1.0 skips backups whose names already exist.
 - `~/.shiftkey/login.json` holds the company sign-in link and region you
   entered. It is not a password.
 - `~/.shiftkey/settings.json` holds your preferences. If you set a Feishu
@@ -211,6 +215,9 @@ kirocrew app enable shiftkey
   一样保管。备份里的登录令牌，用一把存在登录钥匙串里的钥匙加密（条目名
   `shiftkey-backup-key`）；把这一条删了，备份就解不开，要重新登录。导出文件另
   用你设的密码加密。
+- 1.2.0 第一次启动时会把备份加密，1.1.0 读不了加密的备份。要退回 1.1.0，先在
+  1.2.0 里「导出」。装回 1.1.0 以后，在页面上删掉这几份备份，再「导入」导出的
+  文件。1.1.0 遇到同名的备份会跳过。
 - `~/.shiftkey/login.json` 存的是你填的公司登录链接和区域，不是密码。
 - `~/.shiftkey/settings.json` 存的是你的偏好设置。填了飞书机器人地址时，地址就存
   在这里——谁拿到它都能往你的群里发消息，要和密码一样保管。
