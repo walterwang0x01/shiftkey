@@ -347,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             expired = expired_login_emails()
             for account in payload.get("accounts", []):
                 account["login_expired"] = (account.get("email") or "").lower() in expired
-            payload["confirm_notice"] = running_check.CONFIRM_NOTICE
+            payload["confirm_notice"] = running_check.confirm_notice()
             payload["last_switch"] = store().last_switch()
             payload["switch_state"] = store().switch_state()
             return self._json(200, payload)
