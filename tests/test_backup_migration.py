@@ -1,0 +1,165 @@
+"""备份加密的保存、迁移和恢复：迁移失败保住原文件，钥匙没了不删文件。"""
+from __future__ import annotations
+
+import os
+import stat
+import unittest
+from unittest import mock
+
+import _support  # noqa: F401
+from _support import TempCase, make_db, whoami_text, EU_ARN, US_ARN
+
+import account_store
+import backup_crypto
+import i18n
+
+EMAIL = "test.user@example.com"
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+class MigrationTests(TempCase):
+    def enable_key(self):
+        """让假钥匙串走正常的备份钥匙流程（44 → 生成）。"""
+        self.kc.backup_key_fail = 0
+
+    def save_plain_backup(self):
+        self.kc.backup_key_fail = 52     # 没有钥匙：照旧写明文（老版本的行为）
+        ok, msg = self.store.save_account("acct")
+        self.assertTrue(ok, msg)
+        d = os.path.join(self.root, "acct")
+        for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
+            blob = read_bytes(os.path.join(d, filename))
+            self.assertFalse(blob.startswith(backup_crypto.MAGIC), filename)
+        self.enable_key()
+        return d
+
+    def test_plain_backup_still_switches_before_migration(self):
+        d = self.save_plain_backup()
+        # 迁移前：明文的旧备份照常能切换
+        ok, msg = self.store.use_account("acct")
+        self.assertTrue(ok, msg)
+        self.assertTrue(os.path.isfile(os.path.join(d, "token.hex")))
+
+    def test_migration_encrypts_and_everything_still_works(self):
+        d = self.save_plain_backup()
+        results = self.store.migrate_backups_to_encrypted()
+        self.assertEqual([r for r in results if not r[2]], [], "迁移不该有失败")
+        # 迁移后三个文件都是加密格式，state.tsv / whoami.json 保持明文
+        for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
+            blob = read_bytes(os.path.join(d, filename))
+            self.assertTrue(blob.startswith(backup_crypto.MAGIC), filename)
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(d, filename)).st_mode), 0o600)
+        self.assertFalse(read_bytes(os.path.join(d, "state.tsv")).startswith(backup_crypto.MAGIC))
+        # 切换照常能用
+        ok, msg = self.store.use_account("acct")
+        self.assertTrue(ok, msg)
+        # 刷新额度要用的 auth_kv 那几行照常读得到
+        self.assertTrue(self.store.login_rows("acct"), "login_rows 不该是空的")
+        # 改名以后照常能用（AAD 不带账号名）
+        ok, msg = self.store.rename_account("acct", "renamed")
+        self.assertTrue(ok, msg)
+        ok, msg = self.store.use_account("renamed")
+        self.assertTrue(ok, msg)
+
+    def test_relogin_replaces_backup_and_stays_encrypted(self):
+        self.enable_key()
+        ok, msg = self.store.save_account("acct")
+        self.assertTrue(ok, msg)
+        home = os.path.join(self.tmp, "staged-home")
+        db = self.store.staged_db_path(home)
+        os.makedirs(os.path.dirname(db))
+        make_db(db)
+        # staged 数据库默认的 Kiro 区域是 EU
+        ok, msg = self.store.replace_from_home("acct", home,
+                                               whoami_text(EMAIL, EU_ARN), EMAIL, EU_ARN)
+        self.assertTrue(ok, msg)
+        # 重新登录后的备份还是加密的，且能切换
+        self.assertTrue(read_bytes(os.path.join(self.root, "acct", "token.hex"))
+                        .startswith(backup_crypto.MAGIC))
+        ok, msg = self.store.use_account("acct")
+        self.assertTrue(ok, msg)
+
+    def test_migration_keeps_file_when_readback_differs(self):
+        d = self.save_plain_backup()
+        before = {name: read_bytes(os.path.join(d, name))
+                  for name in ("token.hex", "devreg.hex", "auth_kv.tsv")}
+        real_encrypt = backup_crypto.encrypt
+
+        def corrupt_encrypt(raw, filename, key):
+            blob = real_encrypt(raw, filename, key)
+            return blob[:-1] + bytes([blob[-1] ^ 0xFF])    # 模拟写坏一个字节
+
+        with mock.patch.object(backup_crypto, "encrypt", side_effect=corrupt_encrypt):
+            results = self.store.migrate_backups_to_encrypted()
+        # 读回比对不上：一个都不替换，原文件一字节没动
+        self.assertTrue(results and all(not ok for _n, _f, ok, _why in results))
+        for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
+            self.assertEqual(read_bytes(os.path.join(d, filename)), before[filename])
+        # 临时文件也清掉了
+        self.assertEqual([n for n in os.listdir(d) if n.endswith(".migrating")], [])
+
+    def test_key_missing_marks_locked_and_keeps_files(self):
+        d = self.save_plain_backup()
+        self.store.migrate_backups_to_encrypted()
+        # 钥匙「没了」：假钥匙串里没有这条（44），但现在有加密文件
+        self.kc.backup_key_fail = backup_crypto.NOT_FOUND
+        backup_crypto.reset_cached_key()
+        self.kc.writes.clear()     # 只看这次有没有新生成
+        ok, msg = self.store.use_account("acct")
+        self.assertFalse(ok)
+        self.assertEqual(msg, i18n.t("account_store.backup_locked"))
+        # 文件不删、不生成新钥匙
+        for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
+            self.assertTrue(os.path.isfile(os.path.join(d, filename)), filename)
+        self.assertEqual([a for a in self.kc.writes if a[0] == backup_crypto.KEY_SERVICE], [])
+        # 列表里这行带 backup_locked 标记
+        accounts = self.store.list_accounts()["accounts"]
+        me = [a for a in accounts if a["name"] == "acct"][0]
+        self.assertTrue(me["backup_locked"])
+        self.assertEqual(me["backup_state"], "missing")
+
+    def test_keychain_unreachable_marks_state(self):
+        d = self.save_plain_backup()
+        self.store.migrate_backups_to_encrypted()
+        backup_crypto.reset_cached_key()
+        self.kc.backup_key_fail = 51     # 别的退出码：暂时读不到
+        locked, state = self.store.backup_locked("acct")
+        self.assertTrue(locked)
+        self.assertEqual(state, "unavailable")
+        ok, msg = self.store.use_account("acct")
+        self.assertFalse(ok)
+        self.assertIn("51", msg)
+
+    def test_export_then_import_roundtrips_plaintext(self):
+        d = self.save_plain_backup()
+        # 导出的是明文内容（.skex 里不加密），先记下原样
+        original = {name: read_bytes(os.path.join(d, name))
+                    for name in ("token.hex", "devreg.hex", "auth_kv.tsv")}
+        self.store.migrate_backups_to_encrypted()
+        import export_import
+        flow = export_import.ExportImport(self.store)
+        out_dir = os.path.join(self.tmp, "out")
+        path, _size = flow.export_to_file("unit-test-password", directory=out_dir)
+        # 换一个没有钥匙的环境导入：那边写明文，内容和导出的明文一致
+        backup_crypto.reset_cached_key()
+        self.kc.backup_key_fail = 52
+        other_root = os.path.join(self.tmp, "other-accounts")
+        os.makedirs(other_root)
+        other = account_store.AccountStore(
+            root=other_root, db_path=self.db, cli_path="/fake/kiro-cli",
+            cli_runner=self.cli, keychain_runner=self.kc)
+        with open(path, "rb") as f:
+            result = export_import.ExportImport(other).import_bytes(
+                f.read(), "unit-test-password")
+        self.assertEqual(result["imported"], ["acct"])
+        for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
+            got = read_bytes(os.path.join(other_root, "acct", filename))
+            self.assertEqual(got, original[filename], filename)
+
+
+if __name__ == "__main__":
+    unittest.main()

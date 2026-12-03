@@ -27,6 +27,7 @@ if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
 
 import account_store  # noqa: E402
+import backup_crypto  # noqa: E402
 import pool_state  # noqa: E402
 import settings  # noqa: E402
 import update_check  # noqa: E402
@@ -114,16 +115,29 @@ class FakeProc:
 
 
 class FakeKeychain:
-    """假的 `security`：read 返回原样字节（不 strip），write 记录十六进制。"""
+    """假的 `security`：read 返回原样字节（不 strip），write 记录十六进制。
+
+    ShiftKey 备份钥匙（shiftkey-backup-key）单独管：默认「暂时读不到」
+    （backup_key_fail=52），备份照旧写明文；备份加密的测试把它设成 None
+    （走生成流程）或一段十六进制（钥匙已经在钥匙串里）。
+    """
 
     def __init__(self, initial=None):
         self.items = dict(initial or {})
         self.writes = []
         self.fail_write = False
+        self.backup_key = None        # shiftkey-backup-key 的十六进制
+        self.backup_key_fail = 52     # 非 0 = find 一直用这个退出码失败
 
     def __call__(self, args, timeout=20):
         if "find-generic-password" in args:
             svc = args[args.index("-s") + 1]
+            if svc == backup_crypto.KEY_SERVICE:
+                if self.backup_key_fail:
+                    return Proc(self.backup_key_fail, b"")
+                if self.backup_key:
+                    return Proc(0, self.backup_key.encode("utf-8"))
+                return Proc(backup_crypto.NOT_FOUND, b"")
             if svc in self.items:
                 return Proc(0, self.items[svc])
             return Proc(44, b"")
@@ -132,6 +146,11 @@ class FakeKeychain:
                 return Proc(1, b"")
             assert "-a" in args, "写钥匙串必须带 -a"
             svc = args[args.index("-s") + 1]
+            if svc == backup_crypto.KEY_SERVICE:
+                hexval = args[args.index("-w") + 1]
+                self.writes.append((svc, hexval))
+                self.backup_key = hexval
+                return Proc(0, b"")
             hexval = args[args.index("-X") + 1]
             self.writes.append((svc, hexval))
             self.items[svc] = bytes.fromhex(hexval)
@@ -225,6 +244,9 @@ class TempCase(unittest.TestCase):
         FORBIDDEN_SECURITY_CALLS.clear()
         self.tmp = tempfile.mkdtemp(prefix="shiftkey-test-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        # 备份加密的内存缓存跨测试会串味：每个用例前后都清一次
+        backup_crypto.reset_cached_key()
+        self.addCleanup(backup_crypto.reset_cached_key)
         self.root = os.path.join(self.tmp, "accounts")
         os.makedirs(self.root)
         self.db = os.path.join(self.tmp, "data.sqlite3")

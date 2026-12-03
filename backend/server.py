@@ -17,6 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
+import backup_crypto
 import pool_state
 import auto_switch
 import crew_account
@@ -690,6 +691,42 @@ def prepare_data_dirs(root, store_dir):
     account_store.ensure_private_dir(store_dir)
 
 
+def migrate_backups_at_startup(state):
+    """启动时把还是明文的备份文件加密迁移；结果记进最近记录。
+
+    钥匙串暂时读不到或钥匙没了时不动任何文件，只记一条，下次启动再试。"""
+    try:
+        results = store().migrate_backups_to_encrypted()
+    except Exception:
+        return
+    if not results:
+        return
+    key_failures = {why for _n, _f, ok, why in results
+                    if not ok and why in (backup_crypto.MISSING, backup_crypto.UNAVAILABLE)}
+    try:
+        data = pool_state.load(state.root)
+    except Exception:
+        return
+    if backup_crypto.MISSING in key_failures:
+        state._log(data, i18n.t("account_store.migrate_key_missing"))
+    elif backup_crypto.UNAVAILABLE in key_failures:
+        why = backup_crypto.unavailable_reason(store().keychain_runner)
+        state._log(data, i18n.t("account_store.migrate_key_unavailable", why=why))
+    for name, filename, ok, why in results:
+        if ok or why in (backup_crypto.MISSING, backup_crypto.UNAVAILABLE):
+            continue
+        if why == "account_store.migrate_verify_failed":
+            state._log(data, i18n.t("account_store.migrate_verify_failed",
+                                    name=name, filename=filename))
+        else:
+            state._log(data, i18n.t("account_store.migrate_failed",
+                                    name=name, filename=filename))
+    try:
+        pool_state.save(data, state.root)
+    except Exception:
+        pass
+
+
 def restore_ui_lang(root=None):
     """启动时把存着的界面语言交给 i18n：设置里存了 zh/en 就跟着它，
     文件不在或没存过就用中文。页面选好语言后会 POST /api/settings 存进来。"""
@@ -702,6 +739,8 @@ if __name__ == "__main__":
     prepare_data_dirs(pool_state.ROOT, STORE)
     restore_ui_lang(pool_state.ROOT)
     store().recover_relogin_leftovers()
+    # 明文备份迁移成加密的；结果（失败要保原文件）记进最近记录
+    migrate_backups_at_startup(pool_state_instance())
     # 一启动就在后台先查好当前账号：whoami 要联网，慢的时候要 20 秒，别让第一次打开页面干等
     threading.Thread(target=store().current_for_display, daemon=True).start()
     # 自动切换：开着时每 10 分钟查一次，关着时查了也不切
