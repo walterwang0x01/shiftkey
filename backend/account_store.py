@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 
+import i18n
 import keychain
 import kiro_api
 import regions
@@ -48,7 +49,9 @@ _ARN_REGION_RE = re.compile(r"^arn:aws:codewhisperer:([a-z0-9-]+):\d{12}:profile
 
 EMPTY_PROFILE = {"arn": "", "name": "", "region": ""}
 
-NO_REGION_MSG = "当前登录还没选 Kiro 区域。先点「切换区域」选一个，再备份。"
+def no_region_msg():
+    """当前登录没选区域时备份的提示，按后台语言出。"""
+    return i18n.t("account_store.no_region_msg")
 
 
 def user_name_ok(name):
@@ -513,14 +516,14 @@ class AccountStore:
     def save_account(self, name, whoami_text=None):
         """把当前登录状态整套备份成 <name>。"""
         if not self.valid_user_name(name):
-            return False, "账号名只能用字母、数字、点、减号、下划线，不能以点开头，最长40字符"
+            return False, i18n.t("account_store.bad_name_with_dot")
         who = whoami_text if whoami_text is not None else self.current_whoami()
         if not (who or "").strip():
-            return False, "当前似乎没有登录，先在终端 kiro-cli login 再备份"
+            return False, i18n.t("account_store.not_logged_in_save")
 
         token = keychain.read_secret(keychain.SERVICE_TOKEN, self.keychain_runner)
         if not token:
-            return False, "取不到登录令牌（系统钥匙串可能拒绝了访问）"
+            return False, i18n.t("account_store.no_token_keychain")
         devreg = keychain.read_secret(keychain.SERVICE_DEVREG, self.keychain_runner)
 
         d = self.acct_dir(name)
@@ -539,16 +542,17 @@ class AccountStore:
         _replace_file(os.path.join(d, "whoami.json"), who.strip())
 
         info = parse_whoami(who)
-        return True, f"已备份「{name}」（{info['email'] or '未知邮箱'}）"
+        return True, i18n.t("account_store.saved_backup", name=name,
+                            email=info["email"] or i18n.t("account_store.unknown_email"))
 
     def _current_for_save(self):
         """备份前现查一次当前登录。返回 (whoami 原文, 解析结果, 不能备份的原因)。"""
         text = self.current_whoami()
         info = parse_whoami(text)
         if not info["email"]:
-            return text, info, "当前似乎没有登录，先登录再备份"
+            return text, info, i18n.t("account_store.not_logged_in_current")
         if not (self.current_profile()["arn"] or info["arn"]):
-            return text, info, NO_REGION_MSG
+            return text, info, no_region_msg()
         return text, info, ""
 
     def save_current(self):
@@ -559,7 +563,7 @@ class AccountStore:
         name = self.primary_backup(login_key(info))
         if name:
             ok, msg = self.save_account(name, text)
-            return ok, (f"已更新「{name}」（同一个账号只存一份）" if ok else msg), name
+            return ok, (i18n.t("account_store.updated_existing", name=name) if ok else msg), name
         name = self.unique_name(self.name_from_email(info["email"]))
         ok, msg = self.save_account(name, text)
         return ok, msg, name
@@ -567,16 +571,17 @@ class AccountStore:
     def update_backup(self, name):
         """「更新备份」：只能用同一个账号的当前登录去更新它。"""
         if not self.exists(name):
-            return False, f"没有叫「{name}」的备份"
+            return False, i18n.t("login_flow.no_backup", name=name)
         text, info, err = self._current_for_save()
         if err:
             return False, err
         theirs = parse_whoami(self._read_text(os.path.join(self.acct_dir(name), "whoami.json")))
         if login_key(theirs) != login_key(info):
-            return False, (f"「{name}」是另一个账号（{theirs['email'] or '未知邮箱'}），"
-                           "不能用现在的登录去更新它")
+            return False, (i18n.t("account_store.wrong_account_1", name=name,
+                              email=theirs["email"] or i18n.t("account_store.unknown_email"))
+                           + i18n.t("account_store.wrong_account_2"))
         ok, msg = self.save_account(name, text)
-        return ok, (f"已更新备份「{name}」" if ok else msg)
+        return ok, (i18n.t("account_store.backup_updated", name=name) if ok else msg)
 
     def _db_rows(self, db_path=None):
         """读 auth_kv 全部行和 state 里的身份键，返回 ([(key, hex)], [(key, hex)])。"""
@@ -679,15 +684,15 @@ class AccountStore:
         use_account 照常整套写回。
         """
         if not NAME_RE.match(name or ""):
-            return False, "账号名只能用字母、数字、点、减号、下划线，最长40字符"
+            return False, i18n.t("route.bad_account_name")
         info = parse_whoami(whoami_text)
         if not info["email"]:
-            return False, "没有检测到登录成功"
+            return False, i18n.t("account_store.no_login_detected")
         kv, st = self._db_rows(self.staged_db_path(home))
         values = dict(kv)
         token = values.get(keychain.SERVICE_TOKEN, "")
         if not token:
-            return False, "新登录里找不到登录令牌"
+            return False, i18n.t("account_store.no_token_in_new_login")
 
         d = self.acct_dir(name)
         os.makedirs(d, exist_ok=True)
@@ -700,7 +705,7 @@ class AccountStore:
                         bytes.fromhex(values.get(keychain.SERVICE_DEVREG, "")))
         self._write_rows(d, kv, st)
         _replace_file(os.path.join(d, "whoami.json"), whoami_text.strip())
-        return True, f"已备份「{name}」（{info['email']}）"
+        return True, i18n.t("account_store.saved_backup_home", name=name, email=info["email"])
 
     def replace_from_home(self, name, home, whoami_text, expected_email, expected_arn):
         """重新登录成功后事务式覆盖备份：先完整写临时目录，验证身份和区域，再换掉旧目录。
@@ -708,24 +713,25 @@ class AccountStore:
         任一步失败都删掉临时备份并保留旧目录；名字不变，不碰真实 HOME、钥匙串或数据库。
         """
         if not self.exists(name):
-            return False, f"没有叫「{name}」的备份"
+            return False, i18n.t("login_flow.no_backup", name=name)
         if not expected_arn:
-            return False, "这份备份原来没有选 Kiro 区域，不能重新登录后覆盖它"
+            return False, i18n.t("login_flow.relogin_no_region")
         temp_dir = tempfile.mkdtemp(prefix=".relogin-", dir=self.root)
         temp_name = os.path.basename(temp_dir)
         try:
             ok, msg = self.save_from_home(temp_name, home, whoami_text)
             if not ok:
-                return False, f"新登录保存失败（{msg}），旧备份没动"
+                return False, i18n.t("account_store.relogin_save_failed", msg=msg)
             needed = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json")
             if any(not os.path.isfile(os.path.join(temp_dir, item)) for item in needed):
-                return False, "新登录的备份不完整，旧备份没动"
+                return False, i18n.t("account_store.relogin_incomplete")
             got_email = self.backup_email(temp_name)
             if (got_email or "").lower() != (expected_email or "").strip().lower():
-                return False, (f"登上的是「{got_email or '未知邮箱'}」，和这份备份的不是同一个邮箱，"
-                               "没有保存。")
+                return False, (i18n.t("account_store.relogin_email_mismatch_1",
+                              email=got_email or i18n.t("account_store.unknown_email"))
+                               + i18n.t("account_store.relogin_email_mismatch_2"))
             if self.backup_profile(temp_name)["arn"] != expected_arn:
-                return False, "新登录里没有这份备份原来的 Kiro 区域，没有保存。"
+                return False, i18n.t("account_store.relogin_missing_region")
 
             old_dir, fresh_dir = self.acct_dir(name), temp_dir
             # 以点开头：进程要是在两步 rename 之间被杀，留下的目录也不会被当成一份账号。
@@ -740,11 +746,11 @@ class AccountStore:
                 except OSError:
                     shutil.copytree(backup_dir, old_dir)
                 shutil.rmtree(backup_dir, ignore_errors=True)
-                return False, "换上新备份时出错，旧备份已恢复，没有保存。"
+                return False, i18n.t("account_store.swap_failed_restored")
             shutil.rmtree(backup_dir, ignore_errors=True)
-            return True, f"已重新登录并更新「{name}」，名字没变。"
+            return True, i18n.t("account_store.relogin_updated", name=name)
         except OSError:
-            return False, "重新登录保存时出错，旧备份没动。"
+            return False, i18n.t("account_store.relogin_save_error")
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -791,18 +797,18 @@ class AccountStore:
     def use_account(self, name):
         """把备份整套写回。返回 (ok, msg)。"""
         if not self.exists(name):
-            return False, f"没有叫「{name}」的备份"
+            return False, i18n.t("login_flow.no_backup", name=name)
         d = self.acct_dir(name)
         profile = self.backup_profile(name)
         if not profile["arn"]:
-            return False, (f"「{name}」这份备份没选 Kiro 区域，切过去会用不了。"
-                           "请删掉它，重新登录这个账号。")
+            return False, (i18n.t("account_store.no_region_use_1", name=name)
+                           + i18n.t("account_store.no_region_use_2"))
 
         token = self.read_token_bytes(name)
         if token is None:
-            return False, f"备份「{name}」的登录令牌缺失或损坏，无法切换"
+            return False, i18n.t("account_store.token_broken", name=name)
         if not keychain.write_secret(keychain.SERVICE_TOKEN, token, self.keychain_runner):
-            return False, "写入登录令牌失败（系统钥匙串可能拒绝了访问）"
+            return False, i18n.t("account_store.write_token_failed")
 
         devreg = self.read_devreg_bytes(name)
         if devreg:
@@ -818,21 +824,21 @@ class AccountStore:
                  "start_url": info["startUrl"], "arn": profile["arn"]}, ensure_ascii=False))
         except Exception:
             pass
-        return True, f"已切换到「{name}」"
+        return True, i18n.t("account_store.switched_to_backup", name=name)
 
     def remove_account(self, name):
         if not self.exists(name):
-            return False, f"没有叫「{name}」的备份"
+            return False, i18n.t("login_flow.no_backup", name=name)
         shutil.rmtree(self.acct_dir(name), ignore_errors=True)
-        return True, f"已删除备份「{name}」（不影响当前登录）"
+        return True, i18n.t("account_store.removed_backup", name=name)
 
     def rename_account(self, old, new):
         if not self.exists(old):
-            return False, f"没有叫「{old}」的备份"
+            return False, i18n.t("login_flow.no_backup", name=old)
         if not self.valid_user_name(new):
-            return False, "新名字只能用字母、数字、点、减号、下划线，不能以点开头，最长40字符"
+            return False, i18n.t("account_store.bad_new_name")
         if self.exists(new):
-            return False, f"已经有叫「{new}」的备份了"
+            return False, i18n.t("account_store.name_taken", new=new)
         os.rename(self.acct_dir(old), self.acct_dir(new))
         # 上次切换到的就是它：跟着改名，「使用中」才不会跳到同一账号的另一份上
         last = self.last_switch()
@@ -842,7 +848,7 @@ class AccountStore:
                 _replace_file(self.last_switch_path(), json.dumps(last, ensure_ascii=False))
             except Exception:
                 pass
-        return True, f"已改名为「{new}」"
+        return True, i18n.t("account_store.renamed", new=new)
 
     def last_switch(self):
         try:
