@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 
+import backup_crypto
 import i18n
 import keychain
 import kiro_api
@@ -48,6 +49,10 @@ _UIN_RE = re.compile(r"arn:aws:[a-z-]+:[a-z0-9-]+:(\d{12}):")
 _ARN_REGION_RE = re.compile(r"^arn:aws:codewhisperer:([a-z0-9-]+):\d{12}:profile/[A-Za-z0-9]+$")
 
 EMPTY_PROFILE = {"arn": "", "name": "", "region": ""}
+
+# 这三个文件里是登录令牌或等价的登录材料，落盘时加密；
+# state.tsv（STATE_KEYS 已确认无令牌）和 whoami.json 不含令牌，保持明文。
+ENCRYPTED_FILES = ("token.hex", "devreg.hex", "auth_kv.tsv")
 
 def no_region_msg():
     """当前登录没选区域时备份的提示，按后台语言出。"""
@@ -324,9 +329,153 @@ class AccountStore:
         except Exception:
             return ""
 
+    # ---------- 备份文件加解密（读写都走这一对） ----------
+
+    def _backup_key(self):
+        """备份加密钥匙。返回 (key bytes 或 None, 状态)。"""
+        return backup_crypto.get_key(runner=self.keychain_runner, accounts_dir=self.root)
+
+    def _read_backup_file(self, d, filename):
+        """读一份备份文件。SKENC1 开头就解密，不是就当明文。
+
+        返回 (text, state)：state "" = 正常；missing / unavailable = 加密文件
+        在但钥匙现在拿不到（text 是 None）；"undecryptable" = 解不开（钥匙
+        不对或文件被改过，text 是 None）。"""
+        try:
+            with open(os.path.join(d, filename), "rb") as f:
+                blob = f.read()
+        except Exception:
+            return "", ""
+        if not blob:
+            return "", ""
+        if not blob.startswith(backup_crypto.MAGIC):
+            return blob.decode("utf-8", "surrogateescape"), ""
+        key, state = self._backup_key()
+        if key is None:
+            return None, state
+        try:
+            raw = backup_crypto.decrypt(blob, filename, key)
+        except backup_crypto.DecryptError:
+            return None, "undecryptable"
+        return raw.decode("utf-8", "surrogateescape"), ""
+
+    def _write_backup_file(self, d, filename, text):
+        """写一份备份文件：有钥匙就加密，拿不到钥匙就照旧写明文。原子替换，0600。"""
+        raw = text.encode("utf-8")
+        key, _state = self._backup_key()
+        if key is not None:
+            raw = backup_crypto.encrypt(raw, filename, key)
+        path = os.path.join(d, filename)
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".bk-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def read_backup_raw(self, name, filename):
+        """导出用：读一份备份文件的明文内容（原始字节）。解不开返回 None。"""
+        text, _state = self._read_backup_file(self.acct_dir(name), filename)
+        if text is None:
+            return None
+        return text.encode("utf-8", "surrogateescape")
+
+    def write_backup_raw(self, name, filename, raw):
+        """导入用：把一段明文内容写进备份文件（有钥匙就加密）。"""
+        self._write_backup_file(self.acct_dir(name), filename,
+                                raw.decode("utf-8", "surrogateescape"))
+
+    def backup_locked(self, name):
+        """这份备份的 token.hex 是加密的、而钥匙现在解不开它。
+
+        返回 (锁没锁, 状态)：状态 missing = 钥匙没了；unavailable = 钥匙串暂时读不到。"""
+        try:
+            with open(os.path.join(self.acct_dir(name), "token.hex"), "rb") as f:
+                head = f.read(len(backup_crypto.MAGIC))
+        except OSError:
+            return False, ""
+        if not head.startswith(backup_crypto.MAGIC):
+            return False, ""
+        _key, state = self._backup_key()
+        if state == backup_crypto.MISSING:
+            return True, backup_crypto.MISSING
+        if state == backup_crypto.UNAVAILABLE:
+            return True, backup_crypto.UNAVAILABLE
+        return False, ""
+
+    def _is_plaintext_backup(self, path):
+        """文件存在、非空、还不是加密格式。"""
+        try:
+            with open(path, "rb") as f:
+                head = f.read(len(backup_crypto.MAGIC))
+        except OSError:
+            return False
+        return bool(head) and not head.startswith(backup_crypto.MAGIC)
+
+    def migrate_backups_to_encrypted(self):
+        """把还是明文的备份文件加密迁移。一次一个文件：先写加密的临时文件，
+        读回来解密和原文逐字节比，一样才原子替换；不一样或任何一步失败都
+        保住原文件，留着明文。返回 [(备份名, 文件名, 换没换成, 原因)]，
+        原因是 i18n 键或钥匙状态（missing / unavailable）。"""
+        out = []
+        if not os.path.isdir(self.root):
+            return out
+        key, state = self._backup_key()
+        if key is None:
+            # 这次不动任何文件：把还没迁移的列出来，交给调用方记最近记录
+            for name in self.names():
+                for filename in ENCRYPTED_FILES:
+                    if self._is_plaintext_backup(os.path.join(self.acct_dir(name), filename)):
+                        out.append((name, filename, False, state))
+            return out
+        for name in self.names():
+            d = self.acct_dir(name)
+            for filename in ENCRYPTED_FILES:
+                path = os.path.join(d, filename)
+                try:
+                    with open(path, "rb") as f:
+                        raw = f.read()
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    out.append((name, filename, False, "account_store.migrate_failed"))
+                    continue
+                if not raw or not self._is_plaintext_backup(path):
+                    continue
+                blob = backup_crypto.encrypt(raw, filename, key)
+                tmp = path + ".migrating"
+                try:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(blob)
+                    os.chmod(tmp, 0o600)
+                    with open(tmp, "rb") as f:
+                        check = f.read()
+                    decrypted = backup_crypto.decrypt(check, filename, key)
+                    if decrypted != raw:
+                        raise backup_crypto.DecryptError("verify")
+                    os.replace(tmp, path)
+                    out.append((name, filename, True, ""))
+                except Exception:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    out.append((name, filename, False, "account_store.migrate_verify_failed"))
+        return out
+
     def read_token_bytes(self, name):
-        """返回备份里的凭证原始字节；文件缺失或不是合法十六进制返回 None。"""
-        txt = self._read_text(os.path.join(self.acct_dir(name), "token.hex")).strip()
+        """返回备份里的凭证原始字节；缺失、解不开或不是合法十六进制返回 None。"""
+        text, _state = self._read_backup_file(self.acct_dir(name), "token.hex")
+        if text is None:
+            return None
+        txt = text.strip()
         if not txt or not _HEX_RE.match(txt):
             return None
         try:
@@ -343,7 +492,10 @@ class AccountStore:
         return parse_whoami(self._read_text(os.path.join(self.acct_dir(name), "whoami.json")))
 
     def read_devreg_bytes(self, name):
-        txt = self._read_text(os.path.join(self.acct_dir(name), "devreg.hex")).strip()
+        text, _state = self._read_backup_file(self.acct_dir(name), "devreg.hex")
+        if text is None:
+            return b""
+        txt = text.strip()
         if not txt or not _HEX_RE.match(txt):
             return b""
         try:
@@ -488,6 +640,9 @@ class AccountStore:
                 "duplicate_of": "" if info is primary else primary["name"],
                 "no_region": not prof["arn"],
             })
+            locked, locked_state = self.backup_locked(info["name"])
+            items[-1]["backup_locked"] = locked
+            items[-1]["backup_state"] = locked_state
         return {"current_email": cur["email"], "current_region": cur["region"],
                 "current_kiro_region": cur_prof["region"],
                 "current_kiro_label": regions.kiro_label(cur_prof["region"]),
@@ -510,8 +665,9 @@ class AccountStore:
         return "ok" if last_key == cur_key else "drift"
 
     # ---------- 写 ----------
-    def _write_hex(self, path, raw):
-        _replace_file(path, (raw or b"").hex())
+    def _write_hex(self, d, filename, raw):
+        """token.hex / devreg.hex：同一对读写函数，有钥匙就加密。"""
+        self._write_backup_file(d, filename, (raw or b"").hex())
 
     def save_account(self, name, whoami_text=None):
         """把当前登录状态整套备份成 <name>。"""
@@ -533,8 +689,8 @@ class AccountStore:
         except Exception:
             pass
 
-        self._write_hex(os.path.join(d, "token.hex"), token)
-        self._write_hex(os.path.join(d, "devreg.hex"), devreg)
+        self._write_hex(d, "token.hex", token)
+        self._write_hex(d, "devreg.hex", devreg)
 
         kv, st = self._db_rows()
         self._write_rows(d, kv, st)
@@ -604,8 +760,7 @@ class AccountStore:
         return kv, st
 
     def _write_rows(self, d, kv, st):
-        _replace_file(os.path.join(d, "auth_kv.tsv"),
-                      "".join(f"{k}\t{v}\n" for k, v in kv))
+        self._write_backup_file(d, "auth_kv.tsv", "".join(f"{k}\t{v}\n" for k, v in kv))
         _replace_file(os.path.join(d, "state.tsv"),
                       "".join(f"{k}\thex:{v}\n" for k, v in st))
 
@@ -619,8 +774,10 @@ class AccountStore:
             if not self.exists(name):
                 return {}
             kv = []
-            path = os.path.join(self.acct_dir(name), "auth_kv.tsv")
-            for line in self._read_text(path).splitlines():
+            text, _state = self._read_backup_file(self.acct_dir(name), "auth_kv.tsv")
+            if text is None:
+                return {}
+            for line in text.splitlines():
                 k, sep, v = line.partition("\t")
                 v = v.strip()
                 if sep and _KEY_RE.match(k) and v and _HEX_RE.match(v):
@@ -652,9 +809,11 @@ class AccountStore:
         if not self.exists(name):
             return False
         d = self.acct_dir(name)
-        path = os.path.join(d, "auth_kv.tsv")
+        text, state = self._read_backup_file(d, "auth_kv.tsv")
+        if text is None or state:
+            return False     # 解不开或钥匙串暂时读不到：不动它
         lines, hit = [], False
-        for line in self._read_text(path).splitlines():
+        for line in text.splitlines():
             k, sep, v = line.partition("\t")
             if sep and k == key:
                 if v.strip().lower() != old_hex:
@@ -663,12 +822,13 @@ class AccountStore:
             lines.append(line)
         if not hit:
             return False
-        _replace_file(path, "\n".join(lines) + "\n")
+        self._write_backup_file(d, "auth_kv.tsv", "\n".join(lines) + "\n")
         # token.hex 是同一个令牌的另一份（切换时写进钥匙串），一样只在它还是旧的时才换
         if key == keychain.SERVICE_TOKEN:
-            token_path = os.path.join(d, "token.hex")
-            if self._read_text(token_path).strip().lower() == old_hex:
-                _replace_file(token_path, new_hex)
+            token_text, token_state = self._read_backup_file(d, "token.hex")
+            if (token_state == "" and token_text is not None
+                    and token_text.strip().lower() == old_hex):
+                self._write_backup_file(d, "token.hex", new_hex)
         return True
 
     @staticmethod
@@ -700,8 +860,8 @@ class AccountStore:
             os.chmod(d, 0o700)
         except Exception:
             pass
-        self._write_hex(os.path.join(d, "token.hex"), bytes.fromhex(token))
-        self._write_hex(os.path.join(d, "devreg.hex"),
+        self._write_hex(d, "token.hex", bytes.fromhex(token))
+        self._write_hex(d, "devreg.hex",
                         bytes.fromhex(values.get(keychain.SERVICE_DEVREG, "")))
         self._write_rows(d, kv, st)
         _replace_file(os.path.join(d, "whoami.json"), whoami_text.strip())
@@ -755,8 +915,10 @@ class AccountStore:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
     def _restore_auth_kv(self, d):
-        path = os.path.join(d, "auth_kv.tsv")
-        lines = self._read_text(path).splitlines()
+        text, state = self._read_backup_file(d, "auth_kv.tsv")
+        if text is None or state:
+            return False     # 解不开：不写数据库，调用方在上面已经报错了
+        lines = text.splitlines()
         stmts = ["BEGIN IMMEDIATE;", "DELETE FROM auth_kv;"]
         for line in lines:
             if "\t" not in line:
@@ -806,6 +968,13 @@ class AccountStore:
 
         token = self.read_token_bytes(name)
         if token is None:
+            # 加密备份但钥匙现在拿不到时，按状态给专门的话；明文损坏才说令牌坏了
+            _text, state = self._read_backup_file(d, "token.hex")
+            if state == backup_crypto.MISSING:
+                return False, i18n.t("account_store.backup_locked")
+            if state == backup_crypto.UNAVAILABLE:
+                why = backup_crypto.unavailable_reason(self.keychain_runner)
+                return False, i18n.t("account_store.keychain_unreachable", why=why)
             return False, i18n.t("account_store.token_broken", name=name)
         if not keychain.write_secret(keychain.SERVICE_TOKEN, token, self.keychain_runner):
             return False, i18n.t("account_store.write_token_failed")

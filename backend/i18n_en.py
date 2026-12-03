@@ -125,6 +125,18 @@ EN = {
     "backup_crypto.not_encrypted": "This file is not an encrypted backup",
     "backup_crypto.too_short": "The encrypted backup is incomplete",
     "backup_crypto.decrypt_failed": "Cannot decrypt this backup (wrong key or the file was modified)",
+    "account_store.backup_locked": ("This backup cannot be decrypted (the backup key is gone). "
+                                    "Use \"Log in again\" in that row's \"···\" menu."),
+    "account_store.keychain_unreachable": ("The keychain could not be read right now (exit code {why}); "
+                                           "try again soon."),
+    "account_store.migrate_key_missing": ("No backup key in the keychain; some plaintext backups are not "
+                                          "encrypted yet, trying again on the next start."),
+    "account_store.migrate_key_unavailable": ("The keychain could not be read right now (exit code {why}); "
+                                              "plaintext backups are not encrypted yet, trying again on the "
+                                              "next start."),
+    "account_store.migrate_verify_failed": ("The encrypted copy of \"{name}/{filename}\" did not match the "
+                                            "original; the plaintext file was kept."),
+    "account_store.migrate_failed": ("Encrypting \"{name}/{filename}\" failed; the plaintext file was kept."),
     # ---- diagnose: self-check ----
     "dg.crew_key_expired_1": "ShiftKey's backend key has expired; this is common after a Kiro Crew upgrade. ",
     "dg.crew_key_expired_2": "Run kirocrew app disable shiftkey in a terminal, ",

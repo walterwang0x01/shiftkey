@@ -88,6 +88,12 @@ def has_encrypted_files(accounts_dir):
     return False
 
 
+def unavailable_reason(runner=None):
+    """钥匙串暂时读不到时，再读一次拿退出码，给提示里写原因用。不碰任何状态。"""
+    _text, code = read_key_hex(runner)
+    return code
+
+
 def reset_cached_key():
     """只给测试用：清掉内存里的钥匙，下一次重新从钥匙串读。"""
     global _cached_key

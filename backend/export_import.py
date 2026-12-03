@@ -24,6 +24,9 @@ import i18n
 
 MAGIC = b"SHIFTKEY1\n"
 FILES = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json")
+# 落盘时会加密的三个文件：导出前先解密（.skex 里存明文，另用导出密码加密），
+# 导入写进去以后再按当前钥匙加密。键令牌类的定义见 account_store.ENCRYPTED_FILES。
+ENCRYPTED_FILES = ("token.hex", "devreg.hex", "auth_kv.tsv")
 
 KDF_N = 2 ** 15
 KDF_R = 8
@@ -106,12 +109,21 @@ class ExportImport:
         for name in self.store.names():
             files = {}
             for filename in FILES:
-                path = os.path.join(self.store.acct_dir(name), filename)
                 try:
-                    with open(path, "rb") as f:
-                        files[filename] = base64.b64encode(f.read()).decode("ascii")
+                    if filename in ENCRYPTED_FILES:
+                        raw = self.store.read_backup_raw(name, filename)
+                    else:
+                        path = os.path.join(self.store.acct_dir(name), filename)
+                        with open(path, "rb") as f:
+                            raw = f.read()
                 except FileNotFoundError:
                     continue
+                except OSError:
+                    continue
+                if raw is None:
+                    # 解不开（钥匙没了）：这份文件不进导出包，导出照常进行
+                    continue
+                files[filename] = base64.b64encode(raw).decode("ascii")
             if files:
                 accounts[name] = files
         return {"v": 1, "exported_at": int(self.clock()), "accounts": accounts}
@@ -169,6 +181,13 @@ class ExportImport:
                 try:
                     raw = base64.b64decode(files[filename], validate=True)
                 except Exception:
+                    continue
+                if filename in ENCRYPTED_FILES:
+                    # 写进去以后按当前钥匙加密（没钥匙时 store 会照旧写明文）
+                    try:
+                        self.store.write_backup_raw(name, filename, raw)
+                    except Exception:
+                        continue
                     continue
                 path = os.path.join(target, filename)
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

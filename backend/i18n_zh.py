@@ -120,6 +120,12 @@ ZH = {
     "backup_crypto.not_encrypted": "这份文件不是加密备份",
     "backup_crypto.too_short": "加密备份不完整",
     "backup_crypto.decrypt_failed": "解不开这份备份（钥匙不对或文件被改过）",
+    "account_store.backup_locked": "这份备份解不开（备份钥匙没了）。在那一行「···」里点「重新登录」。",
+    "account_store.keychain_unreachable": "钥匙串暂时读不到（退出码 {why}），过一会再试。",
+    "account_store.migrate_key_missing": "备份钥匙串里没有备份钥匙，还有明文备份没有加密，下次启动再试。",
+    "account_store.migrate_key_unavailable": "钥匙串暂时读不到（退出码 {why}），明文备份还没有加密，下次启动再试。",
+    "account_store.migrate_verify_failed": "备份「{name}」的 {filename} 加密后读回比对不一致，保留明文原文件。",
+    "account_store.migrate_failed": "备份「{name}」的 {filename} 加密迁移失败，保留明文原文件。",
     # ---- diagnose：自检 ----
     "dg.crew_key_expired_1": "ShiftKey 后台的钥匙过期了，Kiro Crew 升级后常见。",
     "dg.crew_key_expired_2": "在终端跑 kirocrew app disable shiftkey，",
