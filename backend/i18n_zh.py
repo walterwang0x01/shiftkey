@@ -116,6 +116,10 @@ ZH = {
     "feishu.no_detail": "没有说明",
     "feishu.code_reply": "飞书回 code {code}（{detail}）",
     "feishu.bad_reply": "飞书回包看不懂",
+    # ---- backup_crypto：备份加密 ----
+    "backup_crypto.not_encrypted": "这份文件不是加密备份",
+    "backup_crypto.too_short": "加密备份不完整",
+    "backup_crypto.decrypt_failed": "解不开这份备份（钥匙不对或文件被改过）",
     # ---- diagnose：自检 ----
     "dg.crew_key_expired_1": "ShiftKey 后台的钥匙过期了，Kiro Crew 升级后常见。",
     "dg.crew_key_expired_2": "在终端跑 kirocrew app disable shiftkey，",
