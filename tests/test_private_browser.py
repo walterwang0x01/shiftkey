@@ -7,7 +7,11 @@ import time
 import unittest
 from unittest import mock
 
-import _support  # noqa: F401  把 backend 放进 sys.path
+import _support  # noqa: F401  先把 backend 放进 sys.path，再导入 backend 模块
+
+import login_settings
+import private_browser
+
 from _support import ServerCase
 
 import login_flow
@@ -29,6 +33,31 @@ class AllowedUrlTests(unittest.TestCase):
                     "https://device.sso.us-east-1.amazonaws.com/?user_code=AB12-CD34"):
             with self.subTest(url=url):
                 self.assertTrue(private_browser.allowed_url(url))
+
+    def test_instance_portal_urls_are_allowed_like_normalize(self):
+        # 两种实例门户和它们的设备码验证页（device.sso.<区域>.api.aws）都放行；
+        # 门户主机和 login_settings.normalize 的规则一致
+        for url in ("https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws",
+                    "https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com",
+                    "https://device.sso.eu-west-1.api.aws/?user_code=AB12-CD34"):
+            with self.subTest(url=url):
+                self.assertTrue(private_browser.allowed_url(url))
+        # 验证页不是公司登录链接，normalize 拒收它是对的；门户本身两边都要认
+        for url in ("https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws",
+                    "https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com"):
+            url2, err = login_settings.normalize(url)
+            self.assertEqual(err, "", url)
+            self.assertTrue(private_browser.allowed_url(url2))
+
+    def test_portal_lookalikes_are_refused(self):
+        for url in ("https://x.portal.us-east-1.app.aws.evil.com",
+                    "https://evil-ssoins.portal.us-east-1.app.aws",
+                    "https://ssoins-x.eu-west-1.portal.amazonaws.com.evil.example",
+                    "https://x.eu-west-1.portal.amazonaws.com",
+                    "https://sso.us-east-1.api.aws/",                # *.api.aws 不全放
+                    "https://device.sso.us-east-1.amazonaws.com.evil.example/api.aws"):
+            with self.subTest(url=url):
+                self.assertFalse(private_browser.allowed_url(url))
 
     def test_everything_else_is_refused(self):
         for url in ("http://d-1234567890.awsapps.com/start/",      # 不是 https

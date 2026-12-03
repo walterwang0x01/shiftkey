@@ -20,6 +20,7 @@ import subprocess
 from urllib.parse import urlsplit
 
 import i18n
+import login_settings
 
 HOME = os.path.expanduser("~")
 CHROME_APP = "Google Chrome.app"
@@ -31,6 +32,9 @@ OPEN_TIMEOUT = 90
 CLOSE_TIMEOUT = 15
 
 _DEVICE_SSO_RE = re.compile(r"^device\.sso\.[a-z0-9-]+\.amazonaws\.com$")
+# 双栈门户的设备码验证页：device.sso.<区域>.api.aws（Sign-In 文档的 Builder ID
+# 放行清单写明 *.api.aws）；门户主机本身用 login_settings 的同一份规则
+_DEVICE_SSO_API_RE = re.compile(r"^device\.sso\.[a-z0-9-]+\.api\.aws$")
 
 # 新开一个无痕窗口打开网址，返回窗口号。开出来的不是无痕窗口就关掉并报错。
 OPEN_SCRIPT = """\
@@ -69,7 +73,7 @@ def copy_hint():
 
 
 def allowed_url(url):
-    """只放行 AWS 的设备码登录页。"""
+    """只放行 AWS 的设备码登录页和文档写明的访问门户。"""
     try:
         parts = urlsplit(url or "")
     except ValueError:
@@ -77,7 +81,10 @@ def allowed_url(url):
     host = (parts.hostname or "").lower()
     if parts.scheme != "https" or not host or parts.username or parts.password:
         return False
-    return host.endswith(".awsapps.com") or bool(_DEVICE_SSO_RE.match(host))
+    return (host.endswith(".awsapps.com")
+            or bool(_DEVICE_SSO_RE.match(host))
+            or bool(_DEVICE_SSO_API_RE.match(host))
+            or bool(login_settings.PORTAL_RE.match(host)))
 
 
 def chrome_installed(exists=os.path.isdir, app_dirs=None):

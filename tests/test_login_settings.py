@@ -65,6 +65,33 @@ class NormalizeTests(unittest.TestCase):
             self.assertEqual((url, err), ("", login_settings.personal_msg()), raw)
         self.assertIn("个人号", login_settings.personal_msg())
 
+    def test_instance_portal_urls_are_accepted_and_canonical(self):
+        # AWS 文档写明的两种实例门户（AWS Sign-In / IAM Identity Center 用户指南）
+        for raw, canonical in (
+                ("https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws",
+                 "https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws"),
+                ("https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws/",
+                 "https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws"),
+                ("https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com",
+                 "https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com"),
+                ("https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com/",
+                 "https://ssoins-111111h2222j33pp.eu-west-1.portal.amazonaws.com")):
+            with self.subTest(raw=raw):
+                url, err = login_settings.normalize(raw)
+                self.assertEqual((url, err), (canonical, ""), raw)
+
+    def test_instance_portal_lookalikes_are_refused(self):
+        # 文档没有写 /start；长得像的假主机和假后缀一律拒收
+        for raw in ("https://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws/start",
+                    "https://x.portal.us-east-1.app.aws.evil.com",
+                    "https://evil-ssoins.portal.us-east-1.app.aws",
+                    "https://ssoins-x.eu-west-1.portal.amazonaws.com.evil.example",
+                    "https://x.eu-west-1.portal.amazonaws.com",
+                    "http://ssoins-111111h2222j33pp.portal.eu-west-1.app.aws"):
+            with self.subTest(raw=raw):
+                url, err = login_settings.normalize(raw)
+                self.assertEqual((url, err), ("", login_settings.bad_msg()), raw)
+
 
 class LoginPageTests(unittest.TestCase):
     """页面渲染：用带真 hooks 的假 React 跑 login.mjs（不连真实页面）。"""
