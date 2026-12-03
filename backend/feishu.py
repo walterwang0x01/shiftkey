@@ -15,6 +15,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import i18n
+
 TIMEOUT = 10
 MAX_URL = 300
 MAX_SECRET = 128
@@ -30,39 +32,39 @@ def validate_webhook(url):
     先查字符再拆网址：urlsplit 会悄悄删掉换行和制表符，校验删过的串、存下原串，
     以后每次都发不出去。"""
     if not isinstance(url, str) or not url.strip():
-        return "webhook 要是一个网址"
+        return i18n.t("feishu.webhook_not_url")
     url = url.strip()
     if len(url) > MAX_URL:
-        return "网址太长（最多 " + str(MAX_URL) + " 个字符）"
+        return i18n.t("feishu.url_too_long", max=str(MAX_URL))
     if any(not (33 <= ord(c) <= 126) for c in url):
-        return "网址里不能有空格、换行或其他特殊字符"
+        return i18n.t("feishu.url_bad_chars")
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https":
-        return "网址要用 https"
+        return i18n.t("feishu.https_required")
     if (parsed.hostname or "") not in HOSTS:
-        return "主机只能是 open.feishu.cn 或 open.larksuite.com"
+        return i18n.t("feishu.bad_host")
     if parsed.port is not None:
-        return "网址不能带端口"
+        return i18n.t("feishu.no_port")
     if parsed.username or parsed.password:
-        return "网址不能带用户名和密码"
+        return i18n.t("feishu.no_userinfo")
     if parsed.query or parsed.fragment:
-        return "网址不能带查询参数和 #"
+        return i18n.t("feishu.no_query")
     if not parsed.path.startswith(HOOK_PREFIX):
-        return "路径要是 " + HOOK_PREFIX + "<令牌>"
+        return i18n.t("feishu.bad_path", prefix=HOOK_PREFIX)
     token = parsed.path[len(HOOK_PREFIX):]
     if not TOKEN_RE.fullmatch(token):
-        return "令牌只能是字母、数字和短横线，8 到 64 个字符"
+        return i18n.t("feishu.bad_token")
     return ""
 
 
 def validate_secret(secret):
     """校验签名密钥。可以不填（空串）。"""
     if not isinstance(secret, str):
-        return "签名密钥要是一段文字"
+        return i18n.t("feishu.secret_not_text")
     if len(secret) > MAX_SECRET:
-        return "签名密钥最多 128 个字符"
+        return i18n.t("feishu.secret_too_long")
     if any(not (32 <= ord(c) <= 126) for c in secret):
-        return "签名密钥只能用可打印的英文和符号"
+        return i18n.t("feishu.secret_bad_chars")
     return ""
 
 
@@ -82,7 +84,7 @@ def send(text, webhook, secret=None, clock=time.time, opener=None, timeout=TIMEO
 
     回包 code 是 0（或旧格式的 StatusCode 是 0）才算成功。"""
     if validate_webhook(webhook):
-        return False, "地址不合法"
+        return False, i18n.t("feishu.bad_webhook")
     payload = {"msg_type": "text", "content": {"text": str(text)}}
     headers = {"Content-Type": "application/json"}
     if secret:
@@ -98,11 +100,11 @@ def send(text, webhook, secret=None, clock=time.time, opener=None, timeout=TIMEO
             status = getattr(resp, "status", None) or getattr(resp, "code", 0)
             body = resp.read() or b""
     except urllib.error.HTTPError as exc:
-        return False, f"飞书返回 {exc.code}"
+        return False, i18n.t("feishu.http_error", status=exc.code)
     except Exception:
-        return False, "连不上飞书"
+        return False, i18n.t("feishu.unreachable")
     if status != 200:
-        return False, f"飞书返回 {status}"
+        return False, i18n.t("feishu.http_error", status=status)
     try:
         reply = json.loads(body or b"null")
     except ValueError:
@@ -111,6 +113,6 @@ def send(text, webhook, secret=None, clock=time.time, opener=None, timeout=TIMEO
         code = reply.get("code", reply.get("StatusCode"))
         if code == 0:
             return True, ""
-        detail = reply.get("msg") or reply.get("StatusMessage") or "没有说明"
-        return False, f"飞书回 code {code}（{detail}）"
-    return False, "飞书回包看不懂"
+        detail = reply.get("msg") or reply.get("StatusMessage") or i18n.t("feishu.no_detail")
+        return False, i18n.t("feishu.code_reply", code=code, detail=detail)
+    return False, i18n.t("feishu.bad_reply")
