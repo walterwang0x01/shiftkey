@@ -121,6 +121,10 @@ EN = {
     "feishu.no_detail": "no detail given",
     "feishu.code_reply": "Feishu replied with code {code} ({detail})",
     "feishu.bad_reply": "The reply from Feishu is unreadable",
+    # ---- backup_crypto: backup encryption ----
+    "backup_crypto.not_encrypted": "This file is not an encrypted backup",
+    "backup_crypto.too_short": "The encrypted backup is incomplete",
+    "backup_crypto.decrypt_failed": "Cannot decrypt this backup (wrong key or the file was modified)",
     # ---- diagnose: self-check ----
     "dg.crew_key_expired_1": "ShiftKey's backend key has expired; this is common after a Kiro Crew upgrade. ",
     "dg.crew_key_expired_2": "Run kirocrew app disable shiftkey in a terminal, ",
