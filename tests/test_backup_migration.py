@@ -103,6 +103,31 @@ class MigrationTests(TempCase):
         # 临时文件也清掉了
         self.assertEqual([n for n in os.listdir(d) if n.endswith(".migrating")], [])
 
+    def test_migration_keeps_file_when_decrypted_differs_byte_wise(self):
+        """decrypt 成功但解出来的内容和原文不一样：逐字节比对必须拦住。
+
+        上面那条改坏的是密文（GCM 校验先报错，走不到逐字节比对）；这条让
+        decrypt 正常返回、但内容和原文差一个字节，专门管住 if decrypted != raw。"""
+        d = self.save_plain_backup()
+        before = {name: read_bytes(os.path.join(d, name))
+                  for name in ("token.hex", "devreg.hex", "auth_kv.tsv")}
+        real_decrypt = backup_crypto.decrypt
+
+        def lying_decrypt(blob, filename, key):
+            raw = real_decrypt(blob, filename, key)
+            return raw[:-1] + bytes([raw[-1] ^ 0xFF])    # 解开成功，内容却差一个字节
+
+        with mock.patch.object(backup_crypto, "decrypt", side_effect=lying_decrypt):
+            results = self.store.migrate_backups_to_encrypted()
+        self.assertTrue(results)
+        for _name, _filename, ok, why in results:
+            self.assertFalse(ok)
+            self.assertEqual(why, "account_store.migrate_verify_failed")
+        # 原文件一字节没动，临时文件也清掉了
+        for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
+            self.assertEqual(read_bytes(os.path.join(d, filename)), before[filename])
+        self.assertEqual([n for n in os.listdir(d) if n.endswith(".migrating")], [])
+
     def test_key_missing_marks_locked_and_keeps_files(self):
         d = self.save_plain_backup()
         self.store.migrate_backups_to_encrypted()
