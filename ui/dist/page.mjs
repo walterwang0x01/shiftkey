@@ -15,7 +15,7 @@ import { AccountTable } from "./table.mjs";
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
   const [listed, setListed] = useState(false);
-  const [running, setRunning] = useState({ busy: true, reason: t("p001"), sessions: [] });
+  const [running, setRunning] = useState({ busy: true, checking: true, reason: t("p001"), sessions: [] });
   const [today, setToday] = useState(null);
   const [credits, setCredits] = useState(null);
   const [crew, setCrew] = useState(null);

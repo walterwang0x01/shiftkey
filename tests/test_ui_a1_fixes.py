@@ -20,6 +20,10 @@ class A1ProbeTests(unittest.TestCase):
     def test_overage_reminder_line_matches_1_1_0(self):
         self.probe("reminder")
 
+    def test_busy_line_is_told_apart_by_flag_not_by_text(self):
+        """启动检查中按 checking 标记区分：切语言后不会多出「，先不能切」。"""
+        self.probe("busy-line")
+
     def test_pool_line_says_not_refreshed_without_borrowing_other_text(self):
         self.probe("pool")
 

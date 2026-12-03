@@ -48,8 +48,10 @@ function ReminderLines(props) {
   if (running.busy) {
     const count = (running.sessions || []).length;
     const reason = count ? t("xc09", { count }) : (running.reason || t("xc10"));
+    // 「先不能切」只看后台给的 busy 原因：页面刚打开时的「检查中」是初始值自己填的
+    // （checking 标记），不能拿翻译文字做判断——切了语言以后旧 reason 和新 t() 对不上
     items.push(h("div", { key: "busy", className: "kf-reminder warn", "data-testid": "running-reminder" },
-      reason + (reason.includes(t("c077")) ? "" : t("c078"))));
+      reason + (running.checking ? "" : t("c078"))));
   }
   if (drift) {
     items.push(h("div", { key: "drift", className: "kf-reminder bad", "data-testid": "drift-reminder" },
