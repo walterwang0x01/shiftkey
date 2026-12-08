@@ -101,6 +101,8 @@ EN = {
     "auto_switch.slot_changed": "The current slot has changed; not switching this time",
     "auto_switch.turned_on": "Automatic switching turned on",
     "auto_switch.turned_off": "Automatic switching turned off",
+    "auto_switch.processes_unseen": ("Cannot see the running processes ({why}), so it is unknown "
+                                     "whether a kiro-cli chat is open in a terminal; waiting for now"),
     # ---- feishu: Feishu group bot ----
     "feishu.webhook_not_url": "The webhook must be a URL",
     "feishu.url_too_long": "The URL is too long (at most {max} characters)",
@@ -409,4 +411,8 @@ EN = {
     "login_settings.personal_msg": ("This is a personal (AWS Builder ID) login link. "
                                     "Personal accounts do not need it; leave it empty."),
     "login_settings.bad_msg": "The company login link should look like https://your-company.awsapps.com/start/",
+    # ---- process_check: seeing the running processes ----
+    "process_check.exit_code": "pgrep exited with code {code}",
+    "process_check.timeout": "pgrep timed out",
+    "process_check.failed": "pgrep could not run",
 }

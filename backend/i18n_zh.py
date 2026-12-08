@@ -96,6 +96,7 @@ ZH = {
     "auto_switch.slot_changed": "当前这格已经换了，这次不切",
     "auto_switch.turned_on": "打开了自动切换",
     "auto_switch.turned_off": "关掉了自动切换",
+    "auto_switch.processes_unseen": "看不到正在跑的程序（{why}），不知道终端里有没有开着 kiro-cli，先等一等",
     # ---- feishu：飞书机器人 ----
     "feishu.webhook_not_url": "webhook 要是一个网址",
     "feishu.url_too_long": "网址太长（最多 {max} 个字符）",
@@ -385,4 +386,8 @@ ZH = {
     # ---- login_settings：公司登录链接 ----
     "login_settings.personal_msg": "这是个人号（AWS Builder ID）的登录链接。个人号不用填，留空就行。",
     "login_settings.bad_msg": "公司登录链接要像 https://你的公司.awsapps.com/start/ 这样",
+    # ---- process_check：看正在跑的程序 ----
+    "process_check.exit_code": "pgrep 退出码 {code}",
+    "process_check.timeout": "pgrep 超时",
+    "process_check.failed": "pgrep 跑不起来",
 }

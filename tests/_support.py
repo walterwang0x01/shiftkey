@@ -41,6 +41,7 @@ atexit.register(shutil.rmtree, PROCESS_TMP_HOME, True)
 import account_store  # noqa: E402
 import backup_crypto  # noqa: E402
 import pool_state  # noqa: E402
+import process_check  # noqa: E402
 import settings  # noqa: E402
 import update_check  # noqa: E402
 import keychain  # noqa: E402
@@ -50,6 +51,7 @@ import server  # noqa: E402
 
 FORBIDDEN_NOTIFY_CALLS = []
 FORBIDDEN_SECURITY_CALLS = []
+FORBIDDEN_PROCESS_CALLS = []
 
 
 def _forbidden_notify(text):
@@ -105,6 +107,18 @@ def _guarded_keychain_run(args, runner, timeout):
 keychain._run = _guarded_keychain_run
 
 
+# c) process_check 的守门：真跑 pgrep 的 _run 换成「记一笔再抛错」。scan() 会吞掉
+#    这个异常（当成看不到），所以照 keychain 的办法由 TestCase.run 收尾时查记录。
+#    没传 runner 就调 scan() 的测试，会被记成那个测试的失败，不会真去跑 pgrep。
+def _guarded_process_run(args, timeout):
+    summary = " ".join(str(a) for a in args)
+    FORBIDDEN_PROCESS_CALLS.append(summary)
+    raise AssertionError("测试里调到了真的 /usr/bin/pgrep：" + summary)
+
+
+process_check._run = _guarded_process_run
+
+
 # —— unittest.TestCase.run 的包装 ——
 # 原来只有 TempCase.tearDown 做这笔兜底检查；现在挂在 run 上，不管测试类继承
 # 的是 TempCase 还是 unittest.TestCase、异常有没有被吞、是不是发生在后台线程，
@@ -118,14 +132,17 @@ def _guarded_test_case_run(self, result=None):
         result = unittest.TestResult()
     n_notify = len(FORBIDDEN_NOTIFY_CALLS)
     n_sec = len(FORBIDDEN_SECURITY_CALLS)
+    n_proc = len(FORBIDDEN_PROCESS_CALLS)
     try:
         _original_test_case_run(self, result)
     finally:
         new_notify = list(FORBIDDEN_NOTIFY_CALLS[n_notify:])
         new_sec = list(FORBIDDEN_SECURITY_CALLS[n_sec:])
+        new_proc = list(FORBIDDEN_PROCESS_CALLS[n_proc:])
         FORBIDDEN_NOTIFY_CALLS.clear()
         FORBIDDEN_SECURITY_CALLS.clear()
-        if new_notify or new_sec:
+        FORBIDDEN_PROCESS_CALLS.clear()
+        if new_notify or new_sec or new_proc:
             parts = []
             if new_notify:
                 parts.append("测试调到了真的系统通知，即使异常被后台线程吞掉也算失败："
@@ -133,6 +150,9 @@ def _guarded_test_case_run(self, result=None):
             if new_sec:
                 parts.append("测试调到了真的 /usr/bin/security，即使异常被后台线程吞掉也算失败："
                              + "；".join(new_sec))
+            if new_proc:
+                parts.append("测试调到了真的 /usr/bin/pgrep，即使异常被后台线程吞掉也算失败："
+                             + "；".join(new_proc))
             result.addError(self, (AssertionError, AssertionError("；".join(parts)), None))
 
 
@@ -325,6 +345,7 @@ class TempCase(unittest.TestCase):
     def setUp(self):
         FORBIDDEN_NOTIFY_CALLS.clear()
         FORBIDDEN_SECURITY_CALLS.clear()
+        FORBIDDEN_PROCESS_CALLS.clear()
         self.tmp = tempfile.mkdtemp(prefix="shiftkey-test-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         # 备份加密的内存缓存跨测试会串味：每个用例前后都清一次

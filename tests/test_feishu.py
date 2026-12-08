@@ -259,7 +259,9 @@ class ReminderIntegrationTests(unittest.TestCase):
                                      today="2026-11-25", notifier=self.notes.append,
                                      feishu_sender=sender)
         self.state = state
-        self.auto = auto_switch.AutoSwitch(state, self.read, clock=lambda: 1000,
+        # 终端和 Crew 传假的：这一组只测飞书，不碰真的 pgrep 和网关
+        self.auto = auto_switch.AutoSwitch(state, self.read, terminal=lambda: "",
+                                           crew=lambda: "", clock=lambda: 1000,
                                            today="2026-11-25", notifier=self.notes.append)
 
     def read(self):
