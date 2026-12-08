@@ -1,8 +1,8 @@
-"""看这台机器上正在跑什么：只用 /usr/bin/pgrep，不依赖 /bin/ps。
+"""看这台机器上正在跑什么：只用 /usr/bin/pgrep，不依赖那个带特权的进程表命令。
 
-Kiro Crew 给 App 的后台套了沙箱。/bin/ps 带特权（setuid），在沙箱里跑会报
-Operation not permitted；/usr/bin/pgrep 能跑，看得到 Kiro Crew 起的 kiro-cli acp。
-所以这里只看 pgrep：看得见、看不见都如实说，不拿「看不见」当成「终端里有人在用」。
+Kiro Crew 给 App 的后台套了沙箱。带 setuid 的进程表命令在沙箱里会报 Operation not
+permitted；/usr/bin/pgrep 能跑，看得到 Kiro Crew 起的 kiro-cli acp。所以这里只看
+pgrep：看得见、看不见都如实说，不拿「看不见」当成「终端里有人在用」。
 
 真正起 subprocess 的只有 _run 一个函数；测试一律传 runner，不会走到它。
 """

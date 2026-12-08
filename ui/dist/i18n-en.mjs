@@ -194,8 +194,6 @@ export const EN = {
   "p047": "Turn off",
   "p048": "Turn on",
   "p049": "It never switches to slots that are full, have no Kiro, or have an expired login.",
-  "p050": "Switch even when Kiro Crew is busy (experimental)",
-  "p051": "Running tasks may fail, or keep using the old account for a while.",
   "p052": "Switching order (automatic switching picks the next slot in this order)",
   "p053": "Move up",
   "p054": "Move down",
