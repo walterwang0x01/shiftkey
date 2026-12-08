@@ -9,7 +9,9 @@
 规则：
 1. 开着时每 10 分钟读一次当前那格的额度（用 pool_credits 的 read_current）。
 2. 到了切换线才切。终端里开着 kiro-cli 聊天、Kiro Crew 有任务在跑、读不到 Crew 的
-   运行状态时不切，等空下来。真要切之前再看一次，免得刚好有任务开始跑。
+   运行状态时不切，等空下来。真要切之前再看一次，免得刚好有任务开始跑。终端里有
+   没有人聊天，用 process_check 的 pgrep 看：看不到进程表也当不能切，但说法如实写
+   「看不到正在跑的程序」。
 3. 挑下一格用 pool_state 的 next_slot：跳过试过的、满了的、没开通 Kiro 的和登录
    过期的格。切完再读一次额度，新的这格也过了切换线就接着往下找。
 4. 全都满了就不切，记下来并提醒一次。读不到额度就不切，在页面上写原因。
@@ -18,18 +20,32 @@
 """
 from __future__ import annotations
 
-import os
-import subprocess
 import threading
 import time
 
 import i18n
 import notify_push
 import pool_state
+import process_check
 import settings
 import usage_history
 
 INTERVAL = 600
+
+# 不能切的种类：终端里开着 kiro-cli 聊天、看不到正在跑的程序、Kiro Crew 在忙或读不到
+BLOCK_TERMINAL = "terminal"
+BLOCK_UNSEEN = "unseen"
+BLOCK_CREW = "crew"
+
+
+class Blocked(str):
+    """不能切的原因。文字给人看，kind 给程序分种类——判断只看 kind，不拿文字比。"""
+
+    def __new__(cls, kind, text):
+        obj = super().__new__(cls, text)
+        obj.kind = kind
+        return obj
+
 
 def terminal_busy_msg():
     """终端忙的原因，按后台语言出。"""
@@ -41,34 +57,25 @@ def check_in_progress_msg():
     return i18n.t("auto_switch.check_in_progress")
 
 
-def terminal_chat_running(ps_output=None):
-    """终端里有没有 kiro-cli 聊天在跑（`kiro-cli`、`kiro-cli chat`、`kiro-cli --tui` 这类）。
+def terminal_state():
+    """看一次终端：返回 (种类, 说明)；能切就是 ("", "")。
 
-    Kiro Crew 自己起的 `kiro-cli acp` 不算。读不到进程表就当有，不切。
+    用 process_check 的 pgrep：看不到进程表时如实说看不到，不当成「有人在用」。
     """
-    if ps_output is None:
-        try:
-            ps_output = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True,
-                                       text=True, timeout=10).stdout
-        except Exception:
-            return True
-        if not ps_output:
-            return True
-    for line in ps_output.splitlines():
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-        if os.path.basename(parts[1]) not in ("kiro-cli", "kiro-cli-chat"):
-            continue
-        args = parts[2:]
-        if not args or args[0] == "chat" or args[0].startswith("-"):
-            return True
-    return False
+    result = process_check.scan()
+    running = process_check.chat_running(result)
+    if running is None:
+        return BLOCK_UNSEEN, i18n.t("auto_switch.processes_unseen",
+                                    why=process_check.why(result))
+    if running:
+        return BLOCK_TERMINAL, terminal_busy_msg()
+    return "", ""
 
 
 def terminal_busy():
-    """只看终端。返回不能切的原因，能切就返回空串。"""
-    return terminal_busy_msg() if terminal_chat_running() else ""
+    """只看终端。返回不能切的原因（带种类），能切就返回空串。"""
+    kind, text = terminal_state()
+    return Blocked(kind, text) if text else ""
 
 
 def _idle_crew():
@@ -111,37 +118,47 @@ class AutoSwitch:
         data["last_check"] = int(self.clock())
 
     def _why_terminal(self):
-        """终端里能不能切。检查本身出错也当忙。"""
+        """终端能不能切：返回 (种类, 说明)；能切就是 ("", "")。检查本身出错算看不到。"""
         try:
             got = self.terminal()
         except Exception:
-            return i18n.t("auto_switch.terminal_state_unreadable")
+            return BLOCK_UNSEEN, i18n.t("auto_switch.processes_unseen",
+                                        why=i18n.t("process_check.failed"))
         if not got:
-            return ""
-        return got if isinstance(got, str) else i18n.t("auto_switch.terminal_busy_generic")
+            return "", ""
+        kind = getattr(got, "kind", BLOCK_TERMINAL)
+        text = got if isinstance(got, str) else i18n.t("auto_switch.terminal_busy_generic")
+        return kind, text
 
     def _why_crew(self):
-        """Kiro Crew 能不能切。检查本身出错也当忙。"""
+        """Kiro Crew 能不能切：返回 (种类, 说明)；能切就是 ("", "")。出错也当忙。"""
         try:
             got = self.crew()
         except Exception:
-            return i18n.t("auto_switch.crew_check_failed")
+            return BLOCK_CREW, i18n.t("auto_switch.crew_check_failed")
         if not got:
-            return ""
-        return got if isinstance(got, str) else i18n.t("auto_switch.crew_busy_generic")
+            return "", ""
+        return BLOCK_CREW, (got if isinstance(got, str)
+                            else i18n.t("auto_switch.crew_busy_generic"))
+
+    def _blocks(self, cfg):
+        """现在不能切的全部原因，按终端、Kiro Crew 的顺序；空列表 = 能切。
+
+        终端里开着 kiro-cli 聊天谁来了都不切——那里可能有人在打字。Crew 在忙或读不到
+        Crew 的运行状态时，busy_override 开着（实验）也切。"""
+        out = []
+        kind, text = self._why_terminal()
+        if text:
+            out.append(Blocked(kind, text))
+        kind, text = self._why_crew()
+        if text and not cfg.get("busy_override"):
+            out.append(Blocked(kind, text))
+        return out
 
     def _busy_reason(self, cfg):
-        """现在不能切的原因，空串 = 能切。
-
-        终端里开着 kiro-cli 聊天永远不切——那里可能有人在打字。Crew 在忙或读不到
-        Crew 的运行状态时，busy_override 开着（实验）也切。"""
-        why = self._why_terminal()
-        if why:
-            return why
-        why = self._why_crew()
-        if why and not cfg.get("busy_override"):
-            return why
-        return ""
+        """现在不能切的第一个原因，空串 = 能切。等待的说明用它。"""
+        blocks = self._blocks(cfg)
+        return blocks[0] if blocks else ""
 
     def _read(self, data, email, arn):
         """读一次当前格的额度，并进状态。读不到就记下错误，返回 (None, 原因)。"""

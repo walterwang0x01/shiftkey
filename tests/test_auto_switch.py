@@ -433,8 +433,9 @@ class NotificationLockTests(unittest.TestCase):
                                      root=self.root, clock=lambda: 1000,
                                      today="2026-11-25", notifier=lambda text: None,
                                      pusher=push)
+        # 终端和 Crew 都传假的：这一组只测推送在不在锁外，不碰真的 pgrep 和网关
         self.auto = auto_switch.AutoSwitch(
-            state, self.read, clock=lambda: 1000,
+            state, self.read, terminal=lambda: "", crew=lambda: "", clock=lambda: 1000,
             today="2026-11-25", notifier=lambda text: None, pusher=push)
         settings.save({"auto_switch": True}, self.root)
 
@@ -491,8 +492,8 @@ class AutoSwitchCheckAlerts(unittest.TestCase):
                                      root=self.root, clock=lambda: 1000,
                                      today="2026-11-25", notifier=self.notes.append)
         self.auto = auto_switch.AutoSwitch(
-            state, self.read, clock=lambda: 1000, today="2026-11-25",
-            notifier=self.notes.append)
+            state, self.read, terminal=lambda: "", crew=lambda: "", clock=lambda: 1000,
+            today="2026-11-25", notifier=self.notes.append)
         settings.save({"auto_switch": True}, self.root)
 
     def read(self):
@@ -806,8 +807,11 @@ class AutoBusy(unittest.TestCase):
         self.server = server
         self.terminal = False
         self.crew = {"busy": False, "reason": "", "sessions": []}
+        # 终端的状态用 terminal_state 换成假的：AutoSwitch 和 server.auto_busy 都走它
         for target, name, value in (
-                (auto_switch, "terminal_chat_running", lambda: self.terminal),
+                (auto_switch, "terminal_state",
+                 lambda: (auto_switch.BLOCK_TERMINAL, auto_switch.terminal_busy_msg())
+                 if self.terminal else ("", "")),
                 (server, "RUNNING_CHECK", lambda: self.crew)):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -858,9 +862,9 @@ class AutoBusy(unittest.TestCase):
                                      clock=lambda: 1000, today="2026-11-25",
                                      notifier=lambda t: None)
         auto = auto_switch.AutoSwitch(
-            state, lambda: (True, "", {"used": 990, "limit": 1000, "percentage": 99,
+            state, lambda: (True, "", {"used": 960, "limit": 1000, "percentage": 96,
                                        "resets": "2026-12-01", "plan": "", "overage": "disabled"}),
-            terminal=auto_switch.terminal_busy, crew=self.server.auto_crew_busy,
+            terminal=lambda: "", crew=self.server.auto_crew_busy,
             clock=lambda: 1000, today="2026-11-25",
             notifier=lambda t: None)
         settings.save({"auto_switch": True}, root)
@@ -870,18 +874,6 @@ class AutoBusy(unittest.TestCase):
         self.assertIn("Kiro Crew 有 1 个任务在运行", data["detail"])
         self.assertEqual((store.email, store.arn), ("a@example.com", US))
         self.assertEqual(picker.selected, [])
-
-
-class TerminalCheck(unittest.TestCase):
-    def test_terminal_chat_counts(self):
-        for cmd in ("/Users/x/.local/bin/kiro-cli", "/Users/x/.local/bin/kiro-cli chat",
-                    "kiro-cli --tui", "/opt/kiro-cli-chat chat"):
-            self.assertTrue(auto_switch.terminal_chat_running("123 " + cmd), cmd)
-
-    def test_crew_acp_and_other_commands_do_not_count(self):
-        ps = ("1 /Users/x/.local/bin/kiro-cli acp --agent-engine v2\n"
-              "2 /Users/x/.local/bin/kiro-cli whoami\n3 /bin/zsh\n4 grep kiro-cli chat")
-        self.assertFalse(auto_switch.terminal_chat_running(ps))
 
 
 class EndpointTests(_support.ServerCase):
