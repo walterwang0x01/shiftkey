@@ -12,10 +12,18 @@ each Kiro region.
 - Saves the `kiro-cli` login of every account you add.
 - Switches the account and the Kiro region by hand. It can also switch
   automatically (off by default): when the current slot reaches the threshold
-  (95% by default), it moves to the next slot in the list that still has
-  credits. It waits while Kiro Crew or a terminal is busy.
+  (95% by default), it first waits for the kiro-cli chat in a terminal to close
+  and for Kiro Crew tasks to finish, checking the credits once a minute, then
+  moves to the next slot in the list that still has credits. If nothing goes
+  idle by 98%, it stops waiting, switches anyway and tells you. When it
+  switches without waiting, tasks Kiro Crew is running may fail or keep using
+  the old account for a while, and a kiro-cli chat open in a terminal has to be
+  closed and opened again.
 - Shows the credits left and the overage estimate for each account and region.
 - Sends a reminder when a slot reaches 95%, runs out, or starts overage.
+- A one-click self-check covers the kiro-cli command, the login, the Kiro
+  region, the network, the Kiro Crew gateway, the config directory
+  permissions, expired backups, backup encryption, and the running processes.
 
 ## Who it is for
 
@@ -115,9 +123,10 @@ Uninstalling does not delete the backups in `~/.shiftkey`.
   `open.larksuite.com` to send the same reminders to your Feishu group.
 - Once a day it connects to `api.github.com` to check whether a new version
   was published. You can turn this off in the reminders panel.
-- It runs these local commands: `kiro-cli`, `/usr/bin/security`, `sqlite3` and
-  `osascript` (to open and close the Chrome window and to show system
-  notifications).
+- It runs these local commands: `kiro-cli`, `/usr/bin/security`,
+  `/usr/bin/pgrep` (to see whether a kiro-cli chat is open in a terminal),
+  `sqlite3` and `osascript` (to open and close the Chrome window and to show
+  system notifications).
 
 ## One switching tool per machine
 
@@ -153,9 +162,14 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 
 - 保存你添加的每个账号的 `kiro-cli` 登录。
 - 手动切换账号和 Kiro 区域。也可以打开自动切换（默认关）：当前这一格用到切换线
-  （默认 95%）时，切到列表里下一格还有额度的。Kiro Crew 或终端在忙时会先等。
+  （默认 95%）时，先等终端里的 kiro-cli 聊天关掉、Kiro Crew 的任务跑完，等的时候
+  每分钟查一次额度；空下来就按列表顺序换到下一格还有额度的。到 98% 还没空下来就
+  不等了，直接切，再提醒你。不等就切时，Kiro Crew 正在跑的任务可能出错，或者还会
+  用旧号一会儿；终端里开着的 kiro-cli 聊天要关掉再重新打开。
 - 显示每个账号、每个区域还能用多少额度，以及超额估算。
 - 某一格到 95%、用完或开始超额时提醒你。
+- 一键自检：kiro-cli 命令、登录、Kiro 区域、网络、Kiro Crew 网关、配置目录权限、
+  过期备份、备份加密，以及正在跑的程序。
 
 ## 给谁用
 
@@ -237,8 +251,9 @@ kirocrew app enable shiftkey
 - 填了飞书机器人地址时，它会连 `open.feishu.cn` 或 `open.larksuite.com`，把同样的
   提醒发到你的飞书群。
 - 它每天连一次 `api.github.com`，查有没有新版本。可以在「提醒」面板里关掉。
-- 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`sqlite3` 和
-  `osascript`（开关 Chrome 窗口、弹系统通知）。
+- 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`/usr/bin/pgrep`
+  （看终端里有没有开着 kiro-cli 聊天）、`sqlite3` 和 `osascript`（开关 Chrome
+  窗口、弹系统通知）。
 
 ## 一台电脑只用一个切换工具
 
