@@ -19,7 +19,7 @@ class DefaultsTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(settings.defaults(), {
             "auto_switch": False, "threshold": 95, "order": [], "skip": [],
-            "busy_override": False, "feishu": {}, "update_check": True,
+            "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh"})
 
     def test_missing_file(self):
@@ -43,7 +43,7 @@ class LoadValidationTests(unittest.TestCase):
         self.write({"threshold": "90", "auto_switch": True, "order": [US_KEY]})
         self.assertEqual(settings.load(self.root),
                          {"auto_switch": True, "threshold": 95, "order": [US_KEY],
-                          "skip": [], "busy_override": False, "feishu": {},
+                          "skip": [], "feishu": {},
                           "update_check": True, "language": "auto", "ui_lang": "zh"})
 
     def test_threshold_bounds(self):
@@ -78,11 +78,22 @@ class LoadValidationTests(unittest.TestCase):
         self.assertEqual(settings.load(self.root)["skip"], [US_KEY])
 
     def test_bad_bools_fall_back(self):
-        self.write({"busy_override": "yes", "update_check": 1, "auto_switch": None})
+        self.write({"update_check": 1, "auto_switch": None})
         cfg = settings.load(self.root)
-        self.assertFalse(cfg["busy_override"])
         self.assertTrue(cfg["update_check"])
         self.assertFalse(cfg["auto_switch"])
+
+    def test_old_busy_override_setting_is_dropped_without_error(self):
+        # 旧版本存下来的实验选项：读的时候不认，也不报错
+        self.write({"auto_switch": True, "busy_override": True, "threshold": 90})
+        cfg = settings.load(self.root)
+        self.assertNotIn("busy_override", cfg)
+        self.assertTrue(cfg["auto_switch"])
+        self.assertEqual(cfg["threshold"], 90)
+        # 以后保存别的设置时，它自然就没了
+        settings.save({"threshold": 91}, self.root)
+        with open(os.path.join(self.root, "settings.json"), encoding="utf-8") as f:
+            self.assertNotIn("busy_override", json.load(f))
 
     def test_bad_feishu_falls_back(self):
         for bad in ("x", [1], {"webhook": 1, "secret": "s"},
@@ -99,10 +110,16 @@ class ValidateTests(unittest.TestCase):
 
     def test_accepts_the_four_fields(self):
         got, bad = settings.validate({"threshold": 90, "order": [US_KEY],
-                                      "skip": [EU_KEY], "busy_override": True})
+                                      "skip": [EU_KEY], "update_check": False})
         self.assertEqual(bad, "")
         self.assertEqual(got, {"threshold": 90, "order": [US_KEY],
-                               "skip": [EU_KEY], "busy_override": True})
+                               "skip": [EU_KEY], "update_check": False})
+
+    def test_old_busy_override_field_is_ignored(self):
+        # 旧页面还会发 busy_override：不认、不报错，别的字段照收
+        got, bad = settings.validate({"threshold": 90, "busy_override": True})
+        self.assertEqual(bad, "")
+        self.assertEqual(got, {"threshold": 90})
 
     def test_ignores_other_fields(self):
         got, bad = settings.validate({"threshold": 90, "feishu": {"webhook": "x"},
@@ -115,7 +132,6 @@ class ValidateTests(unittest.TestCase):
                 ({"threshold": "90"}, "threshold"),
                 ({"order": [1]}, "order"),
                 ({"skip": "nope"}, "skip"),
-                ({"busy_override": 1}, "busy_override"),
         ):
             got, bad = settings.validate(patch)
             self.assertEqual(got, {}, patch)
@@ -142,20 +158,20 @@ class EndpointTests(_support.ServerCase):
         self.assertEqual(body["threshold"], 95)
         self.assertEqual(body["order"], [])
         self.assertEqual(body["skip"], [])
-        self.assertFalse(body["busy_override"])
+        self.assertNotIn("busy_override", body)
         self.assertTrue(body["update_check"])
         self.assertEqual(body["feishu"], {"set": False, "tail": "", "signed": False})
 
     def test_post_saves_and_returns_settings(self):
         status, body = self.post("/api/settings",
                                  {"threshold": 90, "order": [US_KEY],
-                                  "skip": [EU_KEY], "busy_override": True})
+                                  "skip": [EU_KEY], "update_check": False})
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
         self.assertEqual(body["settings"]["threshold"], 90)
         self.assertEqual(body["settings"]["order"], [US_KEY])
         self.assertEqual(body["settings"]["skip"], [EU_KEY])
-        self.assertTrue(body["settings"]["busy_override"])
+        self.assertFalse(body["settings"]["update_check"])
         status, body = self.get("/api/settings")
         self.assertEqual(body["threshold"], 90)
 
@@ -181,10 +197,22 @@ class EndpointTests(_support.ServerCase):
 
     def test_untouched_fields_stay(self):
         self.post("/api/settings", {"threshold": 90})
-        self.post("/api/settings", {"busy_override": True})
+        self.post("/api/settings", {"update_check": False})
         _, body = self.get("/api/settings")
         self.assertEqual(body["threshold"], 90)
-        self.assertTrue(body["busy_override"])
+        self.assertFalse(body["update_check"])
+
+    def test_old_page_sending_busy_override_gets_200(self):
+        # 旧页面还会发这个字段：不认，也不报错，别的设置照存
+        status, body = self.post("/api/settings",
+                                 {"busy_override": True, "threshold": 90})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertNotIn("busy_override", body["settings"])
+        self.assertEqual(body["settings"]["threshold"], 90)
+        _, body = self.get("/api/settings")
+        self.assertNotIn("busy_override", body)
+        self.assertEqual(body["threshold"], 90)
 
     def test_empty_post_keeps_everything(self):
         status, body = self.post("/api/settings", {})

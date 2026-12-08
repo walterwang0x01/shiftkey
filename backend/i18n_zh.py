@@ -37,7 +37,6 @@ ZH = {
     "settings.threshold_range": "threshold 要是 10 到 99 的整数",
     "settings.order_rule": "order 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
     "settings.skip_rule": "skip 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
-    "settings.busy_override_rule": "busy_override 要是 true 或 false",
     "settings.update_check_rule": "update_check 要是 true 或 false",
     "settings.language_rule": "language 要是 auto、zh 或 en",
     "settings.ui_lang_rule": "ui_lang 要是 zh 或 en",

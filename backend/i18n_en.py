@@ -40,7 +40,6 @@ EN = {
                             "each at most 300 characters"),
     "settings.skip_rule": ("skip must be a list of \"email|arn:aws:...\" entries, at most 200 items, "
                            "each at most 300 characters"),
-    "settings.busy_override_rule": "busy_override must be true or false",
     "settings.update_check_rule": "update_check must be true or false",
     "settings.language_rule": "language must be auto, zh or en",
     "settings.ui_lang_rule": "ui_lang must be zh or en",

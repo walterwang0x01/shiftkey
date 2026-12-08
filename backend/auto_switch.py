@@ -87,7 +87,7 @@ class AutoSwitch:
     """自动检查和切换。持有 PoolState，和手动切换、额度刷新共用同一把锁。
 
     terminal / crew 是两个「能不能切」的检查：返回不能切的原因，空串 = 能切。
-    终端里开着 kiro-cli 聊天谁来了都不切；Crew 在忙时 busy_override 开着也切。
+    终端里开着 kiro-cli 聊天谁来了都不切；Crew 在忙或读不到 Crew 也不切。
     """
 
     def __init__(self, state, usage_reader, terminal=None, crew=None, clock=time.time,
@@ -141,23 +141,20 @@ class AutoSwitch:
         return BLOCK_CREW, (got if isinstance(got, str)
                             else i18n.t("auto_switch.crew_busy_generic"))
 
-    def _blocks(self, cfg):
+    def _blocks(self):
         """现在不能切的全部原因，按终端、Kiro Crew 的顺序；空列表 = 能切。
 
         终端里开着 kiro-cli 聊天谁来了都不切——那里可能有人在打字。Crew 在忙或读不到
-        Crew 的运行状态时，busy_override 开着（实验）也切。"""
+        Crew 的运行状态时也不切。"""
         out = []
-        kind, text = self._why_terminal()
-        if text:
-            out.append(Blocked(kind, text))
-        kind, text = self._why_crew()
-        if text and not cfg.get("busy_override"):
-            out.append(Blocked(kind, text))
+        for kind, text in (self._why_terminal(), self._why_crew()):
+            if text:
+                out.append(Blocked(kind, text))
         return out
 
-    def _busy_reason(self, cfg):
+    def _busy_reason(self):
         """现在不能切的第一个原因，空串 = 能切。等待的说明用它。"""
-        blocks = self._blocks(cfg)
+        blocks = self._blocks()
         return blocks[0] if blocks else ""
 
     def _read(self, data, email, arn):
@@ -229,7 +226,7 @@ class AutoSwitch:
         if not enabled:
             return self._set(data, "off",
                              i18n.t("auto_switch.off_not_switching", pct=reading["percentage"]))
-        why = self._busy_reason(cfg)
+        why = self._busy_reason()
         if why:
             self._mark_waiting_slot(email, arn)
             self._start_wait()
@@ -261,7 +258,7 @@ class AutoSwitch:
             k = pool_state.slot_key(nxt["email"], nxt["arn"])
             tried.add(k)
             # 列区域要开 kiro-cli，几秒钟里可能有任务开始跑：真要切之前再看一次
-            why = self._busy_reason(cfg)
+            why = self._busy_reason()
             if why:
                 # 记进入等待这一刻的当前格（可能已不是起点格）
                 self._mark_waiting_slot(*self.state._current())
@@ -309,7 +306,7 @@ class AutoSwitch:
                     data = pool_state.load(self.root)
                     if data["status"] != "waiting":
                         return          # 别的检查已经切走了或出了错
-                    if self._busy_reason(cfg):
+                    if self._busy_reason():
                         continue
                     if not self.lock.acquire(blocking=False):
                         continue        # 别处在切换，下一轮再看

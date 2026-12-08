@@ -150,7 +150,7 @@ def settings_view():
     webhook = feishu.get("webhook") or ""
     return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
             "order": list(cfg["order"]), "skip": list(cfg["skip"]),
-            "busy_override": cfg["busy_override"], "update_check": cfg["update_check"],
+            "update_check": cfg["update_check"],
             "language": cfg["language"], "ui_lang": cfg["ui_lang"],
             "feishu": {"set": bool(webhook),
                        "tail": webhook[-4:] if webhook else "",
@@ -206,8 +206,7 @@ def auto_crew_busy():
     """只看 Kiro Crew 能不能切。返回不能切的原因，能切就返回空串。
 
     Crew 跟着 kiro-cli 用同一个登录时，切 kiro-cli 就是切 Crew，所以 Crew 有任务
-    在跑也不切。读不到 Crew 的运行状态也当有任务，不切（busy_override 开着除外，
-    由 AutoSwitch 决定）。"""
+    在跑也不切。读不到 Crew 的运行状态也当有任务，不切。"""
     state = running_state()
     if not state.get("busy"):
         return ""

@@ -214,6 +214,8 @@ switch (process.argv[2]) {
     tree = await settle();
     assert.ok(byTestId(tree, "auto-card"), "自动切换卡展开了");
     assertEnglish(tree, "自动切换展开");
+    // 1.2.1 去掉了「Kiro Crew 在忙也切」的勾选框
+    assert.ok(!byTestId(tree, "busy-override"), "不该再有 busy-override 勾选框");
     // 边界：最近一次检查带时间的那行
     setReply("/pool", Object.assign({}, replies["/pool"], { status: "error", detail: "All slots are used up" }));
     tree = await settle();

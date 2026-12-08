@@ -13,10 +13,7 @@ each Kiro region.
 - Switches the account and the Kiro region by hand. It can also switch
   automatically (off by default): when the current slot reaches the threshold
   (95% by default), it moves to the next slot in the list that still has
-  credits. It waits while Kiro Crew or a terminal is busy. With the
-  experimental "Switch even when Kiro Crew is busy" option on, it also
-  switches while Kiro Crew is busy. It still waits while a terminal runs
-  kiro-cli.
+  credits. It waits while Kiro Crew or a terminal is busy.
 - Shows the credits left and the overage estimate for each account and region.
 - Sends a reminder when a slot reaches 95%, runs out, or starts overage.
 
@@ -156,9 +153,7 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 
 - 保存你添加的每个账号的 `kiro-cli` 登录。
 - 手动切换账号和 Kiro 区域。也可以打开自动切换（默认关）：当前这一格用到切换线
-  （默认 95%）时，切到列表里下一格还有额度的。Kiro Crew 或终端在忙时会先等。打开
-  实验选项「Kiro Crew 在忙也切」后，Kiro Crew 在忙也会切；终端里开着 kiro-cli 时
-  还是会等。
+  （默认 95%）时，切到列表里下一格还有额度的。Kiro Crew 或终端在忙时会先等。
 - 显示每个账号、每个区域还能用多少额度，以及超额估算。
 - 某一格到 95%、用完或开始超额时提醒你。
 

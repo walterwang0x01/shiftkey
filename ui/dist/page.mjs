@@ -216,8 +216,6 @@ function Page() {
     saveSettings({ order: orderKeys, skip: next });
   };
   const resetOrder = () => saveSettings({ order: [], skip: [] }, t("p012"));
-  const toggleBusyOverride = () => saveSettings(
-    { busy_override: !((cfg && cfg.busy_override) || false) }, t("p013"));
   const saveFeishu = () => api("/settings/feishu",
     { webhook: feishuWebhook, secret: feishuSecret }).then((r) => {
       flash(r.msg || t("p014"), !!r.ok);
@@ -342,11 +340,6 @@ function Page() {
         h("div", { className: "kf-fine" },
           t("xp07", { line: String((poolView && poolView.threshold) || 95) })),
         h("div", { className: "kf-fine" }, t("p049")),
-        h("label", { className: "kf-order-skip", style: { marginTop: "10px", display: "flex" } },
-          h("input", { type: "checkbox", checked: !!(cfg && cfg.busy_override),
-            onChange: toggleBusyOverride, "data-testid": "busy-override" }),
-          t("p050")),
-        h("div", { className: "kf-fine" }, t("p051")),
         h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
           t("p052")),
         orderLines.length

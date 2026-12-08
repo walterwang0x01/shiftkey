@@ -32,7 +32,7 @@ def _path(root=None):
 def defaults():
     """返回所有设置项的默认值。"""
     return {"auto_switch": False, "threshold": 95, "order": [], "skip": [],
-            "busy_override": False, "feishu": {}, "update_check": True,
+            "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh"}
 
 
@@ -68,7 +68,6 @@ _VALIDATORS = {
     "threshold": _is_threshold,
     "order": _is_key_list,
     "skip": _is_key_list,
-    "busy_override": _is_bool,
     "feishu": _is_feishu,
     "update_check": _is_bool,
     "language": lambda v: isinstance(v, str) and v in ("auto", "zh", "en"),
@@ -105,14 +104,13 @@ def save(updates, root=None):
 def validate(updates):
     """检查 POST /api/settings 的输入。返回 (合法的字段 dict, 第一个错误说明)。
 
-    只认 threshold、order、skip、busy_override、update_check、language、ui_lang
-    几项；错误说明写清是哪一项。"""
+    只认 threshold、order、skip、update_check、language、ui_lang 几项；错误说明写清
+    是哪一项。不认识的字段（比如旧页面发来的、已经不认的选项）直接忽略，不报错。"""
     import i18n
     rules = (
         ("threshold", _is_threshold, i18n.t("settings.threshold_range")),
         ("order", _is_key_list, i18n.t("settings.order_rule")),
         ("skip", _is_key_list, i18n.t("settings.skip_rule")),
-        ("busy_override", _is_bool, i18n.t("settings.busy_override_rule")),
         ("update_check", _is_bool, i18n.t("settings.update_check_rule")),
         ("language", _VALIDATORS["language"], i18n.t("settings.language_rule")),
         ("ui_lang", _is_lang, i18n.t("settings.ui_lang_rule")),
