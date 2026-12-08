@@ -96,6 +96,13 @@ ZH = {
     "auto_switch.turned_on": "打开了自动切换",
     "auto_switch.turned_off": "关掉了自动切换",
     "auto_switch.processes_unseen": "看不到正在跑的程序（{why}），不知道终端里有没有开着 kiro-cli，先等一等",
+    "auto_switch.force_note": "；到 {line}% 还没空下来就直接切",
+    "auto_switch.forced_prefix": "没等空下来，已切换到",
+    "auto_switch.forced_notice": "额度用到 {pct}% 还没空下来，没再等，已切换到{detail}。",
+    "auto_switch.forced_terminal": "终端里的 kiro-cli 聊天还在用旧号，请关掉再重新打开。",
+    "auto_switch.forced_unseen": "看不到正在跑的程序。终端里要是开着 kiro-cli 聊天，请关掉再重新打开。",
+    "auto_switch.forced_crew": "Kiro Crew 正在跑的任务可能出错，或者还会用旧号一会儿。",
+    "auto_switch.sentence_joiner": "",
     # ---- feishu：飞书机器人 ----
     "feishu.webhook_not_url": "webhook 要是一个网址",
     "feishu.url_too_long": "网址太长（最多 {max} 个字符）",

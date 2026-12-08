@@ -191,6 +191,14 @@ function Page() {
     }
     saveSettings({ threshold: value }, t("p011"));
   };
+  // 自动切换的说明：切换线在强切线之前时先等空下来；到了强切线就不等了。
+  // 强切线由后台给（poolView.force_line），页面不再写死一个数。
+  const autoRuleText = () => {
+    const line = (poolView && poolView.threshold) || 95;
+    const force = (poolView && poolView.force_line) || line;
+    const params = { line: String(line), force: String(force) };
+    return line < force ? t("auto_switch.rule", params) : t("auto_switch.rule_direct", params);
+  };
   // 顺序列表：order 里的排前面（按 order 的顺序），其余按池子顺序接在后面；跳过的也显示（勾着）
   const orderKeys = (cfg && cfg.order) || [];
   const skipKeys = (cfg && cfg.skip) || [];
@@ -337,9 +345,9 @@ function Page() {
             h(Btn, { solid: !(poolView && poolView.enabled), disabled: !poolView,
               onClick: toggleAuto, "data-testid": "auto-switch-toggle" },
               poolView && poolView.enabled ? t("p047") : t("p048")))),
-        h("div", { className: "kf-fine" },
-          t("xp07", { line: String((poolView && poolView.threshold) || 95) })),
+        h("div", { className: "kf-fine" }, autoRuleText()),
         h("div", { className: "kf-fine" }, t("p049")),
+        h("div", { className: "kf-fine" }, t("auto_switch.force_risk")),
         h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
           t("p052")),
         orderLines.length

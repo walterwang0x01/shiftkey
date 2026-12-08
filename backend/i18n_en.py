@@ -102,6 +102,17 @@ EN = {
     "auto_switch.turned_off": "Automatic switching turned off",
     "auto_switch.processes_unseen": ("Cannot see the running processes ({why}), so it is unknown "
                                      "whether a kiro-cli chat is open in a terminal; waiting for now"),
+    "auto_switch.force_note": "; it switches anyway once it reaches {line}%",
+    "auto_switch.forced_prefix": "Switched without waiting to ",
+    "auto_switch.forced_notice": ("The credits reached {pct}% and nothing went idle, so it stopped "
+                                  "waiting and switched to{detail}."),
+    "auto_switch.forced_terminal": ("The kiro-cli chat in the terminal is still using the old account; "
+                                    "close it and open it again."),
+    "auto_switch.forced_unseen": ("Cannot see the running processes. If a kiro-cli chat is open in a "
+                                  "terminal, close it and open it again."),
+    "auto_switch.forced_crew": ("Tasks that Kiro Crew is running may fail, or may keep using the old "
+                                "account for a while."),
+    "auto_switch.sentence_joiner": " ",
     # ---- feishu: Feishu group bot ----
     "feishu.webhook_not_url": "The webhook must be a URL",
     "feishu.url_too_long": "The URL is too long (at most {max} characters)",

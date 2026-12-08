@@ -50,7 +50,7 @@ let replies = {
   "/crew-account": { available: true, signed_in: true, email: "a1@example.com", matches_cli: true,
     matches_target: true, used: 5, limit: 1000, percentage: 0.5, region_label: "us-east-1" },
   "/pool": { slots: [slot("a1", "us", 10, { current: true }), slot("a2", "eu", 50)],
-    enabled: true, threshold: 95, status: "ok", detail: "Checked 2 slots", last_check: ts,
+    enabled: true, threshold: 95, force_line: 98, status: "ok", detail: "Checked 2 slots", last_check: ts,
     pool_refreshed: ts, next: slot("a2", "eu", 50),
     log: [{ at: ts, text: "Switched to a2 (eu)" }] },
   "/settings": { threshold: 95, language: "en", ui_lang: "en", order: [], skip: [],
@@ -221,6 +221,27 @@ switch (process.argv[2]) {
     tree = await settle();
     assert.ok(byTestId(tree, "auto-result"), "自动切换结果行出现");
     assertEnglish(tree, "自动切换展开（带时间）");
+    break;
+  }
+  case "auto-rule": {
+    // 切换线小于强切线：先说等空下来，再说 98% 就不等；等于强切线：直接说切
+    useEnglishSettings();
+    setReply("/pool", Object.assign({}, replies["/pool"], { threshold: 90 }));
+    let tree = await settle();
+    byTestId(tree, "auto-toggle").props.onClick();
+    tree = await settle();
+    assert.ok(byTestId(tree, "auto-card"), "自动切换卡展开了");
+    let all = textOf(tree);
+    assert.ok(all.includes("90%"), "说明里有切换线 90%");
+    assert.ok(all.includes("98%"), "说明里有强切线 98%");
+    assert.ok(/has to be closed and opened again/.test(all), "有「不等就切」的风险说明");
+    assertEnglish(tree, "自动切换说明（切换线 90）");
+    setReply("/pool", Object.assign({}, replies["/pool"], { threshold: 98 }));
+    tree = await settle();
+    all = textOf(tree);
+    assert.ok(/without waiting for anything to go idle/.test(all), "切换线 98 时用不等的那段");
+    assert.ok(!/stops waiting/.test(all), "切换线 98 时不该再说等");
+    assertEnglish(tree, "自动切换说明（切换线 98）");
     break;
   }
   case "diagnose": {

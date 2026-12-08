@@ -145,7 +145,8 @@ class Case(unittest.TestCase):
         self.assertEqual(self.where(), ("b@example.com", US))
 
     def test_terminal_chat_open_waits(self):
-        self.pct[("a@example.com", US)] = 99
+        # 96%：过了切换线，还没到 98%，终端开着就先等
+        self.pct[("a@example.com", US)] = 96
         self.busy = auto_switch.terminal_busy_msg()
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
@@ -153,7 +154,7 @@ class Case(unittest.TestCase):
         self.assertEqual(self.where(), ("a@example.com", US))
 
     def test_crew_task_running_waits(self):
-        self.pct[("a@example.com", US)] = 99
+        self.pct[("a@example.com", US)] = 96
         self.crew_busy = "Kiro Crew 有 2 个任务在运行，等跑完再切"
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
@@ -162,7 +163,7 @@ class Case(unittest.TestCase):
         self.assertEqual(self.picker.selected, [])
 
     def test_busy_check_that_breaks_never_switches(self):
-        self.pct[("a@example.com", US)] = 99
+        self.pct[("a@example.com", US)] = 96
 
         def broken():
             raise RuntimeError("boom")
@@ -173,7 +174,7 @@ class Case(unittest.TestCase):
 
     def test_task_that_starts_before_the_switch_stops_it(self):
         # 第一次看是空的；列完区域、真要切之前再看，已经有任务在跑了
-        self.pct[("a@example.com", US)] = 99
+        self.pct[("a@example.com", US)] = 96
         answers = ["", "Kiro Crew 有 1 个任务在运行，等跑完再切"]
         self.auto.crew = lambda: answers.pop(0) if answers else "不该再问"
         data = self.auto.check_once()
@@ -486,7 +487,7 @@ class AutoSwitchCheckAlerts(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
         self.store = FakeStore()
-        self.pct = {("a@example.com", US): 99.0}
+        self.pct = {("a@example.com", US): 96.0}
         self.notes = []
         state = pool_state.PoolState(self.store, "kiro-cli", FakePicker(self.store),
                                      root=self.root, clock=lambda: 1000,
@@ -506,17 +507,17 @@ class AutoSwitchCheckAlerts(unittest.TestCase):
         data = self.auto.check_once()
         self.assertEqual(data["status"], "switched")
         self.assertTrue(any("已切换到" in n for n in self.notes))
-        self.assertIn("额度提醒：「a」美国 us-east-1 已用 99.0%（99 / 100）", self.notes)
+        self.assertIn("额度提醒：「a」美国 us-east-1 已用 96.0%（96 / 100）", self.notes)
 
 
 class WaitForIdleTests(unittest.TestCase):
-    """到线但在忙：每 60 秒看一次 Crew 和终端，一空就切，期间不重读额度。"""
+    """到线但在忙：每 60 秒看一次 Crew 和终端，每轮读一次额度，一空就切。"""
 
     def setUp(self):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
         self.store = FakeStore()
-        self.pct = {("a@example.com", US): 99.0}
+        self.pct = {("a@example.com", US): 96.0}
         self.notes = []
         self.now = 1000.0
         self.reads = 0
@@ -567,14 +568,14 @@ class WaitForIdleTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(pool_state.load(self.root)["status"], "switched")
         self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
-        # 只在最初检查和切完确认时各读了一次额度，60 秒轮询期间没有读
-        self.assertEqual(self.reads, 2)
+        # 最初检查一次，3 轮轮询各读一次，切完确认又一次
+        self.assertEqual(self.reads, 5)
         self.assertEqual([s for _, s in self.slept], [60, 60, 60])
 
     def test_wait_started_after_a_hop_remembers_the_hopped_slot(self):
         # 切到的第一格 (a|EU) 也过了线，接着找下一格时 Crew 变忙：
         # 记下的格是 a|EU，空下来后轮询接着切到没过线的格，而不是误以为「格已经换了」
-        self.pct[("a@example.com", EU)] = 99.0
+        self.pct[("a@example.com", EU)] = 96.0
         calls = []
 
         def crew():
@@ -636,16 +637,11 @@ class WaitForIdleTests(unittest.TestCase):
         self.assertEqual(self.reads, 0)      # 只用已有的读数，没有重新读额度
 
     def test_refreshed_reading_below_threshold_stops_the_wait(self):
-        # 当前格没变，等待里额度被刷新成 20%（月初重置）：不切
+        # 当前格没变，等待里读到 20%（月初重置）：不切
         self.build(idle_at=1180)
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
-        key = pool_state.slot_key("a@example.com", US)
-        data = pool_state.load(self.root)
-        data["readings"][key] = {"used": 20, "limit": 100, "remaining": 80,
-                                 "percentage": 20, "resets": "2027-01-01",
-                                 "overage": "disabled"}
-        pool_state.save(data, self.root)
+        self.pct[("a@example.com", US)] = 20.0
         self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "ok":
@@ -653,21 +649,15 @@ class WaitForIdleTests(unittest.TestCase):
             time.sleep(0.02)
         data = pool_state.load(self.root)
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["detail"], "已用 20%，不用切")
+        self.assertEqual(data["detail"], "已用 20.0%，不用切")
         self.assertEqual((self.store.email, self.store.arn), ("a@example.com", US))
 
     def test_raised_threshold_stops_the_wait(self):
-        # 当前格没变，等待里把切换线调到 99（读数 96%）：不切
+        # 当前格没变，等待里把切换线调到 99（读数是 96%）：不切
         self.build(idle_at=1180)
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         settings.save({"threshold": 99}, self.root)
-        key = pool_state.slot_key("a@example.com", US)
-        data = pool_state.load(self.root)
-        data["readings"][key] = {"used": 960, "limit": 1000, "remaining": 40,
-                                 "percentage": 96, "resets": "2026-12-01",
-                                 "overage": "disabled"}
-        pool_state.save(data, self.root)
         self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "ok":
@@ -675,17 +665,28 @@ class WaitForIdleTests(unittest.TestCase):
             time.sleep(0.02)
         data = pool_state.load(self.root)
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["detail"], "已用 96%，不用切")
+        self.assertEqual(data["detail"], "已用 96.0%，不用切")
         self.assertEqual((self.store.email, self.store.arn), ("a@example.com", US))
 
     def test_no_reading_still_switches_when_idle(self):
-        # 等待里没有读数的格（读不到额度的情形）：一空照旧切
-        self.build(idle_at=1060)
+        # 等待里读不到额度、pool.json 里也没有读数：不当成到了 98%，一空照旧切
+        self.build(idle_at=1120)
         data = self.auto.check_once()
         self.assertEqual(data["status"], "waiting")
         data = pool_state.load(self.root)
         data["readings"] = {}
         pool_state.save(data, self.root)
+
+        def read():
+            self.reads += 1
+            if self.now < 1120:
+                return False, "网络断了", None
+            pct = self.pct.get((self.store.email, self.store.arn), 10.0)
+            return True, "", {"used": pct * 10, "limit": 1000, "percentage": pct,
+                              "resets": "2026-12-01", "plan": "KIRO PRO",
+                              "overage": "disabled"}
+
+        self.auto.usage_reader = read
         self.gate.set()
         for _ in range(100):
             if pool_state.load(self.root)["status"] == "switched":
@@ -695,7 +696,7 @@ class WaitForIdleTests(unittest.TestCase):
         self.assertEqual((self.store.email, self.store.arn), ("a@example.com", EU))
 
     def test_notices_push_the_bell_before_feishu(self):
-        # 直接切换路径（不走等待线程）：「已切换」提醒和 99% 的额度提醒
+        # 直接切换路径（不走等待线程）：「已切换」提醒和 96% 的额度提醒
         # 都是铃铛先推（失败退回假 notifier），飞书最后发
         self.build(idle_at=1000)
         order = []
@@ -708,7 +709,7 @@ class WaitForIdleTests(unittest.TestCase):
             "secret": ""}}, self.root)
         data = self.auto.check_once()
         self.assertEqual(data["status"], "switched")
-        # 一条「已切换」+ 一条 99% 额度提醒，各自成对：bell 在前、feishu 在后
+        # 一条「已切换」+ 一条 96% 额度提醒，各自成对：bell 在前、feishu 在后
         self.assertEqual(order, ["bell", "feishu", "bell", "feishu"], order)
 
 
