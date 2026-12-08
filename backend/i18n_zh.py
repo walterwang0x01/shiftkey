@@ -190,6 +190,10 @@ ZH = {
     "dg.retry_later": "过一会再自检。",
     "dg.item_timeout": "这项检查超时",
     "dg.item_timeout_hint": "过一会再自检；一项卡住不会影响其他项。",
+    "dg.processes_label": "正在跑的程序",
+    "dg.processes_ok": "看得到。kiro-cli acp（Kiro Crew 用的）{acp} 个，终端里的 kiro-cli 聊天 {terminal} 个",
+    "dg.processes_unseen": "看不到正在跑的程序（{why}）",
+    "dg.processes_advice": "自动切换不知道终端里有没有开着 kiro-cli，会等到 {line}% 再切。",
     # ---- account_store：备份 ----
     "account_store.no_region_msg": "当前登录还没选 Kiro 区域。先点「切换区域」选一个，再备份。",
     "account_store.bad_name_with_dot": "账号名只能用字母、数字、点、减号、下划线，不能以点开头，最长40字符",

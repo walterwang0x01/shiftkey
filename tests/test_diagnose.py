@@ -1,4 +1,4 @@
-"""一键自检：七项只读检查、独立限时、网关拒绝提示和签名接口。"""
+"""一键自检：九项只读检查、独立限时、网关拒绝提示和签名接口。"""
 from __future__ import annotations
 
 import hashlib
@@ -101,6 +101,19 @@ class Case(unittest.TestCase):
 
         self.connector = connector
 
+    def pgrep(self, code=0, out="", raises=None):
+        """假的 pgrep：记下参数，按给定退出码和输出回话。"""
+        calls = []
+
+        def runner(args, timeout):
+            calls.append(list(args))
+            if raises is not None:
+                raise raises
+            return _support.Proc(code, out)
+
+        runner.calls = calls
+        return runner
+
     def good_file(self):
         """在临时配置目录里放一个 0600 文件，使权限检查为正常。"""
         path = os.path.join(self.tmp, "pool.json")
@@ -109,10 +122,11 @@ class Case(unittest.TestCase):
         os.chmod(path, 0o600)
 
     def run_all(self, **kwargs):
-        """用全部假依赖运行七项自检。"""
+        """用全部假依赖运行九项自检。"""
         options = dict(store=self.store, root=self.tmp, cli_runner=self.cli,
                        connector=self.connector, gateway_env=self.env,
-                       gateway_opener=self.gateway, total_limit=1)
+                       gateway_opener=self.gateway, process_runner=self.pgrep(),
+                       total_limit=1)
         options.update(kwargs)
         return diagnose.run(**options)
 
@@ -251,6 +265,35 @@ class Case(unittest.TestCase):
         self.assertIn("1 个备份登录过期", result["detail"])
         self.assertIn("在那一行用「重新登录」", result["advice"])
 
+    def test_processes_are_counted_from_pgrep_output(self):
+        out = ("101 /Users/test/.local/bin/kiro-cli acp --agent-engine v2\n"
+               "102 /Users/test/.local/bin/kiro-cli acp --agent-engine v3\n"
+               "103 /Users/test/.local/bin/kiro-cli chat\n"
+               "104 grep kiro-cli chat\n")
+        item = diagnose.check_processes(self.pgrep(0, out))
+        self.assertEqual(item["key"], "processes")
+        self.assertEqual(item["status"], "ok")
+        self.assertIn("2 个", item["detail"])
+        self.assertIn("1 个", item["detail"])
+        self.assertEqual(item["advice"], "不用处理。")
+
+    def test_exit_one_is_normal_with_zero_counts(self):
+        item = diagnose.check_processes(self.pgrep(1, ""))
+        self.assertEqual(item["status"], "ok")
+        self.assertIn("0 个", item["detail"])
+
+    def test_unseen_processes_are_a_problem_with_the_reason(self):
+        for runner in (self.pgrep(3, ""), self.pgrep(raises=OSError("no pgrep"))):
+            item = diagnose.check_processes(runner)
+            self.assertEqual(item["status"], "problem")
+            self.assertIn("看不到正在跑的程序", item["detail"])
+        self.assertIn("3", diagnose.check_processes(self.pgrep(3, ""))["detail"])
+        self.assertIn("跑不起来", diagnose.check_processes(self.pgrep(raises=OSError("x")))["detail"])
+
+    def test_processes_advice_names_the_force_line(self):
+        item = diagnose.check_processes(self.pgrep(3, ""))
+        self.assertIn("98%", item["advice"])
+
     def test_run_is_read_only_and_uses_only_allowed_cli_commands(self):
         self.good_file()
         with mock.patch.object(diagnose.os, "chmod") as chmod, \
@@ -259,10 +302,12 @@ class Case(unittest.TestCase):
         chmod.assert_not_called()
         real_socket.assert_not_called()
         self.assertTrue(result["ok"])
-        self.assertEqual(len(result["items"]), 8)
+        self.assertEqual(len(result["items"]), 9)
         self.assertLessEqual(result["total_seconds"], diagnose.TOTAL_LIMIT)
         for args in self.cli_calls:
             self.assertTrue(args == ("--version",) or args == ("whoami", "-f", "json"), args)
+        # 「正在跑的程序」这一项不跑 kiro-cli，只跑 pgrep
+        self.assertEqual(len(self.cli_calls), 2)
 
     def test_hanging_whoami_times_out_without_holding_other_checks(self):
         release = threading.Event()
@@ -375,6 +420,8 @@ class EndpointTests(ServerCase):
 
         with mock.patch.object(server, "store", return_value=self.store), \
              mock.patch.object(diagnose, "socket_connect", side_effect=connector), \
+             mock.patch.object(diagnose.process_check, "scan",
+                               return_value=diagnose.process_check.Scan("ok")), \
              mock.patch.object(running_check, "_default_open",
                                side_effect=AssertionError("测试里不该联网")):
             status, body = self.get("/api/diagnose")
@@ -382,7 +429,7 @@ class EndpointTests(ServerCase):
         self.assertEqual(status, 200)
         self.assertEqual([item["key"] for item in body["items"]],
                          ["cli", "login", "region", "network", "crew", "permissions",
-                          "expired", "backup"])
+                          "expired", "backup", "processes"])
         network = next(item for item in body["items"] if item["key"] == "network")
         self.assertEqual(network["status"], "ok")
         self.assertIn("登录服务器：3 次通 3 次", network["detail"])

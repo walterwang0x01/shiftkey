@@ -207,6 +207,12 @@ EN = {
     "dg.retry_later": "Run the self-check again later.",
     "dg.item_timeout": "This check timed out",
     "dg.item_timeout_hint": "Run the self-check again later; one stuck item does not hold up the others.",
+    "dg.processes_label": "Running processes",
+    "dg.processes_ok": ("Visible. {acp} kiro-cli acp (used by Kiro Crew) and {terminal} kiro-cli "
+                        "chat sessions in a terminal"),
+    "dg.processes_unseen": "Cannot see the running processes ({why})",
+    "dg.processes_advice": ("Automatic switching cannot tell whether a kiro-cli chat is open in a "
+                          "terminal, so it waits until {line}% before switching."),
     # ---- account_store: backups ----
     "account_store.no_region_msg": "The current login has no Kiro region yet. Tap \"Switch region\" to pick one, then back up.",
     "account_store.bad_name_with_dot": ("Account names may only use letters, digits, dots, dashes and underscores, "

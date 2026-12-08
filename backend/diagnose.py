@@ -1,6 +1,6 @@
 """ShiftKey 一键自检：只读、独立限时，不碰钥匙串、不触发 macOS 权限弹窗。
 
-七项检查都在守护线程里并行跑。每项有自己的截止时间，另有 20 秒总截止时间；
+九项检查都在守护线程里并行跑。每项有自己的截止时间，另有 20 秒总截止时间；
 卡住的一项只会被标成「有问题」，不会拖住其他项。连接性检查只建立 TCP 连接，
 不发送 HTTP 请求、不附带任何令牌。
 """
@@ -17,11 +17,13 @@ import time
 import urllib.parse
 
 import account_store
+import auto_switch
 import backup_crypto
 import i18n
 import pool_state
 import crew_account
 import kiro_api
+import process_check
 import running_check
 
 TOTAL_LIMIT = 20.0
@@ -336,6 +338,20 @@ def check_expired_backups(store, root=None):
                  i18n.t("dg.no_action"))
 
 
+def check_processes(runner=None):
+    """看一次正在跑的程序：看得到就数 kiro-cli acp 和终端里的聊天，看不到算有问题。"""
+    result = process_check.scan(runner=runner)
+    counts = process_check.counts(result)
+    if counts is None:
+        return _item("processes", i18n.t("dg.processes_label"), "problem",
+                     i18n.t("dg.processes_unseen", why=process_check.why(result)),
+                     i18n.t("dg.processes_advice", line=auto_switch.FORCE_LINE))
+    acp, terminal = counts
+    return _item("processes", i18n.t("dg.processes_label"), "ok",
+                 i18n.t("dg.processes_ok", acp=acp, terminal=terminal),
+                 i18n.t("dg.no_action"))
+
+
 def run_checks(specs, total_limit=TOTAL_LIMIT, clock=time.monotonic):
     """并行执行检查；每项单独限时，总耗时不超过 total_limit。
 
@@ -370,9 +386,9 @@ def run_checks(specs, total_limit=TOTAL_LIMIT, clock=time.monotonic):
 
 
 def run(store, root=None, cli_runner=None, connector=socket_connect,
-        gateway_env=None, gateway_opener=None, clock=time.monotonic,
-        total_limit=TOTAL_LIMIT, runner=run_checks):
-    """组装并运行八项只读自检；测试可以注入假命令、连接和网关。"""
+        gateway_env=None, gateway_opener=None, process_runner=None,
+        clock=time.monotonic, total_limit=TOTAL_LIMIT, runner=run_checks):
+    """组装并运行九项只读自检；测试可以注入假命令、连接、网关和假 pgrep。"""
     root = root or pool_state.ROOT
     cli_runner = cli_runner or (lambda *args: "")
     specs = [
@@ -394,5 +410,7 @@ def run(store, root=None, cli_runner=None, connector=socket_connect,
          "fn": lambda: check_expired_backups(store, root)},
         {"key": "backup", "label": i18n.t("dg.backup_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_backup_encryption(store)},
+        {"key": "processes", "label": i18n.t("dg.processes_label"), "limit": ITEM_LIMIT,
+         "fn": lambda: check_processes(process_runner)},
     ]
     return runner(specs, total_limit=total_limit, clock=clock)
