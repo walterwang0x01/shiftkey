@@ -314,8 +314,10 @@ class DiagnoseBackupTests(TempCase):
 
         diagnose.run(store=self.store, cli_runner=lambda *a: "",
                      connector=lambda host, timeout=5.0: (True, 0.01),
+                     process_runner=lambda args, timeout: _support.Proc(1, ""),
                      runner=capture)
         self.assertIn("backup", seen)
+        self.assertIn("processes", seen)
 
 
 class PageBackupUiTests(unittest.TestCase):

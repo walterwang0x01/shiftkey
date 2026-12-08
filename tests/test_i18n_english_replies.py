@@ -73,11 +73,15 @@ class EnglishReplyTests(ServerCase):
 
     def test_diagnose_reply_is_english(self):
         self.set_en()
-        # 假连接器：不连真的 AWS；假网关环境里没有网关地址，走「没有网关地址」那项
-        patcher = mock.patch.object(diagnose, "socket_connect",
-                                    return_value=(True, 0.01))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # 假连接器：不连真的 AWS；假网关环境里没有网关地址，走「没有网关地址」那项；
+        # 假的 pgrep：不真去看进程
+        for target, name, value in (
+                (diagnose, "socket_connect", mock.Mock(return_value=(True, 0.01))),
+                (diagnose.process_check, "scan",
+                 mock.Mock(return_value=diagnose.process_check.Scan("ok")))):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         status, body = self.get("/api/diagnose")
         self.assertEqual(status, 200)
         self.assertEqual(no_cjk(body), [], "自检回包里有中文")
