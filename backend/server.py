@@ -219,18 +219,35 @@ def auto_crew_busy():
     """只看 Kiro Crew 能不能切。返回不能切的原因，能切就返回空串。
 
     Crew 跟着 kiro-cli 用同一个登录时，切 kiro-cli 就是切 Crew，所以 Crew 有任务
-    在跑也不切。读不到 Crew 的运行状态也当有任务，不切。"""
+    在跑也不切。读不到 Crew 的运行状态也当有任务，不切。说法按 kind 出，不拿
+    翻译后的文字拼；返回的原因带上 kind，强切提醒就知道该接哪一句。"""
     state = running_state()
     if not state.get("busy"):
         return ""
-    reason = state.get("reason") or i18n.t("server.tasks_running")
-    if reason.startswith(i18n.t("server.unreadable_prefix")):
-        return (reason.replace(i18n.t("server.unreadable_state"), i18n.t("server.unreadable_crew_state"), 1)
-                + i18n.t("server.not_switching_suffix"))
-    return ("Kiro Crew "
-            + (reason if reason.startswith(i18n.t("server.have_prefix"))
-               else i18n.t("server.have_prefix") + " " + reason)
-            + i18n.t("server.wait_finish_suffix"))
+    kind = state.get("kind") or ""
+    if kind == "running":
+        return auto_switch.Blocked(auto_switch.BLOCK_CREW,
+                                   i18n.t("server.crew_running", count=crew_count(state)))
+    if kind == "subagents":
+        return auto_switch.Blocked(auto_switch.BLOCK_CREW,
+                                   i18n.t("server.crew_subagents", count=crew_count(state)))
+    if kind == "unseen":
+        return auto_switch.Blocked(auto_switch.BLOCK_CREW_UNSEEN,
+                                   i18n.t("auto_switch.crew_unseen"))
+    why = state.get("reason") or i18n.t("server.tasks_running")
+    return auto_switch.Blocked(auto_switch.BLOCK_CREW,
+                               i18n.t("server.crew_unreadable", why=why))
+
+
+def crew_count(state):
+    """在跑的任务个数：running 是对话数，subagents 是子代理数。"""
+    if (state.get("kind") or "") == "subagents":
+        n = state.get("subagents")
+    else:
+        n = state.get("running")
+    if isinstance(n, int) and not isinstance(n, bool):
+        return n
+    return len(state.get("sessions") or [])
 
 
 def auto_busy():

@@ -41,11 +41,14 @@ FORCE_LINE = 98
 BLOCK_TERMINAL = "terminal"
 BLOCK_UNSEEN = "unseen"
 BLOCK_CREW = "crew"
+# Kiro Crew 在忙、但看不到有哪些对话：说的是「不知道有没有在跑的」，提醒也不一样
+BLOCK_CREW_UNSEEN = "crew_unseen"
 
 # 强切以后每种原因各接一句提醒
 _ADVICE_KEYS = {BLOCK_TERMINAL: "auto_switch.forced_terminal",
                 BLOCK_UNSEEN: "auto_switch.forced_unseen",
-                BLOCK_CREW: "auto_switch.forced_crew"}
+                BLOCK_CREW: "auto_switch.forced_crew",
+                BLOCK_CREW_UNSEEN: "auto_switch.forced_crew_unseen"}
 
 
 class Blocked(str):
@@ -162,15 +165,19 @@ class AutoSwitch:
         return kind, text
 
     def _why_crew(self):
-        """Kiro Crew 能不能切：返回 (种类, 说明)；能切就是 ("", "")。出错也当忙。"""
+        """Kiro Crew 能不能切：返回 (种类, 说明)；能切就是 ("", "")。出错也当忙。
+
+        种类由检查函数带着（Blocked.kind）：看不到对话时是 BLOCK_CREW_UNSEEN，
+        强切提醒据此接不一样的一句，不拿文字去比。"""
         try:
             got = self.crew()
         except Exception:
             return BLOCK_CREW, i18n.t("auto_switch.crew_check_failed")
         if not got:
             return "", ""
-        return BLOCK_CREW, (got if isinstance(got, str)
-                            else i18n.t("auto_switch.crew_busy_generic"))
+        kind = getattr(got, "kind", BLOCK_CREW) or BLOCK_CREW
+        return kind, (got if isinstance(got, str)
+                      else i18n.t("auto_switch.crew_busy_generic"))
 
     def _blocks(self):
         """现在不能切的全部原因，按终端、Kiro Crew 的顺序；空列表 = 能切。

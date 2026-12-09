@@ -721,7 +721,8 @@ class AutoBusy(unittest.TestCase):
         import server
         self.server = server
         self.terminal = False
-        self.crew = {"busy": False, "reason": "", "sessions": []}
+        self.crew = {"busy": False, "kind": "", "reason": "", "sessions": [],
+                     "running": 0, "chats": 0}
         # 终端的状态用 terminal_state 换成假的：AutoSwitch 和 server.auto_busy 都走它
         for target, name, value in (
                 (auto_switch, "terminal_state",
@@ -741,17 +742,20 @@ class AutoBusy(unittest.TestCase):
         self.assertEqual(self.server.auto_busy(), auto_switch.terminal_busy_msg())
 
     def test_crew_tasks_block(self):
-        self.crew = {"busy": True, "reason": "2 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
+        self.crew = {"busy": True, "kind": "running", "running": 2,
+                     "reason": "2 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
         self.assertEqual(self.server.auto_crew_busy(), "Kiro Crew 有 2 个任务在运行，等跑完再切")
 
     def test_crew_subagents_block(self):
-        self.crew = {"busy": True, "reason": "有 3 个子代理正在运行", "sessions": []}
+        self.crew = {"busy": True, "kind": "subagents", "subagents": 3,
+                     "reason": "有 3 个子代理正在运行", "sessions": []}
         self.assertEqual(self.server.auto_crew_busy(), "Kiro Crew 有 3 个子代理正在运行，等跑完再切")
 
     def test_unreadable_crew_blocks(self):
-        self.crew = {"busy": True, "reason": "读不到运行状态：会话接口返回 500", "sessions": []}
+        self.crew = {"busy": True, "kind": "unreadable",
+                     "reason": "读不到运行状态：会话接口返回 500", "sessions": []}
         self.assertEqual(self.server.auto_crew_busy(),
-                         "读不到 Kiro Crew 的运行状态：会话接口返回 500，先不切")
+                         "读不到 Kiro Crew 的运行状态（读不到运行状态：会话接口返回 500），先不切")
 
     def test_broken_check_blocks(self):
         def boom():
@@ -764,7 +768,8 @@ class AutoBusy(unittest.TestCase):
         self.terminal = True
         self.assertEqual(self.server.auto_busy(), auto_switch.terminal_busy_msg())
         self.terminal = False
-        self.crew = {"busy": True, "reason": "1 个任务在运行", "sessions": []}
+        self.crew = {"busy": True, "kind": "running", "running": 1,
+                     "reason": "1 个任务在运行", "sessions": []}
         self.assertIn("Kiro Crew", self.server.auto_busy())
 
     def test_wired_into_auto_switch_and_stops_a_switch(self):
@@ -783,7 +788,8 @@ class AutoBusy(unittest.TestCase):
             clock=lambda: 1000, today="2026-11-25",
             notifier=lambda t: None)
         settings.save({"auto_switch": True}, root)
-        self.crew = {"busy": True, "reason": "1 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
+        self.crew = {"busy": True, "kind": "running", "running": 1,
+                     "reason": "1 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
         data = auto.check_once()
         self.assertEqual(data["status"], "waiting")
         self.assertIn("Kiro Crew 有 1 个任务在运行", data["detail"])
