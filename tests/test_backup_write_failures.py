@@ -9,6 +9,7 @@ import _support
 from _support import TempCase
 
 import backup_files
+import export_import
 import keychain
 
 
@@ -52,6 +53,45 @@ class TargetEncryptedTests(TempCase):
             ok = backup_files.write_backup_raw(self.store, "acct", "token.hex", b"NEW")
         self.assertFalse(ok)
         self.assertEqual(self.read_bytes(), before)
+
+
+class ImportRefusalTests(TempCase):
+    """导入时写不进去，这个账号不算导入成功；刷新令牌写不进去，两个文件都不变。"""
+
+    def setUp(self):
+        super().setUp()
+        self.store.save_account("acct")
+        self.d = self.store.acct_dir("acct")
+        self.exporter = export_import.ExportImport(self.store)
+
+    def acct_dir(self, name):
+        """导入落到哪个目录（不要求目录先存在）。"""
+        return os.path.join(self.root, name)
+
+    def test_an_account_whose_backup_cannot_be_written_is_not_imported(self):
+        blob = self.exporter.export_bytes("pw-123")
+        import shutil
+        shutil.rmtree(self.root)
+        os.makedirs(self.root)
+        os.chmod(self.root, 0o700)
+        with mock.patch.object(self.store, "write_backup_raw", return_value=False):
+            result = self.exporter.import_bytes(blob, "pw-123")
+        self.assertEqual(result["imported"], [], "写不进去就不算导入成功")
+        self.assertFalse(os.path.exists(os.path.join(self.acct_dir("acct"), "token.hex")))
+
+    def test_replace_login_row_writes_nothing_when_both_targets_refuse(self):
+        with open(os.path.join(self.d, "auth_kv.tsv"), "rb") as handle:
+            before_kv = handle.read()
+        with open(os.path.join(self.d, "token.hex"), "rb") as handle:
+            before_token = handle.read()
+        with mock.patch.object(backup_files, "can_write", return_value=False):
+            ok = self.store.replace_login_row("acct", keychain.SERVICE_TOKEN,
+                                              "TOKEN-IN-DB", "NEW-TOKEN")
+        self.assertFalse(ok)
+        with open(os.path.join(self.d, "auth_kv.tsv"), "rb") as handle:
+            self.assertEqual(handle.read(), before_kv)
+        with open(os.path.join(self.d, "token.hex"), "rb") as handle:
+            self.assertEqual(handle.read(), before_token)
 
 
 if __name__ == "__main__":
