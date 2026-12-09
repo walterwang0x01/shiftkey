@@ -359,6 +359,33 @@ switch (process.argv[2]) {
     assertEnglish(tree, "自检的备份加密三项（英文）");
     break;
   }
+  case "pick": {
+    useEnglishSettings();
+    let tree = await settle();
+    byTestId(tree, "auto-toggle").props.onClick();
+    tree = await settle();
+    assert.ok(byTestId(tree, "pick-mode"), "挑格方式出现");
+    assert.equal(byTestId(tree, "pick-order").props.checked, true, "默认按列表顺序");
+    assert.equal(byTestId(tree, "pick-most").props.checked, false, "默认没选剩余最多");
+    // 点「剩余额度最多的先」：发出 {pick: "most"}，页面改用 most 的说明和顺序行
+    setReply("/settings", Object.assign({}, settings("en", "en"), { pick: "most" }));
+    byTestId(tree, "pick-most").props.onChange();
+    tree = await settle();
+    const sent = posts("/settings").filter((c) => c.body && c.body.pick === "most");
+    assert.ok(sent.length >= 1, "发出了 {pick: most}");
+    let all = textOf(tree);
+    assert.ok(/most credits left/.test(all), "说明用「剩余最多」那段");
+    assert.ok(all.includes("when credits are equal"), "顺序那行换成剩余一样多的说法");
+    assert.equal(byTestId(tree, "pick-most").props.checked, true, "现在选中剩余最多");
+    assertEnglish(tree, "自动切换（剩余最多）");
+    // 切换线不低于强切线：用不同等的那段
+    setReply("/pool", Object.assign({}, replies["/pool"], { threshold: 98, force_line: 98 }));
+    tree = await settle();
+    all = textOf(tree);
+    assert.ok(/without waiting for anything to go idle/.test(all), "切换线 98 时用不等那段");
+    assertEnglish(tree, "自动切换（剩余最多，切换线 98）");
+    break;
+  }
   default:
     throw new Error("unknown case " + process.argv[2]);
 }

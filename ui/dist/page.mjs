@@ -12,6 +12,7 @@ import { CrewConfirm } from "./crew-confirm.mjs";
 import { regionShort, slotWarning, poolReady } from "./format.mjs";
 import { ReminderLines, CurrentCard, NextCard, CrewLine } from "./cards.mjs";
 import { AccountTable } from "./table.mjs";
+import { PickMode } from "./pick.mjs";
 
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
@@ -217,6 +218,8 @@ function Page() {
     const line = (poolView && poolView.threshold) || 95;
     const force = (poolView && poolView.force_line) || line;
     const params = { line: String(line), force: String(force) };
+    const most = !!(cfg && cfg.pick === "most");
+    if (most) return line < force ? t("auto_switch.rule_most", params) : t("auto_switch.rule_direct_most", params);
     return line < force ? t("auto_switch.rule", params) : t("auto_switch.rule_direct", params);
   };
   // 顺序列表：order 里的排前面（按 order 的顺序），其余按池子顺序接在后面；跳过的也显示（勾着）
@@ -368,8 +371,10 @@ function Page() {
         h("div", { className: "kf-fine" }, autoRuleText()),
         h("div", { className: "kf-fine" }, t("p049")),
         h("div", { className: "kf-fine" }, t("auto_switch.force_risk")),
+        h(PickMode, { pick: (cfg && cfg.pick) || "order",
+          onPick: (value) => saveSettings({ pick: value }, t("p013")) }),
         h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
-          t("p052")),
+          (cfg && cfg.pick === "most") ? t("pick.order_note") : t("p052")),
         orderLines.length
           ? h("div", { className: "kf-order-list", "data-testid": "order-list" },
               orderLines.map((row) => h("div", { key: row.key, className: "kf-order-row" },

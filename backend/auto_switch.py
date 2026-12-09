@@ -306,7 +306,8 @@ class AutoSwitch:
                                              cfg["order"], cfg["skip"])
             cur = pool_state.slot_key(*self.state._current())
             nxt = pool_state.next_slot(slots, cur, data["readings"], data["errors"],
-                                       tried=tried, today=today, threshold=threshold)
+                                       tried=tried, today=today, threshold=threshold,
+                                       pick=cfg.get("pick", "order"))
             if nxt is None:
                 text = i18n.t("auto_switch.all_full")
                 self.state._log(data, text)
