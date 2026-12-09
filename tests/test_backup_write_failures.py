@@ -55,6 +55,21 @@ class TargetEncryptedTests(TempCase):
         self.assertEqual(self.read_bytes(), before)
 
 
+class SaveRefusalTests(TempCase):
+    """保存时只要有一个文件写不进去，整个保存就算失败，不能报「已备份」。"""
+
+    def test_a_refused_write_fails_the_whole_save(self):
+        for method in ("_write_hex", "_write_rows"):
+            with mock.patch.object(self.store, method, return_value=False):
+                ok, msg = self.store.save_account("acct")
+            self.assertFalse(ok, method)
+            self.assertIn("没有覆盖", msg, method)
+
+    def test_a_normal_save_still_succeeds(self):
+        ok, msg = self.store.save_account("acct")
+        self.assertTrue(ok, msg)
+
+
 class ImportRefusalTests(TempCase):
     """导入时写不进去，这个账号不算导入成功；刷新令牌写不进去，两个文件都不变。"""
 
