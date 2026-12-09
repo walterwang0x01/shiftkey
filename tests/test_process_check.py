@@ -125,6 +125,36 @@ class AutoSwitchWiringTests(ZhCase):
         self.assertEqual(self.auto.state.store.arn, US)
 
 
+class SplitTests(unittest.TestCase):
+    """程序带空格的路径也要认得出：/Applications/Kiro CLI.app/... 这种。"""
+
+    def chat(self, line):
+        return process_check._is_chat(*process_check._split(line))
+
+    def test_path_with_spaces_counts(self):
+        self.assertTrue(self.chat("4242 /Applications/Kiro CLI.app/Contents/MacOS/kiro-cli chat"))
+
+    def test_the_same_path_with_acp_does_not_count(self):
+        self.assertFalse(self.chat("4242 /Applications/Kiro CLI.app/Contents/MacOS/kiro-cli acp"))
+
+    def test_a_plain_path_without_arguments_counts(self):
+        self.assertTrue(self.chat("4242 /Users/test/.local/bin/kiro-cli"))
+
+    def test_plain_names(self):
+        self.assertTrue(self.chat("4242 kiro-cli chat"))
+        self.assertFalse(self.chat("4242 kiro-cli acp"))
+
+    def test_grep_lookalikes_do_not_count(self):
+        self.assertFalse(self.chat("4242 grep kiro-cli chat"))
+        self.assertFalse(self.chat("4242 /usr/bin/grep -f /Users/test/kiro-cli"))
+
+    def test_counts_still_see_acp_and_terminal_chats(self):
+        out = ("1 /Applications/Kiro CLI.app/Contents/MacOS/kiro-cli acp\n"
+               "2 /Applications/Kiro CLI.app/Contents/MacOS/kiro-cli chat\n")
+        result = process_check.scan(runner=fake_run(0, out))
+        self.assertEqual(process_check.counts(result), (1, 1))
+
+
 class ProcessGuardTests(unittest.TestCase):
     """不传 runner 就调 scan() 的测试要被记成失败，不能真跑 pgrep。"""
 
