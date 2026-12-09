@@ -22,8 +22,29 @@ each Kiro region.
 - Shows the credits left and the overage estimate for each account and region.
 - Sends a reminder when a slot reaches 95%, runs out, or starts overage.
 - A one-click self-check covers the kiro-cli command, the login, the Kiro
-  region, the network, the Kiro Crew gateway, the config directory
-  permissions, expired backups, backup encryption, and the running processes.
+  region, the network, the Kiro Crew gateway, the Kiro Crew chats, the config
+  directory permissions, expired backups, backup encryption, and the running
+  processes.
+
+## Kiro Crew chats
+
+From 1.2.2 ShiftKey asks Kiro Crew to show the chats you opened (`slots:user`):
+the ones you started yourself, and the ones your agents start with
+`session_create`. Chats opened by scheduled tasks and by other apps stay
+invisible. It can read each chat's title and a short summary such as the last
+message, but not the whole transcript. ShiftKey uses them only to tell whether
+a chat is running, and keeps just the counts: a title is shown only in the
+confirmation box for a manual switch, and is not stored, written to logs or
+sent anywhere; Feishu and bell notifications never contain it.
+
+A fresh install (uninstall, then install) is treated as approving this
+permission. When you update in place from the app page, Kiro Crew holds the new
+permission back until you click "Approve new permissions" on ShiftKey's app
+details page. Until it is approved, automatic switching waits until 98% before
+it switches, and every manual switch asks you first.
+
+Switching by hand: when Kiro Crew has chats running, or the chats cannot be
+seen, ShiftKey lists them first and asks whether to switch anyway.
 
 ## Who it is for
 
@@ -57,7 +78,7 @@ to be installed.
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.2
 kirocrew app enable shiftkey
 ```
 
@@ -73,7 +94,7 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.2
 kirocrew app enable shiftkey
 ```
 
@@ -168,8 +189,22 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
   用旧号一会儿；终端里开着的 kiro-cli 聊天要关掉再重新打开。
 - 显示每个账号、每个区域还能用多少额度，以及超额估算。
 - 某一格到 95%、用完或开始超额时提醒你。
-- 一键自检：kiro-cli 命令、登录、Kiro 区域、网络、Kiro Crew 网关、配置目录权限、
-  过期备份、备份加密，以及正在跑的程序。
+- 一键自检：kiro-cli 命令、登录、Kiro 区域、网络、Kiro Crew 网关、Kiro Crew 对话、
+  配置目录权限、过期备份、备份加密，以及正在跑的程序。
+
+## Kiro Crew 对话
+
+1.2.2 起，ShiftKey 申请看你在 Kiro Crew 里开的对话（`slots:user`）：你自己开的，
+还有你的 agent 用 `session_create` 开的。定时任务的标签页、别的 App 开的对话看不到。
+它能读到每个对话的标题和最后一句话这类摘要，读不到整段聊天记录。ShiftKey 只拿它
+判断有没有对话在跑，只存个数；标题只在手动切换的确认框里给你看，不存、不写日志、
+不发出去，飞书和铃铛提醒里也没有。
+
+批准：全新安装（先 uninstall 再 install）时，Kiro Crew 就当你同意了这个权限。在应用页
+原地更新时，Crew 会先扣下这个权限，要你在 ShiftKey 的应用详情页点「批准新权限」。
+没批准时，自动切换会等到 98% 再切，手动切换每次都会先问你。
+
+手动切换时，Crew 要是有对话在跑，或者看不到对话，会先列出来，问你「仍要切换」。
 
 ## 给谁用
 
@@ -198,7 +233,7 @@ Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.2
 kirocrew app enable shiftkey
 ```
 
@@ -212,7 +247,7 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.2.2
 kirocrew app enable shiftkey
 ```
 
