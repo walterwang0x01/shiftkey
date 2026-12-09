@@ -13,6 +13,7 @@ import { regionShort, slotWarning, poolReady } from "./format.mjs";
 import { ReminderLines, CurrentCard, NextCard, CrewLine } from "./cards.mjs";
 import { AccountTable } from "./table.mjs";
 import { PickMode } from "./pick.mjs";
+import { OrderList } from "./order-list.mjs";
 
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
@@ -223,30 +224,9 @@ function Page() {
     return line < force ? t("auto_switch.rule", params) : t("auto_switch.rule_direct", params);
   };
   // 顺序列表：order 里的排前面（按 order 的顺序），其余按池子顺序接在后面；跳过的也显示（勾着）
+  const allSlots = (poolView && poolView.slots) || [];
   const orderKeys = (cfg && cfg.order) || [];
   const skipKeys = (cfg && cfg.skip) || [];
-  const allSlots = (poolView && poolView.slots) || [];
-  const keyOf = (s) => (s.email || "").toLowerCase() + "|" + s.arn;
-  const orderLines = (() => {
-    const known = new Set(allSlots.map(keyOf));
-    const seq = orderKeys.filter((k) => known.has(k))
-      .concat(allSlots.map(keyOf).filter((k) => !orderKeys.includes(k)));
-    return seq.map((key, i) => ({ key, i, skipped: skipKeys.includes(key),
-      slot: allSlots.find((s) => keyOf(s) === key) }));
-  })();
-  const moveOrder = (i, delta) => {
-    const j = i + delta;
-    if (j < 0 || j >= orderLines.length) return;
-    const seq = orderLines.map((row) => row.key);
-    [seq[i], seq[j]] = [seq[j], seq[i]];
-    saveSettings({ order: seq, skip: skipKeys });
-  };
-  const toggleSkip = (key) => {
-    const next = skipKeys.includes(key) ? skipKeys.filter((k) => k !== key)
-      : skipKeys.concat([key]);
-    saveSettings({ order: orderKeys, skip: next });
-  };
-  const resetOrder = () => saveSettings({ order: [], skip: [] }, t("p012"));
   const saveFeishu = () => api("/settings/feishu",
     { webhook: feishuWebhook, secret: feishuSecret }).then((r) => {
       flash(r.msg || t("p014"), !!r.ok);
@@ -375,26 +355,7 @@ function Page() {
           onPick: (value) => saveSettings({ pick: value }, t("p013")) }),
         h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
           (cfg && cfg.pick === "most") ? t("pick.order_note") : t("p052")),
-        orderLines.length
-          ? h("div", { className: "kf-order-list", "data-testid": "order-list" },
-              orderLines.map((row) => h("div", { key: row.key, className: "kf-order-row" },
-                h("span", { className: "kf-order-name" },
-                  (row.slot && row.slot.name) || "—",
-                  h("span", { className: "kf-badge" }, (row.slot && row.slot.region) || "")),
-                h("span", { className: "kf-actions" },
-                  h(Btn, { disabled: row.i === 0, onClick: () => moveOrder(row.i, -1),
-                    "data-testid": "order-up-" + row.i, "aria-label": t("p053") }, "↑"),
-                  h(Btn, { disabled: row.i === orderLines.length - 1,
-                    onClick: () => moveOrder(row.i, 1),
-                    "data-testid": "order-down-" + row.i, "aria-label": t("p054") }, "↓"),
-                  h("label", { className: "kf-order-skip" },
-                    h("input", { type: "checkbox", checked: row.skipped,
-                      onChange: () => toggleSkip(row.key),
-                      "data-testid": "order-skip-" + row.i }),
-                    t("p055"))))))
-          : h("div", { className: "kf-fine" }, t("p056")),
-        h("div", { className: "kf-actions", style: { marginTop: "8px" } },
-          h(Btn, { onClick: resetOrder, "data-testid": "order-reset" }, t("p057"))),
+        h(OrderList, { slots: allSlots, order: orderKeys, skip: skipKeys, save: saveSettings }),
         poolView && poolView.detail
           ? h("div", { className: poolView.status === "error" || poolView.status === "all_full" ? "kf-warn" : "kf-fine",
               "data-testid": "auto-result" }, poolView.detail
