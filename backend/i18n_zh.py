@@ -75,7 +75,6 @@ ZH = {
     # ---- auto_switch：自动切换 ----
     "auto_switch.terminal_busy": "终端里开着 kiro-cli，等它关掉再切",
     "auto_switch.check_in_progress": "自动切换正在检查，请稍等再切",
-    "auto_switch.terminal_state_unreadable": "读不到运行状态，先不切",
     "auto_switch.terminal_busy_generic": "有任务在运行，等它跑完再切",
     "auto_switch.crew_check_failed": "读不到 Kiro Crew 的运行状态：检查过程出错，先不切",
     "auto_switch.crew_busy_generic": "Kiro Crew 有任务在运行，等跑完再切",
