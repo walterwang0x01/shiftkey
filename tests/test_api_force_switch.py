@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import _support
-from _support import ServerCase
+from _support import ServerCase, whoami_text, EU_ARN
 from test_api_regions import FakePicker, item
 from test_auto_switch import FakePicker as PoolPicker
 from test_auto_switch import FakeStore
@@ -41,6 +41,7 @@ class UseForceTests(ServerCase):
     def setUp(self):
         super().setUp()
         self.store.save_account("acct")
+        self.store.save_account("other", whoami_text("other@example.com", EU_ARN))
 
     def patch(self, value):
         patcher = mock.patch.object(server, "RUNNING_CHECK", return_value=value)
@@ -66,9 +67,26 @@ class UseForceTests(ServerCase):
         self.assertEqual(status, 409)
         self.assertEqual(body["sessions"][0]["title"], "标" * 60)
 
-    def test_force_switches_and_logs_the_count_only(self):
+    def test_force_switching_to_the_same_account_skips_the_record(self):
         self.patch(busy())
         status, body = self.post("/api/use", {"name": "acct", "force": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        log = "\n".join(self.log_text())
+        self.assertNotIn(i18n.t("server.forced_manual", count=2), log)
+        self.assertNotIn(i18n.t("server.forced_manual_subagents", count=2), log)
+
+    def test_force_switching_to_another_account_logs_the_record(self):
+        self.patch(busy())
+        status, body = self.post("/api/use", {"name": "other", "force": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        log = "\n".join(self.log_text())
+        self.assertIn(i18n.t("server.forced_manual", count=2), log)
+
+    def test_force_switches_and_logs_the_count_only(self):
+        self.patch(busy())
+        status, body = self.post("/api/use", {"name": "other", "force": True})
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"], body)
         log = "\n".join(self.log_text())
@@ -77,7 +95,7 @@ class UseForceTests(ServerCase):
 
     def test_force_with_subagents_logs_the_subagent_wording(self):
         self.patch(busy(kind="subagents", count=2, titles=[], subagents=2))
-        status, body = self.post("/api/use", {"name": "acct", "force": True})
+        status, body = self.post("/api/use", {"name": "other", "force": True})
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"], body)
         log = "\n".join(self.log_text())
@@ -87,7 +105,7 @@ class UseForceTests(ServerCase):
 
     def test_force_with_running_chats_keeps_the_task_wording(self):
         self.patch(busy())
-        status, body = self.post("/api/use", {"name": "acct", "force": True})
+        status, body = self.post("/api/use", {"name": "other", "force": True})
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"], body)
         log = "\n".join(self.log_text())
