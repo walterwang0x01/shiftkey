@@ -56,10 +56,11 @@ def _default_open(request, timeout):
     return urllib.request.urlopen(request, timeout=timeout)
 
 
-def _result(busy, kind, reason="", sessions=None, running=0, chats=0):
+def _result(busy, kind, reason="", sessions=None, running=0, chats=0, subagents=0):
     """一次运行检查的结果。kind 给程序分种类，判断只看它，不拿文字比。"""
     return {"busy": busy, "kind": kind, "reason": reason,
-            "sessions": sessions or [], "running": running, "chats": chats}
+            "sessions": sessions or [], "running": running, "chats": chats,
+            "subagents": subagents}
 
 
 def _unreadable(reason):
@@ -225,7 +226,7 @@ def check_running(env=None, opener=None, timeout=10, app_name=None):
     if subagents > 0:
         return _result(True, "subagents",
                        i18n.t("running_check.subagents_running", count=subagents),
-                       running=0, chats=len(rows))
+                       running=0, chats=len(rows), subagents=subagents)
     if not rows:
         # 接口回 200 和 []：看不到。可能没批准，也可能一个对话都没开
         return _result(True, "unseen", i18n.t("running_check.unseen"))

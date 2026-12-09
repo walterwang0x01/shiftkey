@@ -112,6 +112,10 @@ EN = {
                                   "terminal, close it and open it again."),
     "auto_switch.forced_crew": ("Tasks that Kiro Crew is running may fail, or may keep using the old "
                                 "account for a while."),
+    "auto_switch.forced_crew_unseen": ("Cannot see the chats in Kiro Crew. If one is running it may "
+                                       "fail, or may keep using the old account for a while."),
+    "auto_switch.crew_unseen": ("Cannot see the chats in Kiro Crew, so it is unknown whether one is "
+                                "running; waiting for now"),
     "auto_switch.sentence_joiner": " ",
     # ---- feishu: Feishu group bot ----
     "feishu.webhook_not_url": "The webhook must be a URL",
@@ -296,12 +300,11 @@ EN = {
     "server.region_notice_2": "and running conversations switch when they send their next message.",
     "server.check_result_bad_shape": "Cannot read the running state: the check result has an unexpected shape",
     "server.tasks_running": "Tasks are running",
-    "server.unreadable_prefix": "Cannot read",
-    "server.unreadable_state": "Cannot read the running state",
-    "server.unreadable_crew_state": "Cannot read Kiro Crew's running state",
-    "server.not_switching_suffix": "; not switching",
-    "server.have_prefix": "",
-    "server.wait_finish_suffix": "; wait for them to finish",
+    "server.crew_running": ("Kiro Crew has {count} tasks running; wait for them to finish before "
+                            "switching"),
+    "server.crew_subagents": ("Kiro Crew has {count} subagents running; wait for them to finish "
+                              "before switching"),
+    "server.crew_unreadable": ("Cannot read Kiro Crew's running state ({why}); not switching"),
     "server.reading_credits": "Reading the credits of this account…",
     "server.this_region": "this region",
     "server.already_this_region": "Already on {label}",
