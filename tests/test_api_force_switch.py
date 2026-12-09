@@ -186,6 +186,13 @@ class ProfileForceTests(ServerCase):
         self.assertEqual(body["kind"], "running")
         self.assertEqual(self.picker.selected, [])
 
+    def test_force_as_a_string_is_ignored(self):
+        self.patch(busy())
+        status, body = self.post("/api/profile", {"arn": item(US)["arn"], "force": "true"})
+        self.assertEqual(status, 409)
+        self.assertTrue(body["busy"])
+        self.assertEqual(self.picker.selected, [])
+
     def test_force_switches_the_region_and_logs(self):
         self.store.save_account("me")
         self.patch(busy())
