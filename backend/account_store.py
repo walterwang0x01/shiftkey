@@ -588,11 +588,16 @@ class AccountStore:
         if key is None and backup_files.has_encrypted_target(self, d):
             return False, i18n.t("account_store.save_needs_key")
 
-        self._write_hex(d, "token.hex", token)
-        self._write_hex(d, "devreg.hex", devreg)
+        # 三个要加密落盘的文件只要有一个没写进去，整个保存就算失败，报同一句话；
+        # 不然页面会说「已备份」，备份里却缺了一块。
+        if not self._write_hex(d, "token.hex", token):
+            return False, i18n.t("account_store.save_needs_key")
+        if not self._write_hex(d, "devreg.hex", devreg):
+            return False, i18n.t("account_store.save_needs_key")
 
         kv, st = self._db_rows()
-        self._write_rows(d, kv, st)
+        if not self._write_rows(d, kv, st):
+            return False, i18n.t("account_store.save_needs_key")
 
         _replace_file(os.path.join(d, "whoami.json"), who.strip())
 
