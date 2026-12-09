@@ -56,16 +56,20 @@ def _default_open(request, timeout):
     return urllib.request.urlopen(request, timeout=timeout)
 
 
-def _result(busy, kind, reason="", sessions=None, running=0, chats=0, subagents=0):
-    """一次运行检查的结果。kind 给程序分种类，判断只看它，不拿文字比。"""
-    return {"busy": busy, "kind": kind, "reason": reason,
+def _result(busy, kind, reason="", sessions=None, running=0, chats=0, subagents=0,
+            why=""):
+    """一次运行检查的结果。kind 给程序分种类，判断只看它，不拿文字比。
+
+    why 是 reason 冒号后面那半句（读不到时才有），给别的出口拼自己的说法用；
+    调用方不要从 reason 里截。"""
+    return {"busy": busy, "kind": kind, "reason": reason, "why": why,
             "sessions": sessions or [], "running": running, "chats": chats,
             "subagents": subagents}
 
 
-def _unreadable(reason):
-    """读不到：一律算忙，kind 是 unreadable，reason 照一直以来的说法。"""
-    return _result(True, "unreadable", reason)
+def _unreadable(reason, why):
+    """读不到：一律算忙，kind 是 unreadable；reason 和 why 用两条键分别出。"""
+    return _result(True, "unreadable", reason, why=why)
 
 
 def _read_body(resp):
@@ -166,12 +170,14 @@ def check_running(env=None, opener=None, timeout=10, app_name=None):
     app = app_name or env.get("KIROCREW_APP_NAME") or DEFAULT_APP_NAME
 
     if not origin or not secret:
-        return _unreadable(i18n.t("running_check.no_gateway"))
+        return _unreadable(i18n.t("running_check.no_gateway"),
+                           i18n.t("running_check.why_no_gateway"))
 
     expected = hmac.new(secret.encode("utf-8"), origin.encode("utf-8"),
                         hashlib.sha256).hexdigest()
     if not proof or not hmac.compare_digest(expected, proof):
-        return _unreadable(i18n.t("running_check.bad_proof"))
+        return _unreadable(i18n.t("running_check.bad_proof"),
+                           i18n.t("running_check.why_bad_proof"))
 
     try:
         token = _exchange_token(origin, app, secret, opener, timeout)
@@ -182,24 +188,30 @@ def check_running(env=None, opener=None, timeout=10, app_name=None):
             status, payload = _get_json(origin, "/api/chat/slots", {"crew": "all"},
                                         token, opener, timeout)
         if status != 200:
-            return _unreadable(i18n.t("running_check.sessions_status", status=status))
+            return _unreadable(i18n.t("running_check.sessions_status", status=status),
+                               i18n.t("running_check.why_sessions_status", status=status))
 
         rows = _rows_of(payload)
         if rows is None:
-            return _unreadable(i18n.t("running_check.sessions_bad_shape"))
+            return _unreadable(i18n.t("running_check.sessions_bad_shape"),
+                               i18n.t("running_check.why_sessions_bad_shape"))
 
         sessions = []
         for index, row in enumerate(rows):
             if not isinstance(row, dict):
-                return _unreadable(i18n.t("running_check.sessions_bad_shape"))
+                return _unreadable(i18n.t("running_check.sessions_bad_shape"),
+                                   i18n.t("running_check.why_sessions_bad_shape"))
             missing = [k for k in REQUIRED_KEYS if k not in row]
             if missing:
-                return _unreadable(i18n.t("running_check.sessions_missing_fields", fields=", ".join(missing)))
+                fields = ", ".join(missing)
+                return _unreadable(i18n.t("running_check.sessions_missing_fields", fields=fields),
+                                   i18n.t("running_check.why_sessions_missing_fields", fields=fields))
             hit = any(_is_truthy(row.get(k)) for k in BOOL_KEYS)
             for key in COUNT_KEYS:
                 n = _count(row.get(key))
                 if n < 0:
-                    return _unreadable(i18n.t("running_check.session_field_not_number", key=key))
+                    return _unreadable(i18n.t("running_check.session_field_not_number", key=key),
+                                       i18n.t("running_check.why_session_field_not_number", key=key))
                 if n > 0:
                     hit = True
             if hit:
@@ -208,16 +220,20 @@ def check_running(env=None, opener=None, timeout=10, app_name=None):
 
         status, payload = _get_json(origin, "/api/status", None, token, opener, timeout)
         if status != 200:
-            return _unreadable(i18n.t("running_check.state_status", status=status))
+            return _unreadable(i18n.t("running_check.state_status", status=status),
+                               i18n.t("running_check.why_state_status", status=status))
         if not isinstance(payload, dict) or "subagents" not in payload:
-            return _unreadable(i18n.t("running_check.state_missing_subagents"))
+            return _unreadable(i18n.t("running_check.state_missing_subagents"),
+                               i18n.t("running_check.why_state_missing_subagents"))
         subagents = _count(payload.get("subagents"))
         if subagents < 0:
-            return _unreadable(i18n.t("running_check.subagents_not_number"))
+            return _unreadable(i18n.t("running_check.subagents_not_number"),
+                               i18n.t("running_check.why_subagents_not_number"))
     except _GatewayError as e:
-        return _unreadable(i18n.t("running_check.gateway_error", why=e))
+        return _unreadable(i18n.t("running_check.gateway_error", why=e), str(e))
     except Exception:
-        return _unreadable(i18n.t("running_check.check_failed"))
+        return _unreadable(i18n.t("running_check.check_failed"),
+                           i18n.t("running_check.why_check_failed"))
 
     if sessions:
         return _result(True, "running",
