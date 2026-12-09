@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+import time
 import unittest
 
 import _support
@@ -66,6 +68,36 @@ class GuardTests(unittest.TestCase):
         self.assertIn("FAILED", output)
         self.assertIn("真的 /usr/bin/security", output)
         self.assertIn("find-generic-password", output)
+
+
+class LateRecordTests(unittest.TestCase):
+    """后台线程在测试结束以后才记到的违禁调用，算在起它的那个测试头上。"""
+
+    def test_a_late_background_record_is_attributed_to_its_test(self):
+        import keychain
+
+        class Late(unittest.TestCase):
+            def test_starts_a_thread_that_records_after_it_returns(self):
+                def work():
+                    time.sleep(0.2)
+                    keychain.read_secret("kirocli:odic:token")
+
+                threading.Thread(target=work, daemon=True).start()
+
+        class Next(unittest.TestCase):
+            def test_unaffected(self):
+                pass
+
+        first = unittest.TestResult()
+        Late("test_starts_a_thread_that_records_after_it_returns").run(first)
+        self.assertFalse(first.wasSuccessful())
+        self.assertEqual(len(first.errors), 1)
+        self.assertIn("真的 /usr/bin/security", first.errors[0][1])
+        # 下一笔不受影响：那一笔记在起它的测试头上，已经随它结束了
+        second = unittest.TestResult()
+        Next("test_unaffected").run(second)
+        self.assertTrue(second.wasSuccessful())
+        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
 
 
 class DataPathGuardTests(_support.TempCase):

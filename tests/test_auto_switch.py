@@ -89,11 +89,21 @@ class Case(unittest.TestCase):
         state = pool_state.PoolState(self.store, "kiro-cli", self.picker, root=self.root,
                                      clock=lambda: 1000, today="2026-11-25",
                                      notifier=self.notes.append)
+        # 等待线程的 60 秒轮询换成可唤醒的等待：测试结束时叫醒它、关掉开关，
+        # 线程立刻收尾，不留一个还在睡的守护线程。
+        self.wake = threading.Event()
+        self.addCleanup(self.stop_waiting)
         self.auto = auto_switch.AutoSwitch(
             state, self.read, terminal=lambda: self.busy,
             crew=lambda: self.crew_busy, clock=lambda: 1000,
-            today="2026-11-25", notifier=self.notes.append)
+            today="2026-11-25", notifier=self.notes.append,
+            idle_sleep=lambda seconds: self.wake.wait(seconds))
         settings.save({"auto_switch": True}, self.root)
+
+    def stop_waiting(self):
+        """让等待线程收尾：先关开关，再叫醒还在睡的那一轮。"""
+        settings.save({"auto_switch": False}, self.root)
+        self.wake.set()
 
     def read(self):
         pct = self.pct.get((self.store.email, self.store.arn), 10.0)
@@ -781,12 +791,20 @@ class AutoBusy(unittest.TestCase):
         state = pool_state.PoolState(store, "kiro-cli", picker, root=root,
                                      clock=lambda: 1000, today="2026-11-25",
                                      notifier=lambda t: None)
+        wake = threading.Event()
+
+        def stop_waiting():
+            """让等待线程收尾：先关开关，再叫醒还在睡的那一轮。"""
+            settings.save({"auto_switch": False}, root)
+            wake.set()
+
+        self.addCleanup(stop_waiting)
         auto = auto_switch.AutoSwitch(
             state, lambda: (True, "", {"used": 960, "limit": 1000, "percentage": 96,
                                        "resets": "2026-12-01", "plan": "", "overage": "disabled"}),
             terminal=lambda: "", crew=self.server.auto_crew_busy,
             clock=lambda: 1000, today="2026-11-25",
-            notifier=lambda t: None)
+            notifier=lambda t: None, idle_sleep=lambda seconds: wake.wait(seconds))
         settings.save({"auto_switch": True}, root)
         self.crew = {"busy": True, "kind": "running", "running": 1,
                      "reason": "1 个任务在运行", "sessions": [{"key": "a", "title": "x"}]}
