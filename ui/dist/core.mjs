@@ -196,6 +196,10 @@ a.kf-btn{text-decoration:none;display:inline-flex;align-items:center;white-space
 .kf-order-name{min-width:0;font-weight:500}
 .kf-order-name .kf-badge{margin-left:8px;font-weight:400}
 .kf-order-skip{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted,#737373);white-space:nowrap}
+.kf-order-handle{cursor:grab;color:var(--text-muted,#737373);font-size:13px;letter-spacing:-2px;user-select:none;flex:none}
+.kf-order-row.dragging{opacity:.45}
+.kf-order-row.drop-above{box-shadow:inset 0 2px 0 var(--accent,#111)}
+.kf-order-row.drop-below{box-shadow:inset 0 -2px 0 var(--accent,#111)}
 .kf-feishu{margin-top:12px;border-top:1px solid var(--border,#e6e6e6);padding-top:10px}
 .kf-feishu .kf-fields{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .kf-feishu .kf-input{height:30px}

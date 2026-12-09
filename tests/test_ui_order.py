@@ -57,6 +57,27 @@ class OrderProbeTests(unittest.TestCase):
     def test_the_english_page_has_no_chinese(self):
         self.probe("english")
 
+    def test_dragging_a_row_down_puts_it_after_the_target(self):
+        self.probe("drag-down")
+
+    def test_dragging_a_row_up_puts_it_before_the_target(self):
+        self.probe("drag-up")
+
+    def test_dropping_a_row_on_itself_saves_nothing(self):
+        self.probe("drag-self")
+
+    def test_drag_end_without_drop_saves_nothing_and_clears_the_drag(self):
+        self.probe("drag-end")
+
+    def test_drag_events_set_move_and_prevent_the_default(self):
+        self.probe("drag-events")
+
+    def test_a_redraw_in_the_middle_of_a_drag_keeps_the_result(self):
+        self.probe("drag-rerender")
+
+    def test_the_english_page_has_no_chinese_while_dragging(self):
+        self.probe("english-drag")
+
 
 if __name__ == "__main__":
     unittest.main()
