@@ -196,6 +196,11 @@ ZH = {
     "dg.processes_ok": "看得到。kiro-cli acp（Kiro Crew 用的）{acp} 个，终端里的 kiro-cli 聊天 {terminal} 个",
     "dg.processes_unseen": "看不到正在跑的程序（{why}）",
     "dg.processes_advice": "自动切换不知道终端里有没有开着 kiro-cli，会等到 {line}% 再切。",
+    "dg.crew_chats_label": "Kiro Crew 对话",
+    "dg.crew_chats_ok": "看得到你开的对话 {chats} 个，在运行的 {running} 个",
+    "dg.crew_chats_unseen": "一个对话都看不到",
+    "dg.crew_chats_unreadable": "读不到 Kiro Crew 的对话（{why}）",
+    "dg.crew_chats_advice": "要是你在 Kiro Crew 里开着对话：打开 ShiftKey 的应用详情页，点「批准新权限」。没批准时，自动切换会等到 {line}% 再切，手动切换每次都会先问你。",
     # ---- account_store：备份 ----
     "account_store.no_region_msg": "当前登录还没选 Kiro 区域。先点「切换区域」选一个，再备份。",
     "account_store.bad_name_with_dot": "账号名只能用字母、数字、点、减号、下划线，不能以点开头，最长40字符",

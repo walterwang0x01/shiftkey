@@ -217,6 +217,13 @@ EN = {
     "dg.processes_unseen": "Cannot see the running processes ({why})",
     "dg.processes_advice": ("Automatic switching cannot tell whether a kiro-cli chat is open in a "
                           "terminal, so it waits until {line}% before switching."),
+    "dg.crew_chats_label": "Kiro Crew chats",
+    "dg.crew_chats_ok": "Can see the {chats} chats you opened, {running} running",
+    "dg.crew_chats_unseen": "Cannot see a single chat",
+    "dg.crew_chats_unreadable": "Cannot read the Kiro Crew chats ({why})",
+    "dg.crew_chats_advice": ("If you have chats open in Kiro Crew: open ShiftKey's app details page "
+                             "and click \"Approve new permissions\". Until it is approved, automatic "
+                             "switching waits until {line}%, and every manual switch asks you first."),
     # ---- account_store: backups ----
     "account_store.no_region_msg": "The current login has no Kiro region yet. Tap \"Switch region\" to pick one, then back up.",
     "account_store.bad_name_with_dot": ("Account names may only use letters, digits, dots, dashes and underscores, "
