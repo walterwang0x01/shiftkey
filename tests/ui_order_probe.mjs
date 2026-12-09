@@ -156,6 +156,19 @@ function assertEnglish(tree, label) {
 }
 
 const posts = (path) => calls.filter((c) => c.method === "POST" && c.path === path);
+const fakeEvent = () => {
+  const log = { prevented: 0, data: {}, effectAllowed: "", dropEffect: "" };
+  const ev = { preventDefault() { log.prevented += 1; },
+    dataTransfer: {
+      setData(kind, value) { log.data[kind] = value; },
+      get effectAllowed() { return log.effectAllowed; },
+      set effectAllowed(value) { log.effectAllowed = value; },
+      get dropEffect() { return log.dropEffect; },
+      set dropEffect(value) { log.dropEffect = value; },
+    } };
+  return { ev, log };
+};
+const rowCls = (tree, i) => cls(byTestId(tree, "order-row-" + i));
 const postsWith = (field) => posts("/settings").filter((c) => c.body && field in c.body);
 const lastOrder = () => { const l = postsWith("order"); return l[l.length - 1]; };
 
@@ -293,6 +306,104 @@ switch (process.argv[2]) {
     setPool({ slots: withCurrent("c"), next: withNext("d") });
     tree = await settle();
     assertEnglish(tree, "自动切换卡片（带现在和下一个）");
+    break;
+  }
+  case "drag-down": {
+    let tree = await openAuto();
+    byTestId(tree, "order-row-0").props.onDragStart(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-2").props.onDragOver(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-2").props.onDrop(fakeEvent().ev);
+    await settle();
+    const sent = postsWith("order");
+    assert.equal(sent.length, 1, "只发一次");
+    assert.deepEqual(sent[0].body.order, [keys[1], keys[2], keys[0], keys[3], keys[4]], "a 拖到 c 后面");
+    assert.deepEqual(sent[0].body.skip, [], "skip 照原样带上");
+    break;
+  }
+  case "drag-up": {
+    let tree = await openAuto({ skip: [keys[3]] });
+    byTestId(tree, "order-row-4").props.onDragStart(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-1").props.onDragOver(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-1").props.onDrop(fakeEvent().ev);
+    await settle();
+    const sent = postsWith("order");
+    assert.equal(sent.length, 1, "只发一次");
+    assert.deepEqual(sent[0].body.order, [keys[0], keys[4], keys[1], keys[2], keys[3]], "e 拖到 b 前面");
+    assert.deepEqual(sent[0].body.skip, [keys[3]], "skip 照原样带上");
+    break;
+  }
+  case "drag-self": {
+    let tree = await openAuto();
+    byTestId(tree, "order-row-1").props.onDragStart(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-1").props.onDragOver(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-1").props.onDrop(fakeEvent().ev);
+    await settle();
+    assert.equal(postsWith("order").length, 0, "松在自己那一行上什么都不发");
+    break;
+  }
+  case "drag-end": {
+    let tree = await openAuto();
+    byTestId(tree, "order-row-0").props.onDragStart(fakeEvent().ev);
+    tree = await settle();
+    assert.ok(rowCls(tree, 0).includes("dragging"), "拖着的行变淡");
+    byTestId(tree, "order-row-0").props.onDragEnd(fakeEvent().ev);
+    tree = await settle();
+    assert.equal(postsWith("order").length, 0, "没放下就什么都不发");
+    assert.ok(!rowCls(tree, 0).includes("dragging"), "拖动的样子清掉了");
+    break;
+  }
+  case "drag-events": {
+    let tree = await openAuto();
+    const start = fakeEvent();
+    byTestId(tree, "order-row-0").props.onDragStart(start.ev);
+    assert.equal(start.log.effectAllowed, "move", "effectAllowed 是 move");
+    assert.equal(start.log.data["text/plain"], keys[0], "按 text/plain 记下了键");
+    tree = await settle();
+    const over = fakeEvent();
+    byTestId(tree, "order-row-2").props.onDragOver(over.ev);
+    assert.ok(over.log.prevented >= 1, "dragOver 调了 preventDefault");
+    assert.equal(over.log.dropEffect, "move", "dropEffect 是 move");
+    tree = await settle();
+    assert.ok(rowCls(tree, 2).includes("drop-below"), "往下拖，线画在下边");
+    assert.ok(rowCls(tree, 0).includes("dragging"), "拖着的行带 dragging");
+    const lined = find(tree, (n) => cls(n).split(" ").includes("kf-order-row")
+      && /drop-(above|below)/.test(cls(n)));
+    assert.equal(lined.length, 1, "只有停的那一行画线");
+    const up = fakeEvent();
+    byTestId(tree, "order-row-4").props.onDragStart(up.ev);
+    tree = await settle();
+    byTestId(tree, "order-row-2").props.onDragOver(fakeEvent().ev);
+    tree = await settle();
+    assert.ok(rowCls(tree, 2).includes("drop-above"), "往上拖，线画在上边");
+    break;
+  }
+  case "drag-rerender": {
+    let tree = await openAuto();
+    byTestId(tree, "order-row-0").props.onDragStart(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-2").props.onDragOver(fakeEvent().ev);
+    tree = await settle(10);   // 拖到一半列表重画
+    assert.deepEqual(rowNames(tree), names, "还是那五行");
+    byTestId(tree, "order-row-2").props.onDrop(fakeEvent().ev);
+    await settle();
+    const sent = postsWith("order");
+    assert.equal(sent.length, 1, "只发一次");
+    assert.deepEqual(sent[0].body.order, [keys[1], keys[2], keys[0], keys[3], keys[4]], "重画以后结果照样对");
+    break;
+  }
+  case "english-drag": {
+    let tree = await openAuto({ language: "en", ui_lang: "en" });
+    byTestId(tree, "order-row-0").props.onDragStart(fakeEvent().ev);
+    tree = await settle();
+    byTestId(tree, "order-row-2").props.onDragOver(fakeEvent().ev);
+    tree = await settle();
+    assertEnglish(tree, "拖动中的自动切换卡片");
     break;
   }
   default:

@@ -370,4 +370,5 @@ export const EN = {
   "format.forecast_line": "Forecast (estimate, at the last {hours}-hour pace) about {time} to {line}% ({remaining} left)",
   "order_list.now": "Now",
   "order_list.ring_hint": "It looks from the row below \"Now\" down to the last row, then wraps to the top.",
+  "order_list.drag_hint": "Drag a row to a new place, or use \u2191 \u2193.",
 };
