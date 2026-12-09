@@ -368,4 +368,6 @@ export const EN = {
   "cards.ask_suffix": "; it will ask you before switching",
   "cards.unseen_line": "Cannot see the chats in Kiro Crew",
   "format.forecast_line": "Forecast (estimate, at the last {hours}-hour pace) about {time} to {line}% ({remaining} left)",
+  "order_list.now": "Now",
+  "order_list.ring_hint": "It looks from the row below \"Now\" down to the last row, then wraps to the top.",
 };

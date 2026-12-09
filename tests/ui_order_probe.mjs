@@ -76,6 +76,9 @@ globalThis.fetch = (url, opt) => {
 const setReply = (path, value) => { replies = Object.assign({}, replies, { [path]: value }); };
 const setSettings = (patch) => { setReply("/settings", Object.assign({}, replies["/settings"], patch)); };
 const setPool = (patch) => { setReply("/pool", Object.assign({}, replies["/pool"], patch)); };
+const slotNamed = (name) => slots.find((s) => s.name === name);
+const withCurrent = (name) => slots.map((s) => Object.assign({}, s, { current: s.name === name }));
+const withNext = (name) => (name ? Object.assign({}, slotNamed(name)) : null);
 
 const { Page } = await import(new URL("../ui/dist/page.mjs", import.meta.url));
 
@@ -234,6 +237,62 @@ switch (process.argv[2]) {
     const tree = await openAuto();
     assert.equal(byTestId(tree, "order-list"), undefined, "没有格就不画列表");
     assert.ok(textOf(tree).includes("还没有能用的格"), "显示 p056");
+    break;
+  }
+  case "marks": {
+    setPool({ slots: withCurrent("c"), next: withNext("d") });
+    const tree = await openAuto();
+    const rows = find(tree, (n) => cls(n).split(" ").includes("kf-order-row"));
+    assert.equal(rows.length, 5, "五行都在");
+    const has = (row, id) => find(row, (n) => n.props && n.props["data-testid"] === id).length;
+    const curs = rows.map((r, i) => (cls(r).split(" ").includes("cur") ? i : -1)).filter((i) => i >= 0);
+    assert.deepEqual(curs, [2], "只有 c 那一行带 cur");
+    const nows = rows.map((r, i) => (has(r, "order-now") ? i : -1)).filter((i) => i >= 0);
+    assert.deepEqual(nows, [2], "只有 c 那一行有「现在」");
+    assert.equal(textOf(find(rows[2], (n) => n.props && n.props["data-testid"] === "order-now")[0]), "现在");
+    const nexts = rows.map((r, i) => (has(r, "order-next") ? i : -1)).filter((i) => i >= 0);
+    assert.deepEqual(nexts, [3], "只有 d 那一行有「下一个」");
+    assert.equal(textOf(find(rows[3], (n) => n.props && n.props["data-testid"] === "order-next")[0]), "下一个");
+    break;
+  }
+  case "marks-no-next": {
+    setPool({ slots: withCurrent("c"), next: null });
+    const tree = await openAuto();
+    assert.equal(allTestId(tree, "order-next").length, 0, "没有 next 就不加标记");
+    assert.equal(allTestId(tree, "order-now").length, 1, "「现在」还在");
+    break;
+  }
+  case "marks-no-current": {
+    setPool({ slots: withCurrent(""), next: withNext("d") });
+    const tree = await openAuto();
+    assert.equal(allTestId(tree, "order-now").length, 0, "当前格不在列表里就没有「现在」");
+    const rows = find(tree, (n) => cls(n).split(" ").includes("kf-order-row"));
+    assert.equal(rows.filter((r) => cls(r).split(" ").includes("cur")).length, 0, "也没有 cur");
+    assert.equal(allTestId(tree, "order-next").length, 1, "「下一个」还在");
+    break;
+  }
+  case "hint-order": {
+    let tree = await openAuto({ pick: "order" });
+    assert.ok(byTestId(tree, "order-ring-hint"), "pick 是 order 时有说明");
+    assert.ok(textOf(byTestId(tree, "order-ring-hint")).includes("下面那一行"));
+    const saved = replies["/settings"];
+    delete saved.pick;
+    setReply("/settings", Object.assign({}, saved));
+    tree = await settle();
+    assert.ok(byTestId(tree, "order-ring-hint"), "没存 pick 时也有说明");
+    break;
+  }
+  case "hint-most": {
+    const tree = await openAuto({ pick: "most" });
+    assert.equal(byTestId(tree, "order-ring-hint"), undefined, "pick 是 most 时不显示说明");
+    break;
+  }
+  case "english": {
+    let tree = await openAuto({ language: "en", ui_lang: "en", pick: "order" });
+    assertEnglish(tree, "自动切换卡片");
+    setPool({ slots: withCurrent("c"), next: withNext("d") });
+    tree = await settle();
+    assertEnglish(tree, "自动切换卡片（带现在和下一个）");
     break;
   }
   default:

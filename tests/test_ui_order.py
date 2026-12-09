@@ -39,6 +39,24 @@ class OrderProbeTests(unittest.TestCase):
     def test_no_slots_shows_the_empty_line(self):
         self.probe("empty")
 
+    def test_the_current_row_is_marked_and_so_is_the_next_slot(self):
+        self.probe("marks")
+
+    def test_no_next_slot_means_no_next_badge(self):
+        self.probe("marks-no-next")
+
+    def test_no_current_slot_means_no_now_badge(self):
+        self.probe("marks-no-current")
+
+    def test_the_ring_hint_shows_in_list_order(self):
+        self.probe("hint-order")
+
+    def test_the_ring_hint_hides_when_picking_the_most_credits(self):
+        self.probe("hint-most")
+
+    def test_the_english_page_has_no_chinese(self):
+        self.probe("english")
+
 
 if __name__ == "__main__":
     unittest.main()

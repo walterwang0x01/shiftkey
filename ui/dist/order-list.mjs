@@ -14,8 +14,10 @@ function orderRows(slots, order, skip) {
     slot: slots.find((s) => slotKey(s) === key) }));
 }
 
-function OrderList({ slots, order, skip, save }) {
+function OrderList({ slots, order, skip, pick, next, save }) {
   const rows = orderRows(slots, order, skip);
+  const currentKey = (slots.filter((s) => s.current).map(slotKey)[0]) || "";
+  const nextKey = next ? slotKey(next) : "";
   const seq = rows.map((row) => row.key);
   const move = (i, delta) => {
     const j = i + delta;
@@ -30,10 +32,17 @@ function OrderList({ slots, order, skip, save }) {
   return h("div", null,
     rows.length
       ? h("div", { className: "kf-order-list", "data-testid": "order-list" },
-          rows.map((row) => h("div", { key: row.key, className: "kf-order-row" },
+          rows.map((row) => h("div", { key: row.key,
+            className: "kf-order-row" + (row.key === currentKey ? " cur" : "") },
             h("span", { className: "kf-order-name" },
               (row.slot && row.slot.name) || "—",
-              h("span", { className: "kf-badge" }, (row.slot && row.slot.region) || "")),
+              h("span", { className: "kf-badge" }, (row.slot && row.slot.region) || ""),
+              row.key === currentKey
+                ? h("span", { className: "kf-badge", "data-testid": "order-now" }, t("order_list.now"))
+                : null,
+              row.key === nextKey
+                ? h("span", { className: "kf-badge", "data-testid": "order-next" }, t("c088"))
+                : null),
             h("span", { className: "kf-actions" },
               h(Btn, { disabled: row.i === 0, onClick: () => move(row.i, -1),
                 "data-testid": "order-up-" + row.i, "aria-label": t("p053") }, "↑"),
@@ -46,6 +55,9 @@ function OrderList({ slots, order, skip, save }) {
                   "data-testid": "order-skip-" + row.i }),
                 t("p055"))))))
       : h("div", { className: "kf-fine" }, t("p056")),
+    (pick === "order" || !pick)
+      ? h("div", { className: "kf-fine", "data-testid": "order-ring-hint" }, t("order_list.ring_hint"))
+      : null,
     h("div", { className: "kf-actions", style: { marginTop: "8px" } },
       h(Btn, { onClick: reset, "data-testid": "order-reset" }, t("p057"))));
 }

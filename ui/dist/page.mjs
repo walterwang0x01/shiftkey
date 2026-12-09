@@ -355,7 +355,9 @@ function Page() {
           onPick: (value) => saveSettings({ pick: value }, t("p013")) }),
         h("div", { className: "kf-fine", style: { marginTop: "12px", fontWeight: "500" } },
           (cfg && cfg.pick === "most") ? t("pick.order_note") : t("p052")),
-        h(OrderList, { slots: allSlots, order: orderKeys, skip: skipKeys, save: saveSettings }),
+        h(OrderList, { slots: allSlots, order: orderKeys, skip: skipKeys,
+          pick: (cfg && cfg.pick) || "order", next: poolView && poolView.next,
+          save: saveSettings }),
         poolView && poolView.detail
           ? h("div", { className: poolView.status === "error" || poolView.status === "all_full" ? "kf-warn" : "kf-fine",
               "data-testid": "auto-result" }, poolView.detail
