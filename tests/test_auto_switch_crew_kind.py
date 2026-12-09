@@ -64,8 +64,9 @@ class KindTextTests(ZhCase):
 
     def test_unreadable_wraps_the_reason(self):
         text = self.text_for(state(busy=True, kind="unreadable",
-                                   reason="读不到运行状态：会话接口返回 500"))
-        self.assertEqual(text, "读不到 Kiro Crew 的运行状态（读不到运行状态：会话接口返回 500），先不切")
+                                   reason="读不到运行状态：会话接口返回 500",
+                                   why="会话接口返回 500"))
+        self.assertEqual(text, "读不到 Kiro Crew 的运行状态：会话接口返回 500，先不切")
 
     def test_an_idle_crew_returns_empty(self):
         self.assertEqual(self.text_for(state()), "")

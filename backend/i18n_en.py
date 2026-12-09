@@ -310,7 +310,8 @@ EN = {
                             "switching"),
     "server.crew_subagents": ("Kiro Crew has {count} subagents running; wait for them to finish "
                               "before switching"),
-    "server.crew_unreadable": ("Cannot read Kiro Crew's running state ({why}); not switching"),
+    "server.crew_unreadable": ("Cannot read Kiro Crew's running state: {why}; not switching"),
+    "server.why_check_result_bad_shape": "the check result has an unexpected shape",
     "server.forced_manual": ("Switched anyway by hand while Kiro Crew had {count} tasks running"),
     "server.forced_manual_unseen": ("Switched anyway by hand; the chats in Kiro Crew were not visible"),
     "server.forced_manual_unreadable": ("Switched anyway by hand; Kiro Crew's running state was unreadable"),
@@ -355,6 +356,16 @@ EN = {
     "running_check.subagents_running": "{count} subagents are running",
     "running_check.unseen": ("Cannot see any chat in Kiro Crew (the permission to see the chats "
                              "you opened is not approved, or no chat is open right now)"),
+    "running_check.why_no_gateway": "no gateway address or app secret",
+    "running_check.why_bad_proof": "gateway address verification failed",
+    "running_check.why_sessions_status": "the sessions endpoint returned {status}",
+    "running_check.why_sessions_bad_shape": "the sessions endpoint returned an unknown shape",
+    "running_check.why_sessions_missing_fields": "session data is missing fields {fields}",
+    "running_check.why_session_field_not_number": "session field {key} is not a number",
+    "running_check.why_state_status": "the state endpoint returned {status}",
+    "running_check.why_state_missing_subagents": "the state endpoint has no subagents field",
+    "running_check.why_subagents_not_number": "subagents is not a number",
+    "running_check.why_check_failed": "checking failed",
     # ---- profile_picker: picking a region ----
     "profile_picker.no_profiles": "This account has no Kiro subscription and no regions to choose",
     "profile_picker.not_logged_in": "Not signed in right now",

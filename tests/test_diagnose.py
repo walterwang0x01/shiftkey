@@ -469,7 +469,9 @@ class CrewChatTests(Case):
         self.assertIn("98%", item["advice"])
 
     def test_unreadable_is_a_problem_with_the_reason(self):
-        item = self.item({"busy": True, "kind": "unreadable", "reason": "读不到运行状态：会话接口返回 500"})
+        item = self.item({"busy": True, "kind": "unreadable",
+                          "reason": "读不到运行状态：会话接口返回 500",
+                          "why": "会话接口返回 500"})
         self.assertEqual(item["status"], "problem")
         self.assertIn("500", item["detail"])
         self.assertIn("批准新权限", item["advice"])

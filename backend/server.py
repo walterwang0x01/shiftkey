@@ -192,10 +192,12 @@ def running_state():
         state = RUNNING_CHECK()
     except Exception:
         return {"busy": True, "kind": "unreadable",
-                "reason": i18n.t("running_check.check_failed"), "sessions": []}
+                "reason": i18n.t("running_check.check_failed"),
+                "why": i18n.t("running_check.why_check_failed"), "sessions": []}
     if not isinstance(state, dict) or "busy" not in state:
         return {"busy": True, "kind": "unreadable",
-                "reason": i18n.t("server.check_result_bad_shape"), "sessions": []}
+                "reason": i18n.t("server.check_result_bad_shape"),
+                "why": i18n.t("server.why_check_result_bad_shape"), "sessions": []}
     return state
 
 
@@ -265,7 +267,7 @@ def auto_crew_busy():
     if kind == "unseen":
         return auto_switch.Blocked(auto_switch.BLOCK_CREW_UNSEEN,
                                    i18n.t("auto_switch.crew_unseen"))
-    why = state.get("reason") or i18n.t("server.tasks_running")
+    why = state.get("why") or i18n.t("running_check.why_check_failed")
     return auto_switch.Blocked(auto_switch.BLOCK_CREW,
                                i18n.t("server.crew_unreadable", why=why))
 

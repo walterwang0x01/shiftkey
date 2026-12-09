@@ -763,9 +763,10 @@ class AutoBusy(unittest.TestCase):
 
     def test_unreadable_crew_blocks(self):
         self.crew = {"busy": True, "kind": "unreadable",
-                     "reason": "读不到运行状态：会话接口返回 500", "sessions": []}
+                     "reason": "读不到运行状态：会话接口返回 500",
+                     "why": "会话接口返回 500", "sessions": []}
         self.assertEqual(self.server.auto_crew_busy(),
-                         "读不到 Kiro Crew 的运行状态（读不到运行状态：会话接口返回 500），先不切")
+                         "读不到 Kiro Crew 的运行状态：会话接口返回 500，先不切")
 
     def test_broken_check_blocks(self):
         def boom():

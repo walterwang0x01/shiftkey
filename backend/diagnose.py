@@ -347,16 +347,18 @@ def check_crew_chats(checker=None):
         state = check()
     except Exception:
         state = {"busy": True, "kind": "unreadable",
-                 "reason": i18n.t("running_check.check_failed")}
+                 "reason": i18n.t("running_check.check_failed"),
+                 "why": i18n.t("running_check.why_check_failed")}
     if not isinstance(state, dict):
-        state = {"kind": "unreadable", "reason": i18n.t("running_check.check_failed")}
+        state = {"kind": "unreadable", "reason": i18n.t("running_check.check_failed"),
+                 "why": i18n.t("running_check.why_check_failed")}
     kind = state.get("kind") or ""
     advice = i18n.t("dg.crew_chats_advice", line=auto_switch.FORCE_LINE)
     if kind == "unseen":
         return _item("crew_chats", i18n.t("dg.crew_chats_label"), "unstable",
                      i18n.t("dg.crew_chats_unseen"), advice)
     if kind == "unreadable":
-        why = state.get("reason") or i18n.t("running_check.check_failed")
+        why = state.get("why") or i18n.t("running_check.why_check_failed")
         return _item("crew_chats", i18n.t("dg.crew_chats_label"), "problem",
                      i18n.t("dg.crew_chats_unreadable", why=why), advice)
     chats = state.get("chats") if isinstance(state.get("chats"), int) else 0
