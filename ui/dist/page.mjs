@@ -8,6 +8,7 @@ import {
   RegionModal, ExportModal, UsageExportModal, ImportModal, TextModal, ConfirmModal,
 } from "./modals.mjs";
 import { DiagnoseModal } from "./diagnose.mjs";
+import { CrewConfirm } from "./crew-confirm.mjs";
 import { regionShort, slotWarning, poolReady } from "./format.mjs";
 import { ReminderLines, CurrentCard, NextCard, CrewLine } from "./cards.mjs";
 import { AccountTable } from "./table.mjs";
@@ -33,6 +34,7 @@ function Page() {
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [filter, setFilter] = useState("all");
+  const [working, setWorking] = useState(false);   // 一次切换正在进行：只有这时按钮才变灰
   const [langTick, setLangTick] = useState(0);   // 只用来在 lang 变化时触发重渲染
   const toastTimer = useRef(null);
 
@@ -111,7 +113,8 @@ function Page() {
   const accounts = data.accounts || [];
   const slots = (poolView && poolView.slots) || [];
   const currentSlot = slots.find((s) => s.current) || null;
-  const busy = !!running.busy;
+  // 切换按钮不再因为 Crew 在忙变灰：忙也先问一句「仍要切换」。只有正在切时才灰。
+  const switching = working;
   const last = data.last_switch || {};
   const drift = data.switch_state === "drift";
   const verified = data.switch_state === "ok";
@@ -142,12 +145,29 @@ function Page() {
       text: t("xp01", { name: slot.name, region: regionShort(slot) })
         + (warning ? warning + t("p102") : ""), confirmNotice: data.confirm_notice || "" });
   };
+  // 切换请求：409 带 kind 时先弹确认框，问过再带 force 发一次
+  const askCrew = (path, payload, reply) => setModal({ type: "crew", path, payload, reply });
+  const sendSwitch = (path, payload) => {
+    setWorking(true);
+    return api(path, payload).then((r) => {
+      setWorking(false);
+      if (!r.ok && r.busy && r.kind) askCrew(path, payload, r);
+      else handleSwitchReply(r);
+      return r;
+    });
+  };
   const confirmSwitch = () => {
     const target = modal && modal.target;
     if (!target) return;
     setModal(null);
     const payload = target.same ? { arn: target.arn } : { name: target.name, arn: target.arn };
-    api(target.same ? "/profile" : "/use-slot", payload).then(handleSwitchReply);
+    sendSwitch(target.same ? "/profile" : "/use-slot", payload);
+  };
+  const forceSwitch = () => {
+    const asked = modal;
+    if (!asked) return;
+    setModal(null);
+    sendSwitch(asked.path, Object.assign({}, asked.payload, { force: true }));
   };
 
   const openRegions = () => { setMenu(null); setModal({ type: "region" }); };
@@ -314,11 +334,11 @@ function Page() {
       h("div", { className: "kf-cards kf-overview" },
         h(CurrentCard, { data, credits, currentSlot, crew: crewSameSlot ? crew : null }),
         h(NextCard, { next: poolView && poolView.next, enabled: !!(poolView && poolView.enabled),
-          threshold: poolView && poolView.threshold, busy, onSwitch: requestSwitch })),
+          threshold: poolView && poolView.threshold, busy: switching, onSwitch: requestSwitch })),
       crewSameSlot ? null : h(CrewLine, { crew }),
       menu ? h("div", { style: { position: "fixed", inset: 0, zIndex: 25 },
         onClick: () => setMenu(null) }) : null,
-      h(AccountTable, { accounts, listed, slots, busy, onSwitch: requestSwitch,
+      h(AccountTable, { accounts, listed, slots, busy: switching, onSwitch: requestSwitch,
         menu, setMenu, onAction, filter, setFilter,
         poolView, today, poolBusy, onRefresh: refreshPool }),
       h("div", { className: "kf-toolbar", "data-testid": "tools" },
@@ -429,8 +449,8 @@ function Page() {
           mode: modal.mode || "add", name: modal.name || "",
           onClose: () => setModal(null), onChanged: refresh, onToast: flash }) : null,
     modal && modal.type === "region"
-      ? h(RegionModal, { busy, busyLabel: running.reason || t("p069"),
-          onClose: () => setModal(null), onChanged: refresh, onToast: flash }) : null,
+      ? h(RegionModal, { onClose: () => setModal(null), onChanged: refresh, onToast: flash,
+          onBlocked: askCrew }) : null,
     modal && modal.type === "export" ? h(ExportModal, { onClose: () => setModal(null) }) : null,
     modal && modal.type === "usage-export" ? h(UsageExportModal, { onClose: () => setModal(null) }) : null,
     modal && modal.type === "import"
@@ -446,7 +466,10 @@ function Page() {
     modal && modal.type === "switch"
       ? h(ConfirmModal, { title: t("p074"), text: modal.text, notice: modal.confirmNotice,
           confirm: t("p075"), onClose: () => setModal(null), onConfirm: confirmSwitch }) : null,
-    modal && modal.type === "diagnose" ? h(DiagnoseModal, { onClose: () => setModal(null) }) : null);
+    modal && modal.type === "diagnose" ? h(DiagnoseModal, { onClose: () => setModal(null) }) : null,
+    modal && modal.type === "crew"
+      ? h(CrewConfirm, { reply: modal.reply, onCancel: () => setModal(null),
+          onForce: forceSwitch }) : null);
 }
 
 export { Page };

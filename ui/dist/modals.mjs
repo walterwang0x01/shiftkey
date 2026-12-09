@@ -42,12 +42,12 @@ function RegionModal(props) {
     api("/profile", { arn: p.arn }).then((r) => {
       setWorking("");
       if (r.ok) { props.onToast(r.notice || r.msg || t("md206"), true); props.onClose(); props.onChanged(); }
-      else if (r.busy) setErr((r.reason || t("md207")) + ((r.sessions || []).length ? t("p100") + r.sessions.map((s) => s.title).join(t("p101")) : ""));
+      else if (r.busy && r.kind) props.onBlocked("/profile", { arn: p.arn }, r);
+      else if (r.busy) setErr(r.reason || r.msg || t("md207"));
       else setErr(r.msg || t("md208"));
     });
   };
 
-  const busy = !!props.busy;
   const close = () => { if (!working) props.onClose(); };
   let body;
   if (list === null) {
@@ -62,16 +62,15 @@ function RegionModal(props) {
         regionCredit(p)),
       p.active
         ? h("span", { className: "kf-cur" }, h("span", { className: "kf-dot on" }), t("md211"))
-        : h(Btn, { disabled: busy || !!working, onClick: () => pick(p) }, working === p.arn ? t("md212") : t("md213")))));
+        : h(Btn, { disabled: !!working, onClick: () => pick(p),
+            "data-testid": "region-switch" }, working === p.arn ? t("md212") : t("md213")))));
   }
 
   return h(Modal, { onClose: close },
     h("h3", null, t("md214")),
     h("p", null, t("md215")),
     body,
-    busy ? h("div", { className: "kf-warn", style: { marginTop: "12px" } },
-      (props.busyLabel || t("md207")) + t("xm04")) : null,
-    h("div", { className: "kf-warn", style: { marginTop: busy ? "0" : "12px" } }, CRON_NOTICE),
+    h("div", { className: "kf-warn", style: { marginTop: "12px" } }, CRON_NOTICE),
     err ? h("div", { className: "kf-err" }, err) : null,
     h("div", { className: "kf-rowend" }, h(Btn, { disabled: !!working, onClick: close }, t("md216"))));
 }

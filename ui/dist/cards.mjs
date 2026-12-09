@@ -46,12 +46,16 @@ function ReminderLines(props) {
   }
 
   if (running.busy) {
-    const count = (running.sessions || []).length;
-    const reason = count ? t("xc09", { count }) : (running.reason || t("xc10"));
-    // 「先不能切」只看后台给的 busy 原因：页面刚打开时的「检查中」是初始值自己填的
-    // （checking 标记），不能拿翻译文字做判断——切了语言以后旧 reason 和新 t() 对不上
+    // 说法按后台给的 kind 出，不拿翻译后的文字比；个数用 running.running。
+    // 页面刚打开时的「检查中」是初始值自己填的（checking 标记），不接后半句。
+    const kind = running.kind || "";
+    const count = Number(running.running || 0) || (running.sessions || []).length;
+    let text;
+    if (kind === "unseen") text = t("cards.unseen_line");
+    else if (kind === "running") text = t("xc09", { count });
+    else text = running.reason || t("xc10");
     items.push(h("div", { key: "busy", className: "kf-reminder warn", "data-testid": "running-reminder" },
-      reason + (running.checking ? "" : t("c078"))));
+      text + (running.checking ? "" : t("cards.ask_suffix"))));
   }
   if (drift) {
     items.push(h("div", { key: "drift", className: "kf-reminder bad", "data-testid": "drift-reminder" },

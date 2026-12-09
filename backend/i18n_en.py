@@ -305,6 +305,9 @@ EN = {
     "server.crew_subagents": ("Kiro Crew has {count} subagents running; wait for them to finish "
                               "before switching"),
     "server.crew_unreadable": ("Cannot read Kiro Crew's running state ({why}); not switching"),
+    "server.forced_manual": ("Switched anyway by hand while Kiro Crew had {count} tasks running"),
+    "server.forced_manual_unseen": ("Switched anyway by hand; the chats in Kiro Crew were not visible"),
+    "server.forced_manual_unreadable": ("Switched anyway by hand; Kiro Crew's running state was unreadable"),
     "server.reading_credits": "Reading the credits of this account…",
     "server.this_region": "this region",
     "server.already_this_region": "Already on {label}",
