@@ -32,6 +32,9 @@
     ]
   },
   "permissions": {
+    "events": [
+      "slots:user"
+    ],
     "api": [
       "/apps/shiftkey/api",
       "/api/chat/slots",

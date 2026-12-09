@@ -341,6 +341,8 @@ EN = {
     "running_check.check_failed": "Cannot read the running state: checking failed",
     "running_check.busy_sessions": "{count} task(s) running",
     "running_check.subagents_running": "{count} subagents are running",
+    "running_check.unseen": ("Cannot see any chat in Kiro Crew (the permission to see the chats "
+                             "you opened is not approved, or no chat is open right now)"),
     # ---- profile_picker: picking a region ----
     "profile_picker.no_profiles": "This account has no Kiro subscription and no regions to choose",
     "profile_picker.not_logged_in": "Not signed in right now",

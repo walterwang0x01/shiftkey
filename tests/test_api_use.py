@@ -79,7 +79,9 @@ class RunningEndpointTests(ServerCase):
         import json
         body = json.loads(raw)
         self.assertTrue(body["busy"])
-        self.assertEqual(len(body["sessions"]), 2)
+        # 1.2.2 起 /api/running 只回个数，不回标题（sessions 不给页面）
+        self.assertNotIn("sessions", body)
+        self.assertEqual(body["running"], 2)
 
     def test_list_carries_fixed_notice(self):
         import json

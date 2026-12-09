@@ -191,10 +191,23 @@ def running_state():
     try:
         state = RUNNING_CHECK()
     except Exception:
-        return {"busy": True, "reason": i18n.t("running_check.check_failed"), "sessions": []}
+        return {"busy": True, "kind": "unreadable",
+                "reason": i18n.t("running_check.check_failed"), "sessions": []}
     if not isinstance(state, dict) or "busy" not in state:
-        return {"busy": True, "reason": i18n.t("server.check_result_bad_shape"), "sessions": []}
+        return {"busy": True, "kind": "unreadable",
+                "reason": i18n.t("server.check_result_bad_shape"), "sessions": []}
     return state
+
+
+def running_view():
+    """GET /api/running：只回个数和种类，不回标题（sessions 里的 title 不给页面）。"""
+    state = running_state()
+    running = state.get("running")
+    if not isinstance(running, int) or isinstance(running, bool):
+        running = len(state.get("sessions") or [])
+    return {"busy": bool(state.get("busy")), "kind": state.get("kind") or "",
+            "reason": state.get("reason") or "", "running": running,
+            "chats": int(state.get("chats") or 0)}
 
 
 def busy_reply(state):
@@ -372,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
                 item["credits"] = readings.get(pool_state.slot_key(who["email"], item.get("arn")))
             return self._json(200, {"ok": ok, "msg": msg, "profiles": items, "current_arn": current})
         if self._route() == "/api/running":
-            return self._json(200, running_state())
+            return self._json(200, running_view())
         if self._route() == "/api/usage":
             return self._json(200, {"today": usage.today_usage()})
         if self._route() == "/api/credits":
