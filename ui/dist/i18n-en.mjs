@@ -354,7 +354,7 @@ export const EN = {
   "crew.unseen_title": "Cannot see the chats in Kiro Crew",
   "crew.unreadable_title": "Cannot read Kiro Crew's running state",
   "crew.running_body": "Running: {titles}. Switching may make them fail or keep using the old account for a while.",
-  "crew.more": "And {count} more.",
+  "crew.more": " And {count} more.",
   "crew.subagents_body": "{count} subagents are running. Switching may make them fail or keep using the old account for a while.",
   "crew.unseen_body": "If a chat is running, switching may make it fail or keep using the old account for a while.",
   "crew.unreadable_body": "{reason}. If a chat is running, switching may make it fail.",
