@@ -205,6 +205,23 @@ class ViewTests(unittest.TestCase):
         slot = next(s for s in self.pool_state.view()["slots"] if s["arn"] == US)
         self.assertEqual(slot["level"], "")
 
+    def test_view_prediction_uses_the_switch_line(self):
+        self.seed_profiles()
+        data = pool_state.load(self.root)
+        data["readings"][pool_state.slot_key("a@example.com", US)] = {
+            "used": 910, "limit": 1000, "remaining": 90, "percentage": 91,
+            "resets": "2099-12-01", "overage": "disabled"}
+        pool_state.save(data, self.root)
+        settings.save({"threshold": 90}, self.root)
+        slot = next(s for s in self.pool_state.view()["slots"] if s["arn"] == US)
+        self.assertEqual(slot["prediction"]["status"], "passed")
+        self.assertEqual(slot["prediction"]["line"], 90)
+        # 默认 95 时，91% 还不到线
+        settings.save({"threshold": 95}, self.root)
+        slot = next(s for s in self.pool_state.view()["slots"] if s["arn"] == US)
+        self.assertNotEqual(slot["prediction"]["status"], "passed")
+        self.assertEqual(slot["prediction"]["line"], 95)
+
     def test_view_next_respects_skip(self):
         self.seed_profiles()
         settings.save({"skip": [pool_state.slot_key("a@example.com", EU)]}, self.root)

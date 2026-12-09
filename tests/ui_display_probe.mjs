@@ -16,7 +16,7 @@ const dist = new URL("../ui/dist/", import.meta.url);
 const { poolCounts, NextCard, PoolLine } = await import(new URL("cards.mjs", dist));
 const { SlotCell } = await import(new URL("table.mjs", dist));
 const { h } = await import(new URL("core.mjs", dist));
-const { fmtN, poolReady, isNoKiro } = await import(new URL("format.mjs", dist));
+const { fmtN, poolReady, isNoKiro, predictionText } = await import(new URL("format.mjs", dist));
 
 function text(node) {
   if (node === null || node === undefined) return "";
@@ -171,6 +171,22 @@ switch (process.argv[2]) {
       assert.equal(ZH[k], expect, `键 ${k} 的中文和 1.1.0 原文不一致`);
     }
     console.log("lang-ok");
+    break;
+  }
+  case "prediction": {
+    const { applyLanguage } = await import(new URL("i18n.mjs", dist));
+    const nowSec = Math.floor(Date.now() / 1000);
+    const p = { status: "estimate", estimate_at: nowSec + 3600, seconds_remaining: 3600,
+      line: 90, window_hours: 2, used_24h: 100 };
+    applyLanguage("zh");
+    const zhText = predictionText(p);
+    assert.ok(zhText.includes("按最近 2 小时的速度"), zhText);
+    assert.ok(zhText.includes("到 90%"), zhText);
+    applyLanguage("en");
+    const enText = predictionText(p);
+    assert.ok(enText.includes("2"), enText);
+    assert.ok(enText.includes("90"), enText);
+    assert.doesNotMatch(enText, /[\u4e00-\u9fff]/, enText);
     break;
   }
   default:

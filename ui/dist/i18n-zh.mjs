@@ -294,7 +294,6 @@ export const ZH = {
   "xf02": "{month}月{day}日 {clock}",
   "xf03": "{hours} 小时",
   "xf04": "{minutes} 分钟",
-  "xf05": "预计（估算）约 {time} 到 95%（还有 {remaining}）",
   "xf06": "这格已用 {pct}，快用完了",
   "xl01": "已改名为「{name}」",
   "xl02": "给「{name}」重新登录一次，名字和原来的 Kiro 区域都不变。不会影响你现在的账号和正在跑的对话。",
@@ -362,4 +361,5 @@ export const ZH = {
   "crew.cancel": "取消",
   "cards.ask_suffix": "，切换前会先问你",
   "cards.unseen_line": "看不到 Kiro Crew 里的对话",
+  "format.forecast_line": "预计（估算，按最近 {hours} 小时的速度）约 {time} 到 {line}%（还有 {remaining}）",
 };

@@ -77,11 +77,12 @@ function fmtRemaining(seconds) {
   return t("xf04", { minutes: Math.max(1, Math.round(seconds / 60)) });
 }
 
-// 预测是估算；已经超过 95% 时不再显示到 95% 的那一句。
+// 预测是估算；已经过了切换线时不再显示到那条线的那一句。
 function predictionText(p, now) {
   if (!p) return "";
   if (p.status === "estimate") {
-    return t("xf05", { time: fmtForecastTime(p.estimate_at, now), remaining: fmtRemaining(p.seconds_remaining) });
+    return t("format.forecast_line", { time: fmtForecastTime(p.estimate_at, now),
+      remaining: fmtRemaining(p.seconds_remaining), line: p.line, hours: p.window_hours });
   }
   if (p.status === "insufficient") return t("fm155");
   if (p.status === "inactive") return t("fm156");
