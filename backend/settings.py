@@ -32,8 +32,13 @@ def _path(root=None):
 def defaults():
     """返回所有设置项的默认值。"""
     return {"auto_switch": False, "threshold": 95, "order": [], "skip": [],
+            "pick": "order",
             "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh"}
+
+
+def _is_pick(value):
+    return isinstance(value, str) and value in ("order", "most")
 
 
 def _is_bool(value):
@@ -68,6 +73,7 @@ _VALIDATORS = {
     "threshold": _is_threshold,
     "order": _is_key_list,
     "skip": _is_key_list,
+    "pick": _is_pick,
     "feishu": _is_feishu,
     "update_check": _is_bool,
     "language": lambda v: isinstance(v, str) and v in ("auto", "zh", "en"),
@@ -111,6 +117,7 @@ def validate(updates):
         ("threshold", _is_threshold, i18n.t("settings.threshold_range")),
         ("order", _is_key_list, i18n.t("settings.order_rule")),
         ("skip", _is_key_list, i18n.t("settings.skip_rule")),
+        ("pick", _is_pick, i18n.t("settings.pick_rule")),
         ("update_check", _is_bool, i18n.t("settings.update_check_rule")),
         ("language", _VALIDATORS["language"], i18n.t("settings.language_rule")),
         ("ui_lang", _is_lang, i18n.t("settings.ui_lang_rule")),

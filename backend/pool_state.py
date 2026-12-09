@@ -130,12 +130,41 @@ def is_full(reading, today=None, threshold=THRESHOLD):
     return not (resets and today >= resets)
 
 
-def next_slot(slots, current, readings, errors=None, tried=None, today=None, threshold=THRESHOLD):
-    """从当前格之后按池子顺序找下一格，环绕后跳过已试过、已满、没开通 Kiro 和登录过期的格。"""
+def _remaining(reading, today=None):
+    """读数里的剩余额度；重置日已经到了就按上限算（已经重置了）。没读数或不是数字返回 None。"""
+    if not isinstance(reading, dict):
+        return None
+    resets = reading.get("resets") or ""
+    day = today or datetime.date.today().isoformat()
+    if resets and day >= resets:
+        return _as_number(reading.get("limit"))
+    return _as_number(reading.get("remaining"))
+
+
+def _as_number(value):
+    """能当成数字就返回 float，否则 None（布尔值不算数）。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def next_slot(slots, current, readings, errors=None, tried=None, today=None,
+              threshold=THRESHOLD, pick="order"):
+    """从当前格之后按池子顺序找下一格，跳过已试过、已满、没开通 Kiro 和登录过期的格。
+
+    pick 是 order 时取顺序里第一个；most 时取剩余额度最多的一格，一样多取靠前的，
+    没读数或读数不是数字的排在有读数的后面、也按顺序。
+    """
     keys = [slot_key(s["email"], s["arn"]) for s in slots]
     at = keys.index(current) if current in keys else -1
     tried = tried or set()
     expired = expired_login_emails(errors)
+    candidates = []
     for i in range(1, len(slots) + 1):
         slot = slots[(at + i) % len(slots)] if slots else None
         key = slot_key(slot["email"], slot["arn"]) if slot else ""
@@ -146,8 +175,21 @@ def next_slot(slots, current, readings, errors=None, tried=None, today=None, thr
             continue
         if is_full((readings or {}).get(key), today, threshold):
             continue
-        return slot
-    return None
+        candidates.append((slot, key))
+    if not candidates:
+        return None
+    if pick != "most":
+        return candidates[0][0]
+    best, best_remaining = None, None
+    for slot, key in candidates:
+        remaining = _remaining((readings or {}).get(key), today)
+        if remaining is None:
+            if best is None:
+                best = slot
+            continue
+        if best_remaining is None or remaining > best_remaining:
+            best, best_remaining = slot, remaining
+    return best
 
 
 def _norm_key(key):
@@ -544,7 +586,8 @@ class PoolState:
                           "error": data["errors"].get(k)})
         nxt = next_slot(ordered_slots(slots, cfg["order"], cfg["skip"]), cur,
                         data["readings"], data["errors"],
-                        tried={cur}, today=today, threshold=threshold)
+                        tried={cur}, today=today, threshold=threshold,
+                        pick=cfg.get("pick", "order"))
         return {"threshold": threshold, "overage_total": round(overage_total, 2),
                 "pool_refreshed": data["pool_refreshed"], "next": dict(nxt) if nxt else None,
                 "slots": slots, "log": list(reversed(data["log"][-10:]))}
