@@ -17,7 +17,7 @@ import urllib.request
 from unittest import mock
 
 import _support
-from _support import ServerCase
+from _support import ServerCase, whoami_text, EU_ARN
 from test_auto_switch import US, FakePicker, FakeStore
 
 import auto_switch
@@ -137,7 +137,7 @@ class NoLeakTests(ServerCase):
 
     def run_manual(self, payload):
         """手动切换一次，返回 (状态码, 回包, 原始回包文字)。"""
-        self.store.save_account("acct")
+        self.store.save_account("acct", whoami_text("other@example.com", EU_ARN))
         with mock.patch.object(server, "RUNNING_CHECK", side_effect=crew_state):
             status, body = self.post("/api/use", payload)
         return status, body, json.dumps(body, ensure_ascii=False)
