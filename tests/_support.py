@@ -53,10 +53,54 @@ FORBIDDEN_NOTIFY_CALLS = []
 FORBIDDEN_SECURITY_CALLS = []
 FORBIDDEN_PROCESS_CALLS = []
 
+# —— 每一笔违禁调用是哪个测试、哪个线程记的 ——
+# 后台线程可能在测试结束以后才记到。线程在 start 的时候就把当时在跑的测试记在
+# 线程自己身上，守门记一笔时连测试一起记；收尾时按测试归类，不串到下一个测试头上。
+_ACTIVE_TEST = None
+_THREADS_BY_TEST = {}
+_OWNERS = {"notify": [], "security": [], "process": []}
+
+_original_thread_start = threading.Thread.start
+
+
+def _all_thread_start(self, *args, **kwargs):
+    """记下起这个线程时正在跑哪个测试，再照常 start。"""
+    self._sk_owner = _ACTIVE_TEST
+    if _ACTIVE_TEST is not None:
+        _THREADS_BY_TEST.setdefault(_ACTIVE_TEST, []).append(self)
+    return _original_thread_start(self, *args, **kwargs)
+
+
+threading.Thread.start = _all_thread_start
+
+
+def _owner_test():
+    """这笔违禁调用算在哪个测试头上：线程启动时记下的那个，没有就是现在跑的。"""
+    return getattr(threading.current_thread(), "_sk_owner", None) or _ACTIVE_TEST
+
+
+def _record(kind, text):
+    """记一笔违禁调用，连同一个测试一起记。"""
+    _OWNERS[kind].append(_owner_test())
+
+
+def _take(kind):
+    """取走这一类的新记录，返回 [(文字, 测试)]，并清空。"""
+    calls = {"notify": FORBIDDEN_NOTIFY_CALLS, "security": FORBIDDEN_SECURITY_CALLS,
+             "process": FORBIDDEN_PROCESS_CALLS}[kind]
+    owners = _OWNERS[kind]
+    if len(owners) < len(calls):
+        owners.extend([None] * (len(calls) - len(owners)))
+    pairs = list(zip(calls[:len(calls)], owners[:len(calls)]))
+    del calls[:]
+    del owners[:]
+    return pairs
+
 
 def _forbidden_notify(text):
     """真的系统通知在测试里一次都不许弹：记一笔再抛错，临时线程吞掉异常也能查到。"""
     FORBIDDEN_NOTIFY_CALLS.append(str(text)[:100])
+    _record("notify", str(text)[:100])
     raise AssertionError("测试里调到了真的系统通知（osascript）：" + str(text)[:100])
 
 
@@ -100,6 +144,7 @@ def _guarded_keychain_run(args, runner, timeout):
     if runner is None:
         summary = _summarize_security_args(args)
         FORBIDDEN_SECURITY_CALLS.append(summary)
+        _record("security", summary)
         raise AssertionError("测试里调到了真的 /usr/bin/security：" + summary)
     return _real_keychain_run(args, runner, timeout)
 
@@ -113,6 +158,7 @@ keychain._run = _guarded_keychain_run
 def _guarded_process_run(args, timeout):
     summary = " ".join(str(a) for a in args)
     FORBIDDEN_PROCESS_CALLS.append(summary)
+    _record("process", summary)
     raise AssertionError("测试里调到了真的 /usr/bin/pgrep：" + summary)
 
 
@@ -126,33 +172,57 @@ process_check._run = _guarded_process_run
 _original_test_case_run = unittest.TestCase.run
 
 
+_KIND_TEXT = {"notify": "真的系统通知（osascript）",
+              "security": "真的 /usr/bin/security",
+              "process": "真的 /usr/bin/pgrep"}
+_JOIN_BUDGET = 3.0
+
+
+def _join_started_threads(test):
+    """等这个测试起过的线程收尾，最多等几秒；一直在跑的后台循环不等死。"""
+    threads = _THREADS_BY_TEST.pop(test, [])
+    deadline = time.monotonic() + _JOIN_BUDGET
+    for thread in threads:
+        if thread is threading.current_thread() or not thread.is_alive():
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        thread.join(remaining)
+
+
 def _guarded_test_case_run(self, result=None):
-    """每个测试跑完，查 FORBIDDEN_* 有没有新增：有就记成这个测试的失败，再清空。"""
+    """每个测试跑完，先等它起的线程收尾，再查 FORBIDDEN_*。
+
+    违禁调用算在起那个线程的测试头上：本测试记的就记失败；更早的测试结束以后才
+    记到的，也记一笔失败，不能悄悄丢掉。"""
+    global _ACTIVE_TEST
     if result is None:
         result = unittest.TestResult()
-    n_notify = len(FORBIDDEN_NOTIFY_CALLS)
-    n_sec = len(FORBIDDEN_SECURITY_CALLS)
-    n_proc = len(FORBIDDEN_PROCESS_CALLS)
+    previous = _ACTIVE_TEST
+    _ACTIVE_TEST = self
     try:
         _original_test_case_run(self, result)
     finally:
-        new_notify = list(FORBIDDEN_NOTIFY_CALLS[n_notify:])
-        new_sec = list(FORBIDDEN_SECURITY_CALLS[n_sec:])
-        new_proc = list(FORBIDDEN_PROCESS_CALLS[n_proc:])
-        FORBIDDEN_NOTIFY_CALLS.clear()
-        FORBIDDEN_SECURITY_CALLS.clear()
-        FORBIDDEN_PROCESS_CALLS.clear()
-        if new_notify or new_sec or new_proc:
+        _ACTIVE_TEST = previous
+        _join_started_threads(self)
+        mine, others = [], []
+        for kind in ("notify", "security", "process"):
+            for text, owner in _take(kind):
+                if owner is None or owner is self:
+                    mine.append((kind, text))
+                else:
+                    others.append((kind, text, owner))
+        if mine or others:
             parts = []
-            if new_notify:
-                parts.append("测试调到了真的系统通知，即使异常被后台线程吞掉也算失败："
-                             + "；".join(new_notify))
-            if new_sec:
-                parts.append("测试调到了真的 /usr/bin/security，即使异常被后台线程吞掉也算失败："
-                             + "；".join(new_sec))
-            if new_proc:
-                parts.append("测试调到了真的 /usr/bin/pgrep，即使异常被后台线程吞掉也算失败："
-                             + "；".join(new_proc))
+            for kind in ("notify", "security", "process"):
+                picked = [text for k, text in mine if k == kind]
+                if picked:
+                    parts.append("测试调到了" + _KIND_TEXT[kind]
+                                 + "，即使异常被后台线程吞掉也算失败：" + "；".join(picked))
+            for kind, text, owner in others:
+                parts.append("后台线程在 " + str(owner) + " 结束以后才记到" + _KIND_TEXT[kind]
+                             + "，不能算到别的测试头上：" + text)
             result.addError(self, (AssertionError, AssertionError("；".join(parts)), None))
 
 
