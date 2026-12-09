@@ -1,6 +1,6 @@
 """ShiftKey 一键自检：只读、独立限时，不碰钥匙串、不触发 macOS 权限弹窗。
 
-九项检查都在守护线程里并行跑。每项有自己的截止时间，另有 20 秒总截止时间；
+十项检查都在守护线程里并行跑。每项有自己的截止时间，另有 20 秒总截止时间；
 卡住的一项只会被标成「有问题」，不会拖住其他项。连接性检查只建立 TCP 连接，
 不发送 HTTP 请求、不附带任何令牌。
 """
@@ -338,6 +338,34 @@ def check_expired_backups(store, root=None):
                  i18n.t("dg.no_action"))
 
 
+def check_crew_chats(checker=None):
+    """看一次 Kiro Crew 里看得到几个对话、有几个在跑；读不到算有问题。
+
+    只看个数和 kind，不碰标题：结果里不写任何会话标题。checker 在测试里换成假的。"""
+    check = checker or running_check.check_running
+    try:
+        state = check()
+    except Exception:
+        state = {"busy": True, "kind": "unreadable",
+                 "reason": i18n.t("running_check.check_failed")}
+    if not isinstance(state, dict):
+        state = {"kind": "unreadable", "reason": i18n.t("running_check.check_failed")}
+    kind = state.get("kind") or ""
+    advice = i18n.t("dg.crew_chats_advice", line=auto_switch.FORCE_LINE)
+    if kind == "unseen":
+        return _item("crew_chats", i18n.t("dg.crew_chats_label"), "unstable",
+                     i18n.t("dg.crew_chats_unseen"), advice)
+    if kind == "unreadable":
+        why = state.get("reason") or i18n.t("running_check.check_failed")
+        return _item("crew_chats", i18n.t("dg.crew_chats_label"), "problem",
+                     i18n.t("dg.crew_chats_unreadable", why=why), advice)
+    chats = state.get("chats") if isinstance(state.get("chats"), int) else 0
+    running = state.get("running") if isinstance(state.get("running"), int) else 0
+    return _item("crew_chats", i18n.t("dg.crew_chats_label"), "ok",
+                 i18n.t("dg.crew_chats_ok", chats=chats, running=running),
+                 i18n.t("dg.no_action"))
+
+
 def check_processes(runner=None):
     """看一次正在跑的程序：看得到就数 kiro-cli acp 和终端里的聊天，看不到算有问题。"""
     result = process_check.scan(runner=runner)
@@ -387,8 +415,9 @@ def run_checks(specs, total_limit=TOTAL_LIMIT, clock=time.monotonic):
 
 def run(store, root=None, cli_runner=None, connector=socket_connect,
         gateway_env=None, gateway_opener=None, process_runner=None,
-        clock=time.monotonic, total_limit=TOTAL_LIMIT, runner=run_checks):
-    """组装并运行九项只读自检；测试可以注入假命令、连接、网关和假 pgrep。"""
+        crew_checker=None, clock=time.monotonic, total_limit=TOTAL_LIMIT,
+        runner=run_checks):
+    """组装并运行十项只读自检；测试可以注入假命令、连接、网关、假 pgrep 和假运行检查。"""
     root = root or pool_state.ROOT
     cli_runner = cli_runner or (lambda *args: "")
     specs = [
@@ -404,6 +433,8 @@ def run(store, root=None, cli_runner=None, connector=socket_connect,
          "fn": lambda: check_network(connector=connector, idc_region=login_region(store))},
         {"key": "crew", "label": i18n.t("dg.crew_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_crew_gateway(env=gateway_env, opener=gateway_opener)},
+        {"key": "crew_chats", "label": i18n.t("dg.crew_chats_label"), "limit": ITEM_LIMIT,
+         "fn": lambda: check_crew_chats(crew_checker)},
         {"key": "permissions", "label": i18n.t("dg.permissions_label"), "limit": ITEM_LIMIT,
          "fn": lambda: check_permissions(root)},
         {"key": "expired", "label": i18n.t("dg.expired_label"), "limit": ITEM_LIMIT,

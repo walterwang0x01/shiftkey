@@ -1,4 +1,4 @@
-"""一键自检：九项只读检查、独立限时、网关拒绝提示和签名接口。"""
+"""一键自检：十项只读检查、独立限时、网关拒绝提示和签名接口。"""
 from __future__ import annotations
 
 import hashlib
@@ -100,6 +100,13 @@ class Case(unittest.TestCase):
             return True, 0.1
 
         self.connector = connector
+        # 「Kiro Crew 对话」这一项的假结果：默认看得到 3 个对话、都空着
+        self.crew_state = {"busy": False, "kind": "", "reason": "", "sessions": [],
+                           "running": 0, "chats": 3}
+
+    def crew_checker(self):
+        """假的运行检查，测试里不连真的 Kiro Crew 网关。"""
+        return dict(self.crew_state)
 
     def pgrep(self, code=0, out="", raises=None):
         """假的 pgrep：记下参数，按给定退出码和输出回话。"""
@@ -122,11 +129,11 @@ class Case(unittest.TestCase):
         os.chmod(path, 0o600)
 
     def run_all(self, **kwargs):
-        """用全部假依赖运行九项自检。"""
+        """用全部假依赖运行十项自检。"""
         options = dict(store=self.store, root=self.tmp, cli_runner=self.cli,
                        connector=self.connector, gateway_env=self.env,
                        gateway_opener=self.gateway, process_runner=self.pgrep(),
-                       total_limit=1)
+                       crew_checker=self.crew_checker, total_limit=1)
         options.update(kwargs)
         return diagnose.run(**options)
 
@@ -302,7 +309,7 @@ class Case(unittest.TestCase):
         chmod.assert_not_called()
         real_socket.assert_not_called()
         self.assertTrue(result["ok"])
-        self.assertEqual(len(result["items"]), 9)
+        self.assertEqual(len(result["items"]), 10)
         self.assertLessEqual(result["total_seconds"], diagnose.TOTAL_LIMIT)
         for args in self.cli_calls:
             self.assertTrue(args == ("--version",) or args == ("whoami", "-f", "json"), args)
@@ -428,8 +435,8 @@ class EndpointTests(ServerCase):
 
         self.assertEqual(status, 200)
         self.assertEqual([item["key"] for item in body["items"]],
-                         ["cli", "login", "region", "network", "crew", "permissions",
-                          "expired", "backup", "processes"])
+                         ["cli", "login", "region", "network", "crew", "crew_chats",
+                          "permissions", "expired", "backup", "processes"])
         network = next(item for item in body["items"] if item["key"] == "network")
         self.assertEqual(network["status"], "ok")
         self.assertIn("登录服务器：3 次通 3 次", network["detail"])
@@ -439,6 +446,55 @@ class EndpointTests(ServerCase):
     def test_unsigned_request_is_refused(self):
         status, _ = self.request("GET", "/api/diagnose")
         self.assertEqual(status, 401)
+
+
+class CrewChatTests(Case):
+    """「Kiro Crew 对话」这一项：五种 kind 各一条，结果里不写标题，也不调 kiro-cli。"""
+
+    def item(self, state):
+        return diagnose.check_crew_chats(lambda: state)
+
+    def test_visible_chats_are_ok(self):
+        for kind in ("", "running", "subagents"):
+            item = self.item({"busy": kind != "", "kind": kind, "chats": 4, "running": 1})
+            self.assertEqual(item["status"], "ok", kind)
+            self.assertIn("4", item["detail"])
+            self.assertIn("1", item["detail"])
+
+    def test_unseen_is_unstable_with_the_approval_advice(self):
+        item = self.item({"busy": True, "kind": "unseen", "chats": 0})
+        self.assertEqual(item["status"], "unstable")
+        self.assertEqual(item["detail"], "一个对话都看不到")
+        self.assertIn("批准新权限", item["advice"])
+        self.assertIn("98%", item["advice"])
+
+    def test_unreadable_is_a_problem_with_the_reason(self):
+        item = self.item({"busy": True, "kind": "unreadable", "reason": "读不到运行状态：会话接口返回 500"})
+        self.assertEqual(item["status"], "problem")
+        self.assertIn("500", item["detail"])
+        self.assertIn("批准新权限", item["advice"])
+
+    def test_a_raising_checker_is_a_problem(self):
+        def boom():
+            raise RuntimeError("boom")
+        item = diagnose.check_crew_chats(boom)
+        self.assertEqual(item["status"], "problem")
+        self.assertEqual(item["key"], "crew_chats")
+
+    def test_no_titles_are_written_into_the_result(self):
+        item = self.item({"busy": True, "kind": "running", "chats": 1, "running": 1,
+                          "sessions": [{"key": "k1", "title": "SK-TITLE-MARK"}]})
+        self.assertNotIn("SK-TITLE-MARK", json.dumps(item, ensure_ascii=False))
+        self.assertEqual(item["key"], "crew_chats")
+        self.assertEqual(item["label"], "Kiro Crew 对话")
+
+    def test_the_item_does_not_run_kiro_cli(self):
+        self.good_file()
+        result = self.run_all()
+        self.assertEqual(len(result["items"]), 10)
+        self.assertEqual(self.cli_calls, [("--version",), ("whoami", "-f", "json")])
+        by_key = {item["key"]: item for item in result["items"]}
+        self.assertEqual(by_key["crew_chats"]["status"], "ok")
 
 
 if __name__ == "__main__":
