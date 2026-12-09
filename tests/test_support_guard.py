@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 import _support
 
@@ -70,6 +71,44 @@ class GuardTests(unittest.TestCase):
         self.assertIn("find-generic-password", output)
 
 
+LATE_AFTER_RUN_SCRIPT = """
+import threading
+import time
+import unittest
+
+import _support
+import keychain
+
+_support._JOIN_BUDGET = 0.05
+
+
+class Late(unittest.TestCase):
+    def test_thread_records_after_the_run(self):
+        def work():
+            time.sleep(0.5)
+            keychain.read_secret("kirocli:odic:token")
+
+        threading.Thread(target=work, daemon=True).start()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+"""
+
+
+class AfterTheRunTests(unittest.TestCase):
+    """整次测试收尾时再查一次：最后一个测试起的线程晚到的那一笔也不能丢。"""
+
+    def test_a_late_record_in_the_last_test_fails_the_whole_run(self):
+        run = subprocess.run([sys.executable, "-c", LATE_AFTER_RUN_SCRIPT], cwd=HERE,
+                             capture_output=True, text=True, timeout=30)
+        output = run.stdout + run.stderr
+        self.assertEqual(run.returncode, 1, output)
+        self.assertIn("结束以后才记到", output)
+        self.assertIn("test_thread_records_after_the_run", output)
+        self.assertIn("整次收尾检查", output)
+
+
 class LateRecordTests(unittest.TestCase):
     """后台线程在测试结束以后才记到的违禁调用，算在起它的那个测试头上。"""
 
@@ -97,6 +136,75 @@ class LateRecordTests(unittest.TestCase):
         second = unittest.TestResult()
         Next("test_unaffected").run(second)
         self.assertTrue(second.wasSuccessful())
+        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
+
+    def test_a_record_after_its_test_ends_fails_the_next_one(self):
+        import keychain
+
+        gate, done = threading.Event(), threading.Event()
+
+        class Late(unittest.TestCase):
+            def test_starts_a_thread_that_waits_for_the_next_test(self):
+                def work():
+                    gate.wait(5)
+                    keychain.read_secret("kirocli:odic:token")
+                    done.set()
+
+                threading.Thread(target=work, daemon=True).start()
+
+        class Next(unittest.TestCase):
+            def test_ends_first(self):
+                gate.set()
+                done.wait(5)
+                time.sleep(0.05)      # 让那一笔先落下来，再收尾
+
+        with mock.patch.object(_support, "_JOIN_BUDGET", 0.05):
+            first = unittest.TestResult()
+            Late("test_starts_a_thread_that_waits_for_the_next_test").run(first)
+            self.assertTrue(first.wasSuccessful(), first.errors)
+            second = unittest.TestResult()
+            Next("test_ends_first").run(second)
+        self.assertFalse(second.wasSuccessful())
+        self.assertIn("结束以后才记到", second.errors[0][1])
+        self.assertIn("test_starts_a_thread_that_waits_for_the_next_test",
+                      second.errors[0][1])
+        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
+
+    def test_a_thread_started_inside_a_thread_belongs_to_the_outer_test(self):
+        import keychain
+
+        gate, done = threading.Event(), threading.Event()
+
+        class Late(unittest.TestCase):
+            def test_starts_an_outer_thread(self):
+                def outer():
+                    gate.wait(5)
+
+                    def inner():
+                        keychain.read_secret("kirocli:odic:token")
+
+                    second = threading.Thread(target=inner, daemon=True)
+                    second.start()
+                    second.join()
+                    done.set()
+
+                threading.Thread(target=outer, daemon=True).start()
+
+        class Next(unittest.TestCase):
+            def test_ends_first(self):
+                gate.set()
+                done.wait(5)
+                time.sleep(0.05)
+
+        with mock.patch.object(_support, "_JOIN_BUDGET", 0.05):
+            first = unittest.TestResult()
+            Late("test_starts_an_outer_thread").run(first)
+            self.assertTrue(first.wasSuccessful(), first.errors)
+            second = unittest.TestResult()
+            Next("test_ends_first").run(second)
+        self.assertFalse(second.wasSuccessful())
+        self.assertIn("结束以后才记到", second.errors[0][1])
+        self.assertIn("test_starts_an_outer_thread", second.errors[0][1])
         self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
 
 
