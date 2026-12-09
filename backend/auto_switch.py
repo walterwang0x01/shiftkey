@@ -430,10 +430,16 @@ class AutoSwitch:
                             continue
                         alerts = self.state._alerts(data, cfg["threshold"])
                         pool_state.save(data, self.root)
+                        # 刚看时空着，真要切之前再看一次又忙上、读数也没到 98：
+                        # _switch_next 会把它记回 waiting。这时不能收工，下一轮接着看，
+                        # 否则之后没人每分钟再查，最多会晚 10 分钟。
+                        waiting_again = data["status"] == "waiting"
                     finally:
                         self.lock.release()
                         self._notify_notices(notices)
                         self.state._notify_alerts(alerts)
+                    if waiting_again:
+                        continue
                     return              # 切完（或全满）就收工
             finally:
                 self.waiting = False
