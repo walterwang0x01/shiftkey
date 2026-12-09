@@ -366,7 +366,7 @@ ZH = {
     "crew_account.unavailable_status": "读不到 Crew 用的账号：接口返回 {code}",
     # ---- private_browser：无痕窗口 ----
     "private_browser.copy_hint": "请点「复制链接」，在 Chrome 里按 Cmd+Shift+N 开无痕窗口，粘贴进去。",
-    "private_browser.not_aws": "这个链接不像 AWS 的登录页，没有打开",
+    "private_browser.not_listed": "没有自动打开：这个链接不在 ShiftKey 认识的 AWS 登录页里。确认是 AWS 的地址以后，{hint}",
     "private_browser.no_chrome": "没找到 Chrome。{hint}",
     "private_browser.slow_chrome": "等 Chrome 太久了。如果 macOS 弹了提示，点「好」后再试一次；或者{hint}",
     "private_browser.cannot_open": "打不开 Chrome 无痕窗口。{hint}",

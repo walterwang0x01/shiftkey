@@ -108,7 +108,7 @@ def open_private(url, runner=None, exists=os.path.isdir, app_dirs=None):
     """返回 (ok, 说明, 窗口号)。窗口号用来在登录结束时关掉这个窗口，拿不到时是 None。"""
     hint = copy_hint()
     if not allowed_url(url):
-        return False, i18n.t("private_browser.not_aws"), None
+        return False, i18n.t("private_browser.not_listed", hint=hint), None
     if not chrome_installed(exists, app_dirs):
         return False, i18n.t("private_browser.no_chrome", hint=hint), None
     try:

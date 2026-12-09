@@ -147,7 +147,8 @@ class OpenPrivateTests(unittest.TestCase):
     def test_bad_url_is_never_opened(self):
         ok, msg, _ = self.open(url="https://evil.example.com/")
         self.assertFalse(ok)
-        self.assertIn("没有打开", msg)
+        self.assertIn("不在 ShiftKey 认识的 AWS 登录页里", msg)
+        self.assertIn("复制链接", msg, "说不认识也要告诉用户还能自己打开")
         self.assertEqual(self.calls, [])
 
     def test_opened_but_no_window_id(self):
