@@ -316,7 +316,7 @@ class PoolState:
                 return False, i18n.t("pool_state.slot_not_in_pool")
             email, current_arn = self._current()
             if email.lower() == slot["email"].lower() and current_arn == slot["arn"]:
-                return True, i18n.t(ALREADY_THIS_SLOT)
+                return True, ALREADY_THIS_SLOT   # 出口按这个键认，不拿翻译后的文字比
             ok, msg = self._apply(slot)
             if not ok:
                 return False, msg or i18n.t("pool_state.switch_failed")

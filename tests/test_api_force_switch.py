@@ -160,6 +160,26 @@ class UseSlotForceTests(ServerCase):
         self.assertEqual(status, 409)
         self.assertEqual(body["kind"], "unseen")
 
+    def test_switching_to_the_current_slot_leaves_no_force_record(self):
+        self.patch(busy())
+        status, body = self.post("/api/use-slot", {"name": "a", "arn": US, "force": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(body["msg"], i18n.t(pool_state.ALREADY_THIS_SLOT))
+        self.assertEqual(body["notice"], "")
+        log = "\n".join(self.log_text())
+        self.assertNotIn(i18n.t("server.forced_manual", count=2), log)
+
+    def test_the_already_here_message_follows_the_backend_language(self):
+        self.patch(busy())
+        i18n.set_ui_lang("en")
+        self.addCleanup(i18n.set_ui_lang, "zh")
+        status, body = self.post("/api/use-slot", {"name": "a", "arn": US, "force": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["msg"], i18n.t(pool_state.ALREADY_THIS_SLOT))
+        self.assertEqual(body["msg"], "Already on this slot")
+        self.assertEqual(body["notice"], "")
+
     def test_force_still_returns_409_when_switch_is_busy(self):
         self.patch(busy())
         self.state.lock.acquire()
