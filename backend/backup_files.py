@@ -49,28 +49,35 @@ def _read_backup_file(store, d, filename):
 
 
 def _target_is_encrypted(path):
-    """目标文件存在且以 SKENC1 开头（是加密的）。读不了或不在都算不是。"""
+    """目标文件存在且以 SKENC1 开头（是加密的）。
+
+    返回 True 是加密、False 不是（含文件还不在）、None 是「说不准」（读不了）。
+    读不了绝不能当成「不是加密的」：钥匙又拿不到时，那会拿明文把密文盖掉。"""
     try:
         with open(path, "rb") as f:
             return f.read(len(backup_crypto.MAGIC)).startswith(backup_crypto.MAGIC)
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:
+        return None
 
 
 def has_encrypted_target(store, d):
-    """d 这份备份里，要加密落盘的那几个文件有没有任何一个现在就是加密的。"""
+    """d 这份备份里，要加密落盘的那几个文件有没有任何一个现在就是加密的（或说不准）。"""
     for filename in ENCRYPTED_FILES:
-        if _target_is_encrypted(os.path.join(d, filename)):
+        if _target_is_encrypted(os.path.join(d, filename)) is not False:
             return True
     return False
 
 
 def can_write(store, d, filename):
-    """目标现在写得进去吗：有钥匙就能写；拿不到钥匙时，目标不在或本来是明文才行。"""
+    """目标现在写得进去吗：有钥匙就能写；拿不到钥匙时，目标不在或本来是明文才行。
+
+    目标读不了算说不准，和「已经是加密的」一样按不能写处理。"""
     key, _state = _backup_key(store)
     if key is not None:
         return True
-    return not _target_is_encrypted(os.path.join(d, filename))
+    return _target_is_encrypted(os.path.join(d, filename)) is False
 
 
 def _write_backup_file(store, d, filename, text):
@@ -84,7 +91,8 @@ def _write_backup_file(store, d, filename, text):
     key, _state = _backup_key(store)
     if key is not None:
         raw = backup_crypto.encrypt(raw, filename, key)
-    elif _target_is_encrypted(path):
+    elif _target_is_encrypted(path) is not False:
+        # 已经是加密的，或者读不了说不准：不写，别拿明文盖掉它
         return False
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".bk-")
     try:
