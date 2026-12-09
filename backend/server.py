@@ -594,7 +594,9 @@ class Handler(BaseHTTPRequestHandler):
             if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
             ok, msg = source.use_slot(name, arn)
-            if ok and msg != i18n.t(pool_state.ALREADY_THIS_SLOT):
+            # 「已是这一格」认的是键，不是翻译后的文字
+            already = ok and msg == pool_state.ALREADY_THIS_SLOT
+            if ok and not already:
                 log_manual_force(forced_manual_note(state))
             if not ok and msg == pool_state.SWITCH_BUSY:
                 text = i18n.t(msg)
@@ -602,7 +604,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "reason": text, "sessions": []})
             if ok:
                 pool_instance().refresh_in_background()
-            notice = restart_notice() if ok and msg != i18n.t(pool_state.ALREADY_THIS_SLOT) else ""
+            notice = restart_notice() if ok and not already else ""
+            if already:
+                msg = i18n.t(msg)   # 回包里的字和原来一样
             return self._json(200, {"ok": ok, "busy": False, "msg": msg, "notice": notice})
 
         if self._route() == "/api/pool/refresh":
