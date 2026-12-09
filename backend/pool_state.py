@@ -41,7 +41,7 @@ def _path(root=None):
 
 def _blank():
     return {"threshold": THRESHOLD, "readings": {}, "profiles": {}, "errors": {},
-            "alerts": {}, "log": [], "pool_refreshed": 0,
+            "alerts": {}, "daily_alerts": {}, "log": [], "pool_refreshed": 0,
             "status": "", "detail": "", "last_check": 0}
 
 
@@ -55,7 +55,8 @@ def load(root=None):
         return _blank()
     out = _blank()
     for key, kind in (("readings", dict), ("profiles", dict), ("errors", dict),
-                      ("alerts", dict), ("log", list), ("status", str), ("detail", str)):
+                      ("alerts", dict), ("daily_alerts", dict),
+                      ("log", list), ("status", str), ("detail", str)):
         if isinstance(data.get(key), kind):
             out[key] = data[key]
     for key in ("last_check", "pool_refreshed"):
@@ -93,6 +94,25 @@ def expired_login_emails(errors):
     return {str(key).split("|", 1)[0].lower()
             for key, error in (errors or {}).items()
             if isinstance(error, dict) and error.get("kind") == "auth"}
+
+
+def first_today(data, kind, ident, day):
+    """同一种提醒同一个对象一天只在第一次返回 True。
+
+    顺手删掉 daily_alerts 里不是今天的旧项，文件不会越存越大。key 是
+    "<kind>|<ident>"；1.4.0 还要用它，名字和参数保持不变。
+    """
+    store = data.get("daily_alerts")
+    if not isinstance(store, dict):
+        store = {}
+        data["daily_alerts"] = store
+    for key in [k for k, value in store.items() if value != day]:
+        del store[key]
+    key = f"{kind}|{ident}"
+    if store.get(key) != day:
+        store[key] = day
+        return True
+    return False
 
 
 def is_full(reading, today=None, threshold=THRESHOLD):
@@ -331,6 +351,7 @@ class PoolState:
         readings / errors 都按 ARN 分。读到了就去掉那格以前的错误；没读到只记原因，旧读数留着。
         """
         now = int(self.clock() if now is None else now)
+        current_email = (self._current()[0] or "").lower()
         with self.lock:
             data = load(self.root)
             daily.backfill_from_history(self.root or ROOT)
@@ -356,9 +377,34 @@ class PoolState:
                         "kind": str(kind or "")[:40]}
             data["pool_refreshed"] = now
             alerts = self._alerts(data)
+            alerts.extend(self._login_expired_alerts(data, now, current_email))
             save(data, self.root)
         self._notify_alerts(alerts)
         return data
+
+    def _login_expired_alerts(self, data, now, current_email):
+        """登录过期的账号一天提一次：只看池子里的账号，文字里只有备份名。"""
+        expired = expired_login_emails(data["errors"])
+        if not expired:
+            return []
+        names = {}
+        for s in self.pool(data):
+            names.setdefault(s["email"].lower(), s["name"])
+        day = datetime.date.fromtimestamp(now).isoformat()
+        found = []
+        for email in sorted(expired):
+            name = names.get(email)
+            if not name:
+                continue
+            if not first_today(data, "login", email, day):
+                continue
+            if email == (current_email or ""):
+                text = i18n.t("pool_state.login_expired_current", name=name)
+            else:
+                text = i18n.t("pool_state.login_expired_backup", name=name)
+            self._log(data, i18n.t("alert.prefix") + text)
+            found.append({"key": f"login|{email}|{day}", "text": text})
+        return found
 
     # ---------- 额度提醒 ----------
     def _alerts(self, data, threshold=None):

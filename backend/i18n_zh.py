@@ -33,6 +33,8 @@ ZH = {
     "pool_state.feishu_send_error": "发送出错",
     "pool_state.feishu_prefix": "ShiftKey 额度提醒\n",
     "pool_state.where": "「{name}」{region} ",
+    "pool_state.login_expired_backup": "「{name}」登录过期了，读不到它的额度，自动切换也不会切到它。打开 ShiftKey，点这一行的「重新登录」。",
+    "pool_state.login_expired_current": "「{name}」登录过期了，它是 kiro-cli 现在用的号，读不到额度。在终端跑 kiro-cli login 重新登录。",
     # ---- server 路由 ----
     "settings.threshold_range": "threshold 要是 10 到 99 的整数",
     "settings.order_rule": "order 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",

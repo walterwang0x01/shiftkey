@@ -34,6 +34,8 @@ EN = {
     "pool_state.feishu_send_error": "sending failed",
     "pool_state.feishu_prefix": "ShiftKey credit alert\n",
     "pool_state.where": "\"{name}\" {region} ",
+    "pool_state.login_expired_backup": "\"{name}\" login expired; its credits cannot be read and auto switch will not pick it. Open ShiftKey and click \"Re-login\" on this row.",
+    "pool_state.login_expired_current": "\"{name}\" login expired; it is the account kiro-cli uses now, so its credits cannot be read. Run kiro-cli login in a terminal to sign in again.",
     # ---- settings validation ----
     "settings.threshold_range": "threshold must be an integer between 10 and 99",
     "settings.order_rule": ("order must be a list of \"email|arn:aws:...\" entries, at most 200 items, "
