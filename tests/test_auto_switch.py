@@ -252,6 +252,7 @@ class Case(unittest.TestCase):
         settings.save({"skip": [pool_state.slot_key("a@example.com", EU)]}, self.root)
         ok, msg = self.auto.state.use_slot("a", EU)
         self.assertTrue(ok, msg)
+        self.assertNotEqual(msg, pool_state.ALREADY_THIS_SLOT)
         self.assertEqual(self.where(), ("a@example.com", EU))
 
     def test_order_setting_changes_what_comes_next(self):
@@ -633,6 +634,7 @@ class WaitForIdleTests(unittest.TestCase):
         pool_state.save(data, self.root)
         ok, msg = self.auto.state.use_slot("a", EU)
         self.assertTrue(ok, msg)
+        self.assertNotEqual(msg, pool_state.ALREADY_THIS_SLOT)
         self.pct[("a@example.com", EU)] = 10.0
         self.reads = 0
         self.gate.set()
