@@ -11,6 +11,7 @@ import hmac
 import io
 import json
 import os
+import threading
 import unittest
 import urllib.request
 from unittest import mock
@@ -21,6 +22,7 @@ from test_auto_switch import US, FakePicker, FakeStore
 
 import auto_switch
 import diagnose
+import i18n
 import pool_state
 import running_check
 import server
@@ -114,12 +116,24 @@ class NoLeakTests(ServerCase):
                                      clock=lambda: 1000, today="2026-11-25",
                                      notifier=self.notes.append)
         state.feishu_sender = lambda text: self.feishu.append(text) or (True, "")
+        # 等待线程的 60 秒轮询换成可唤醒的等待：测试结束时叫醒它、关掉开关，
+        # 线程立刻收尾，不留一个还在睡的守护线程。
+        wake = threading.Event()
+
+        def stop_waiting():
+            settings.save({"auto_switch": False}, root)
+            wake.set()
+
+        self.addCleanup(stop_waiting)
+        # 走真的 server.auto_crew_busy：等待说明和强切提醒都是它出的那几句，
+        # 不是只拿原始字典让 AutoSwitch 说通用的一句。
         auto = auto_switch.AutoSwitch(
-            state, read, terminal=lambda: "", crew=lambda: crew_state(),
+            state, read, terminal=lambda: "", crew=server.auto_crew_busy,
             clock=lambda: 1000, today="2026-11-25", notifier=self.notes.append,
-            pusher=self.pusher, idle_sleep=lambda seconds: None)
+            pusher=self.pusher, idle_sleep=lambda seconds: wake.wait(seconds))
         settings.save({"auto_switch": True}, root)
-        return auto.check_once()
+        with mock.patch.object(server, "RUNNING_CHECK", side_effect=crew_state):
+            return auto.check_once()
 
     def run_manual(self, payload):
         """手动切换一次，返回 (状态码, 回包, 原始回包文字)。"""
@@ -166,6 +180,11 @@ class NoLeakTests(ServerCase):
         # 状态和回包本身
         self.assertEqual(waiting["status"], "waiting")
         self.assertEqual(forced["status"], "switched")
+        # 走的确实是 server.auto_crew_busy 那条路
+        count = crew_state()["running"]
+        self.assertIn(i18n.t("server.crew_running", count=count), waiting["detail"])
+        self.assertTrue(any(i18n.t("auto_switch.forced_crew") in text for text in self.notes),
+                        self.notes)
         self.assertEqual(status, 409)
         self.assertEqual(force_status, 200)
         # 409 只许有标题，内容一个字都不许有
