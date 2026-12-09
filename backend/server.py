@@ -225,8 +225,10 @@ def busy_reply(state):
 def forced_manual_note(state):
     """手动切换时 Crew 在忙，切成功后记进最近记录的那一句：只写个数，不写标题。"""
     kind = (state or {}).get("kind") or ""
-    if kind in ("running", "subagents"):
+    if kind == "running":
         return i18n.t("server.forced_manual", count=crew_count(state))
+    if kind == "subagents":
+        return i18n.t("server.forced_manual_subagents", count=crew_count(state))
     if kind == "unseen":
         return i18n.t("server.forced_manual_unseen")
     if kind == "unreadable":

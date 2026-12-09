@@ -281,6 +281,7 @@ ZH = {
     "server.crew_unreadable": "读不到 Kiro Crew 的运行状态：{why}，先不切",
     "server.why_check_result_bad_shape": "检查结果格式不对",
     "server.forced_manual": "手动切换时 Kiro Crew 有 {count} 个任务在运行，仍然切了",
+    "server.forced_manual_subagents": "手动切换时 Kiro Crew 有 {count} 个子代理正在运行，仍然切了",
     "server.forced_manual_unseen": "手动切换时看不到 Kiro Crew 里的对话，仍然切了",
     "server.forced_manual_unreadable": "手动切换时读不到 Kiro Crew 的运行状态，仍然切了",
     "server.reading_credits": "正在读这个账号的额度…",
