@@ -28,8 +28,11 @@ def get_ui_lang():
     return _LANG["ui_lang"]
 
 
-def t(key, **params):
-    """取一条文案。英文缺哪条就用中文补，中文再缺就用键本身，保证永远有字。"""
+def t(key, /, **params):
+    """取一条文案。英文缺哪条就用中文补，中文再缺就用键本身，保证永远有字。
+
+    key 只能按位置传：文案里的 {key} 由调用方用 key= 塞进 params，不被首个参数吃掉。
+    """
     if _LANG["ui_lang"] == "en":
         text = _EN.get(key)
         if text is None:
