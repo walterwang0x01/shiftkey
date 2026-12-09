@@ -31,10 +31,13 @@ class HistoryTests(_support.TempCase):
         """读取当前测试格子的规范化采样点。"""
         return usage_history.load(self.tmp)["slots"].get(KEY, [])
 
-    def forecast(self, at=NOW, used=None, resets="2027-02-01"):
-        """用当前历史计算预测，读数默认取最后一个采样点。"""
+    def forecast(self, at=NOW, used=None, resets="2027-02-01", line=None):
+        """用当前历史计算预测，读数默认取最后一个采样点；line 不给就走默认切换线。"""
         current = self.points()[-1] if used is None else reading(used, resets=resets)
-        return usage_history.forecast(usage_history.load(self.tmp), KEY, current, at)
+        loaded = usage_history.load(self.tmp)
+        if line is None:
+            return usage_history.forecast(loaded, KEY, current, at)
+        return usage_history.forecast(loaded, KEY, current, at, line=line)
 
     def test_sampling_deduplicates_prunes_and_uses_0600(self):
         self.assertTrue(self.record(NOW - 9 * DAY, 1))
@@ -101,6 +104,34 @@ class HistoryTests(_support.TempCase):
         got = self.forecast(used=10, resets="2027-01-10")
         self.assertEqual(got["status"], "beyond_reset")
         self.assertGreater(got["estimate_at"], NOW)
+
+    def test_forecast_to_the_switch_line(self):
+        self.record(NOW - 7200, 780)
+        self.record(NOW, 800)
+        got = self.forecast(line=90)
+        # 每小时 10，离 90% 还差 100，正好 10 小时
+        self.assertEqual(got["status"], "estimate")
+        self.assertEqual(got["estimate_at"], NOW + 10 * 3600)
+        self.assertEqual(got["line"], 90)
+        self.assertEqual(got["window_hours"], 2)
+
+    def test_forecast_defaults_to_95(self):
+        self.record(NOW - 7200, 780)
+        self.record(NOW, 800)
+        got = self.forecast()
+        # 默认还是到 95%：离 950 还差 150，15 小时
+        self.assertEqual(got["status"], "estimate")
+        self.assertEqual(got["estimate_at"], NOW + 15 * 3600)
+        self.assertEqual(got["line"], 95)
+        self.assertEqual(got["window_hours"], 2)
+
+    def test_forecast_passed_uses_the_switch_line(self):
+        self.record(NOW - 7200, 780)
+        self.record(NOW, 910)
+        got = self.forecast(line=90)
+        self.assertEqual(got["status"], "passed")
+        self.assertEqual(got["line"], 90)
+        self.assertIsNone(got["estimate_at"])
 
     def test_already_above_95_percent_has_no_estimate(self):
         self.record(NOW - 1800, 900, limit=1000)

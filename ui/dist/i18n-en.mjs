@@ -309,7 +309,6 @@ export const EN = {
   "xf02": "{month}/{day} {clock}",
   "xf03": "{hours} h",
   "xf04": "{minutes} min",
-  "xf05": "Forecast (estimate) around {time} to 95% ({remaining} left)",
   "xf06": "This slot used {pct}; nearly full",
   "xl01": "Renamed to \"{name}\"",
   "xl02": "Log in to \"{name}\" again; the name and the original Kiro region stay the same. It does not touch your current account or running conversations.",
@@ -362,4 +361,5 @@ export const EN = {
   "crew.cancel": "Cancel",
   "cards.ask_suffix": "; it will ask you before switching",
   "cards.unseen_line": "Cannot see the chats in Kiro Crew",
+  "format.forecast_line": "Forecast (estimate, at the last {hours}-hour pace) about {time} to {line}% ({remaining} left)",
 };

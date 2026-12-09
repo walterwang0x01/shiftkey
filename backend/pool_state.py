@@ -493,7 +493,7 @@ class PoolState:
                           "region": _region(s["arn"]), "current": k == cur,
                           "reading": r, "full": is_full(r, today, threshold),
                           "level": alert_level(r, threshold), "overage": overage_amount(r),
-                          "prediction": usage_history.forecast(history, k, r, now),
+                          "prediction": usage_history.forecast(history, k, r, now, line=threshold),
                           "overage_cost": round(cost, 2),
                           "error": data["errors"].get(k)})
         nxt = next_slot(ordered_slots(slots, cfg["order"], cfg["skip"]), cur,
