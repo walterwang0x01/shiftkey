@@ -506,7 +506,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, busy_reply(state))
             before = store().current_profile()["arn"]
             code, reply = switch_region(arn)
-            if force and store().current_profile()["arn"] != before:
+            if force and reply.get("ok") and before != arn:
                 log_manual_force(forced_manual_note(state))
             return self._json(code, reply)
 

@@ -217,6 +217,18 @@ class UseSlotForceTests(ServerCase):
         self.assertEqual(self.fake.used, [])
 
 
+class _ProfileCount:
+    """current_profile 的假函数：记调用次数，返回给定 arn。"""
+
+    def __init__(self, arn):
+        self.arn = arn
+        self.count = 0
+
+    def __call__(self):
+        self.count += 1
+        return {"arn": self.arn}
+
+
 class ProfileForceTests(ServerCase):
     """POST /api/profile：换区域同样先问，force 才切。"""
 
@@ -260,6 +272,46 @@ class ProfileForceTests(ServerCase):
         log = "\n".join(self.log_text())
         self.assertIn(i18n.t("server.forced_manual", count=2), log)
         self.assertNotIn("写周报", log)
+
+    def test_profile_switching_to_another_region_reads_current_profile_once(self):
+        self.store.save_account("me")
+        self.patch(busy())
+        counter = _ProfileCount(item(EU)["arn"])
+        with mock.patch.object(self.store, "current_profile", new=counter):
+            with mock.patch.object(server, "switch_region",
+                                   return_value=(200, {"ok": True, "msg": "x", "notice": ""})):
+                status, body = self.post("/api/profile", {"arn": item(US)["arn"], "force": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(counter.count, 1)
+        log = "\n".join(self.log_text())
+        self.assertIn(i18n.t("server.forced_manual", count=2), log)
+
+    def test_profile_switching_to_same_region_reads_current_profile_once(self):
+        self.store.save_account("me")
+        self.patch(busy())
+        counter = _ProfileCount(item(US)["arn"])
+        with mock.patch.object(self.store, "current_profile", new=counter):
+            with mock.patch.object(server, "switch_region",
+                                   return_value=(200, {"ok": True, "msg": "x", "notice": ""})):
+                status, body = self.post("/api/profile", {"arn": item(US)["arn"], "force": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(counter.count, 1)
+        log = "\n".join(self.log_text())
+        self.assertNotIn(i18n.t("server.forced_manual", count=2), log)
+
+    def test_profile_switch_failure_reads_current_profile_once(self):
+        self.store.save_account("me")
+        self.patch(busy())
+        counter = _ProfileCount(item(EU)["arn"])
+        with mock.patch.object(self.store, "current_profile", new=counter):
+            with mock.patch.object(server, "switch_region",
+                                   return_value=(200, {"ok": False, "msg": "x", "notice": ""})):
+                status, body = self.post("/api/profile", {"arn": item(US)["arn"], "force": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(counter.count, 1)
+        log = "\n".join(self.log_text())
+        self.assertNotIn(i18n.t("server.forced_manual", count=2), log)
 
 
 if __name__ == "__main__":
