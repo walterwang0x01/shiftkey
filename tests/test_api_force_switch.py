@@ -75,6 +75,25 @@ class UseForceTests(ServerCase):
         self.assertIn(i18n.t("server.forced_manual", count=2), log)
         self.assertNotIn("写周报", log)
 
+    def test_force_with_subagents_logs_the_subagent_wording(self):
+        self.patch(busy(kind="subagents", count=2, titles=[], subagents=2))
+        status, body = self.post("/api/use", {"name": "acct", "force": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        log = "\n".join(self.log_text())
+        self.assertIn(i18n.t("server.forced_manual_subagents", count=2), log)
+        self.assertNotIn(i18n.t("server.forced_manual", count=2), log)
+        self.assertIn("子代理正在运行", log)
+
+    def test_force_with_running_chats_keeps_the_task_wording(self):
+        self.patch(busy())
+        status, body = self.post("/api/use", {"name": "acct", "force": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        log = "\n".join(self.log_text())
+        self.assertIn(i18n.t("server.forced_manual", count=2), log)
+        self.assertNotIn(i18n.t("server.forced_manual_subagents", count=2), log)
+
     def test_unseen_is_a_409_with_its_kind(self):
         self.patch(busy(kind="unseen", count=0, titles=[]))
         status, body = self.post("/api/use", {"name": "acct"})
