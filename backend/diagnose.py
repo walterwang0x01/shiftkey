@@ -1,8 +1,8 @@
 """ShiftKey 一键自检：只读、独立限时，不碰钥匙串、不触发 macOS 权限弹窗。
 
 十项检查都在守护线程里并行跑。每项有自己的截止时间，另有 20 秒总截止时间；
-卡住的一项只会被标成「有问题」，不会拖住其他项。连接性检查只建立 TCP 连接，
-不发送 HTTP 请求、不附带任何令牌。
+卡住的一项只会被标成「有问题」，不会拖住其他项。连接性检查只做 TLS 握手，
+不发 HTTP 请求、不附带任何令牌。
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import socket
+import ssl
 import stat
 import threading
 import time
@@ -135,14 +136,35 @@ def connection_targets(idc_region=""):
     return targets
 
 
-def socket_connect(host, timeout=CONNECTION_TIMEOUT):
-    """只建立到 443 端口的 TCP 连接并立即关闭；返回 (是否成功, 用时秒数)。"""
-    started = time.monotonic()
+def socket_connect(host, timeout=CONNECTION_TIMEOUT, clock=None,
+                   connect=None, context=None):
+    """连到 443 端口并做完 TLS 握手，量到握手完成为止；返回 (是否成功, 用时秒数)。
+
+    只握手，不发 HTTP 请求、不带任何令牌。握手出错（证书不对、超时、被断开）都算
+    这一次没通。clock/connect/context 默认用真的，测试传假的。
+    """
+    clock = clock or time.monotonic
+    connect = connect or socket.create_connection
+    if context is None:
+        context = ssl.create_default_context()
+    started = clock()
     try:
-        with socket.create_connection((host, 443), timeout=timeout):
-            return True, time.monotonic() - started
+        raw = connect((host, 443), timeout=timeout)
     except Exception:
-        return False, time.monotonic() - started
+        return False, clock() - started
+    try:
+        tls = context.wrap_socket(raw, server_hostname=host)
+        try:
+            tls.close()
+        except Exception:
+            pass
+        return True, clock() - started
+    except Exception:
+        try:
+            raw.close()
+        except Exception:
+            pass
+        return False, clock() - started
 
 
 def _connect_all(targets, connector, attempts, timeout, clock):
