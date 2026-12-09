@@ -65,6 +65,14 @@ def has_encrypted_target(store, d):
     return False
 
 
+def can_write(store, d, filename):
+    """目标现在写得进去吗：有钥匙就能写；拿不到钥匙时，目标不在或本来是明文才行。"""
+    key, _state = _backup_key(store)
+    if key is not None:
+        return True
+    return not _target_is_encrypted(os.path.join(d, filename))
+
+
 def _write_backup_file(store, d, filename, text):
     """写一份备份文件：有钥匙就加密；拿不到钥匙时，目标已经是加密文件就不写
     （把密文换成明文，备份就再也解不开了），目标不在或本来是明文才写明文。

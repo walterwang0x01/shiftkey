@@ -727,15 +727,22 @@ class AccountStore:
             lines.append(line)
         if not hit:
             return False
-        if not self._write_backup_file(d, "auth_kv.tsv", "\n".join(lines) + "\n"):
-            return False     # 目标是加密的、钥匙串暂时读不到：不动它
         # token.hex 是同一个令牌的另一份（切换时写进钥匙串），一样只在它还是旧的时才换
+        writes = ["auth_kv.tsv"]
         if key == keychain.SERVICE_TOKEN:
             token_text, token_state = self._read_backup_file(d, "token.hex")
             if (token_state == "" and token_text is not None
                     and token_text.strip().lower() == old_hex):
-                if not self._write_backup_file(d, "token.hex", new_hex):
-                    return False
+                writes.append("token.hex")
+        # 两个目标先都确认能写，再动手：有一个不能写（加密的、钥匙又拿不到），
+        # 就两个都不写，返回失败，免得写了一个、另一个被拒。
+        if not all(backup_files.can_write(self, d, filename) for filename in writes):
+            return False
+        if not self._write_backup_file(d, "auth_kv.tsv", "\n".join(lines) + "\n"):
+            return False
+        if "token.hex" in writes:
+            if not self._write_backup_file(d, "token.hex", new_hex):
+                return False
         return True
 
     @staticmethod

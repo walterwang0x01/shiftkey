@@ -7,11 +7,13 @@ import subprocess
 import threading
 import time
 import unittest
+from unittest import mock
 
 import _support
 from _support import FakeKeychain, TempCase, read_kv, read_state, fake_cli
 
 import account_store
+import backup_files
 import diagnose
 import keychain
 import server
@@ -523,6 +525,45 @@ class UpdateBackupTests(TempCase):
         ok, msg = self.store.update_backup("nope")
         self.assertFalse(ok)
         self.assertIn("没有叫", msg)
+
+
+class ReplaceLoginRowTests(TempCase):
+    """刷新令牌写回备份：两个文件先都确认能写，有一个不能写就两个都不写。"""
+
+    OLD = "TOKEN-IN-DB"
+    NEW = "NEW-TOKEN-TEXT"
+
+    def setUp(self):
+        super().setUp()
+        # auth_kv 里那行和钥匙串里那条是同一个令牌，两个文件才有同一个旧值
+        self.kc.items[keychain.SERVICE_TOKEN] = b"TOKEN-IN-DB"
+        self.store.save_account("acct")
+        self.d = self.store.acct_dir("acct")
+
+    def read(self, name):
+        with open(os.path.join(self.d, name), "rb") as handle:
+            return handle.read()
+
+    def test_nothing_changes_when_one_target_cannot_be_written(self):
+        before_kv = self.read("auth_kv.tsv")
+        before_token = self.read("token.hex")
+        real = backup_files.can_write
+
+        def can_write(store, d, filename):
+            return filename != "token.hex" and real(store, d, filename)
+
+        with mock.patch.object(backup_files, "can_write", can_write):
+            ok = self.store.replace_login_row("acct", keychain.SERVICE_TOKEN, self.OLD, self.NEW)
+        self.assertFalse(ok)
+        self.assertEqual(self.read("auth_kv.tsv"), before_kv)
+        self.assertEqual(self.read("token.hex"), before_token)
+
+    def test_both_targets_are_replaced_when_both_can_be_written(self):
+        self.assertTrue(self.store.replace_login_row("acct", keychain.SERVICE_TOKEN,
+                                                     self.OLD, self.NEW))
+        kv = self.read("auth_kv.tsv").decode("utf-8")
+        self.assertIn(self.NEW.encode().hex(), kv.lower())
+        self.assertEqual(self.read("token.hex").decode("ascii"), self.NEW.encode().hex())
 
 
 class SwitchRegionSafetyTests(TempCase):
