@@ -211,8 +211,39 @@ def running_view():
 
 
 def busy_reply(state):
-    return {"ok": False, "busy": True, "reason": state.get("reason") or i18n.t("server.tasks_running"),
-            "sessions": state.get("sessions") or []}
+    """409：告诉页面是哪一种忙、有几个在跑，最多列 5 个会话，其余只给个数。"""
+    sessions = [{"key": str(s.get("key") or ""), "title": str(s.get("title") or "")[:60]}
+                for s in (state.get("sessions") or []) if isinstance(s, dict)]
+    return {"ok": False, "busy": True, "kind": state.get("kind") or "",
+            "reason": state.get("reason") or i18n.t("server.tasks_running"),
+            "running": crew_count(state), "sessions": sessions[:5],
+            "more": max(0, len(sessions) - 5)}
+
+
+def forced_manual_note(state):
+    """手动切换时 Crew 在忙，切成功后记进最近记录的那一句：只写个数，不写标题。"""
+    kind = (state or {}).get("kind") or ""
+    if kind in ("running", "subagents"):
+        return i18n.t("server.forced_manual", count=crew_count(state))
+    if kind == "unseen":
+        return i18n.t("server.forced_manual_unseen")
+    if kind == "unreadable":
+        return i18n.t("server.forced_manual_unreadable")
+    return ""
+
+
+def log_manual_force(text):
+    """把手动强切那一笔记进最近记录；记不进去也不影响已经切好的号。"""
+    if not text:
+        return
+    state = pool_state_instance()
+    try:
+        with state.lock:
+            data = pool_state.load(state.root)
+            state._log(data, text)
+            pool_state.save(data, state.root)
+    except Exception:
+        pass
 
 
 def auto_crew_busy():
@@ -458,9 +489,13 @@ class Handler(BaseHTTPRequestHandler):
             if not profile_picker.ARN_RE.match(arn):
                 return self._json(400, {"ok": False, "msg": i18n.t("route.unknown_region")})
             state = running_state()
-            if state.get("busy"):
+            force = data.get("force") is True
+            if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
+            before = store().current_profile()["arn"]
             code, reply = switch_region(arn)
+            if force and store().current_profile()["arn"] != before:
+                log_manual_force(forced_manual_note(state))
             return self._json(code, reply)
 
         if self._route() == "/api/login/start":
@@ -527,10 +562,12 @@ class Handler(BaseHTTPRequestHandler):
             if not account_store.NAME_RE.match(name):
                 return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             state = running_state()
-            if state.get("busy"):
+            force = data.get("force") is True
+            if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
             ok, msg = store().use_account(name)
             if ok:
+                log_manual_force(forced_manual_note(state))
                 pool_instance().refresh_in_background()
             return self._json(200, {"ok": ok, "busy": False, "msg": msg,
                                     "notice": restart_notice() if ok else ""})
@@ -549,9 +586,12 @@ class Handler(BaseHTTPRequestHandler):
             if slot["email"].lower() in expired_login_emails():
                 return self._json(400, {"ok": False, "msg": i18n.t("route.login_expired")})
             state = running_state()
-            if state.get("busy"):
+            force = data.get("force") is True
+            if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
             ok, msg = source.use_slot(name, arn)
+            if ok and msg != i18n.t(pool_state.ALREADY_THIS_SLOT):
+                log_manual_force(forced_manual_note(state))
             if not ok and msg == pool_state.SWITCH_BUSY:
                 text = i18n.t(msg)
                 return self._json(409, {"ok": False, "busy": True, "msg": text,
