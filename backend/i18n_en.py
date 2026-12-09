@@ -401,7 +401,7 @@ EN = {
     # ---- private_browser: incognito window ----
     "private_browser.copy_hint": ("Tap \"Copy link\", open an incognito window in Chrome with "
                                   "Cmd+Shift+N, and paste it there."),
-    "private_browser.not_aws": "That link does not look like an AWS sign-in page; nothing was opened",
+    "private_browser.not_listed": ("Did not open it automatically: this link is not an AWS sign-in page that ShiftKey knows. Once you are sure it is an AWS address, {hint}"),
     "private_browser.no_chrome": "Chrome was not found. {hint}",
     "private_browser.slow_chrome": ("Chrome took too long. If macOS showed a prompt, choose OK and try "
                                     "again; or {hint}"),
