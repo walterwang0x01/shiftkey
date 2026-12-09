@@ -14,13 +14,18 @@ each Kiro region.
   automatically (off by default): when the current slot reaches the threshold
   (95% by default), it first waits for the kiro-cli chat in a terminal to close
   and for Kiro Crew tasks to finish, checking the credits once a minute, then
-  moves to the next slot in the list that still has credits. If nothing goes
-  idle by 98%, it stops waiting, switches anyway and tells you. When it
-  switches without waiting, tasks Kiro Crew is running may fail or keep using
-  the old account for a while, and a kiro-cli chat open in a terminal has to be
-  closed and opened again.
-- Shows the credits left and the overage estimate for each account and region.
-- Sends a reminder when a slot reaches 95%, runs out, or starts overage.
+  moves to a slot that still has credits. In the auto-switch card you choose
+  which slot to pick: list order (the default) or the slot with the most credits
+  left. If nothing goes idle by 98%, it stops waiting, switches anyway and tells
+  you. When it switches without waiting, tasks Kiro Crew is running may fail or
+  keep using the old account for a while, and a kiro-cli chat open in a terminal
+  has to be closed and opened again.
+- Shows the credits left and the overage estimate for each account and region,
+  and forecasts when each slot will reach your switch line, estimated from the
+  last 2 hours' pace.
+- Sends a reminder when a slot reaches 95%, runs out, or starts overage. It also
+  reminds you when a saved login expires, at most once a day per account; the
+  text shows only the account name, never the email.
 - A one-click self-check covers the kiro-cli command, the login, the Kiro
   region, the network, the Kiro Crew gateway, the Kiro Crew chats, the config
   directory permissions, expired backups, backup encryption, and the running
@@ -135,8 +140,8 @@ Uninstalling does not delete the backups in `~/.shiftkey`.
   online by itself, and open the AWS sign-in page it gives in a Chrome incognito
   window. Only `*.awsapps.com` and `device.sso.<region>.amazonaws.com` pages are
   opened.
-- The self-check opens TCP connections to port 443 of the `management` and
-  `oidc` hosts above. It sends no data.
+- The self-check does a TLS handshake to port 443 of the `management` and
+  `oidc` hosts above and times it. It sends no data.
 - It calls the local Kiro Crew gateway: `/api/apps/shiftkey/token`,
   `/api/chat/slots`, `/api/status`, `/api/sessions/usage` and
   `/api/notifications/push`.
@@ -184,11 +189,14 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 - 保存你添加的每个账号的 `kiro-cli` 登录。
 - 手动切换账号和 Kiro 区域。也可以打开自动切换（默认关）：当前这一格用到切换线
   （默认 95%）时，先等终端里的 kiro-cli 聊天关掉、Kiro Crew 的任务跑完，等的时候
-  每分钟查一次额度；空下来就按列表顺序换到下一格还有额度的。到 98% 还没空下来就
-  不等了，直接切，再提醒你。不等就切时，Kiro Crew 正在跑的任务可能出错，或者还会
-  用旧号一会儿；终端里开着的 kiro-cli 聊天要关掉再重新打开。
-- 显示每个账号、每个区域还能用多少额度，以及超额估算。
-- 某一格到 95%、用完或开始超额时提醒你。
+  每分钟查一次额度；空下来就换到还有额度的一格。在自动切换卡片里可以选切到哪一格：
+  按列表顺序（默认），或者剩余额度最多的那一格先。到 98% 还没空下来就不等了，直接
+  切，再提醒你。不等就切时，Kiro Crew 正在跑的任务可能出错，或者还会用旧号一会儿；
+  终端里开着的 kiro-cli 聊天要关掉再重新打开。
+- 显示每个账号、每个区域还能用多少额度，以及超额估算；还会预计每一格大约什么时候
+  用到你的切换线，按最近 2 小时的速度估。
+- 某一格到 95%、用完或开始超额时提醒你。账号登录过期时也会提醒，同一个账号一天最
+  多一次；提醒文字里只有账号名，不出现邮箱。
 - 一键自检：kiro-cli 命令、登录、Kiro 区域、网络、Kiro Crew 网关、Kiro Crew 对话、
   配置目录权限、过期备份、备份加密，以及正在跑的程序。
 
@@ -279,8 +287,8 @@ kirocrew app enable shiftkey
 - 「登录新账号」和「重新登录」会运行 `kiro-cli login`（它自己也会联网），并在
   Chrome 无痕窗口里打开它给出的 AWS 登录页。只打开 `*.awsapps.com` 和
   `device.sso.<区域>.amazonaws.com` 的页面。
-- 自检会对上面 `management` 和 `oidc` 这几个主机的 443 端口建 TCP 连接，不发送
-  任何数据。
+- 自检会对上面 `management` 和 `oidc` 这几个主机的 443 端口做 TLS 握手，并量这次
+  握手的时间，不发送任何数据。
 - 它会访问本机的 Kiro Crew 网关：`/api/apps/shiftkey/token`、`/api/chat/slots`、
   `/api/status`、`/api/sessions/usage` 和 `/api/notifications/push`。
 - 填了飞书机器人地址时，它会连 `open.feishu.cn` 或 `open.larksuite.com`，把同样的
