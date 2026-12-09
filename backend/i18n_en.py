@@ -80,7 +80,6 @@ EN = {
     # ---- auto_switch: automatic switching ----
     "auto_switch.terminal_busy": "A kiro-cli session is running in a terminal; wait for it to finish before switching",
     "auto_switch.check_in_progress": "Automatic switching is checking; try again in a moment",
-    "auto_switch.terminal_state_unreadable": "Cannot read the running state; not switching",
     "auto_switch.terminal_busy_generic": "Tasks are running; wait for them to finish",
     "auto_switch.crew_check_failed": "Cannot read Kiro Crew's running state: checking failed; not switching",
     "auto_switch.crew_busy_generic": "Kiro Crew has tasks running; wait for them to finish",
