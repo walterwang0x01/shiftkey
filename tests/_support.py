@@ -64,10 +64,13 @@ _original_thread_start = threading.Thread.start
 
 
 def _all_thread_start(self, *args, **kwargs):
-    """记下起这个线程时正在跑哪个测试，再照常 start。"""
-    self._sk_owner = _ACTIVE_TEST
-    if _ACTIVE_TEST is not None:
-        _THREADS_BY_TEST.setdefault(_ACTIVE_TEST, []).append(self)
+    """记下起这个线程时正在跑哪个测试，再照常 start。
+
+    线程里再起的线程算在起外层线程的那个测试头上：外层线程身上有 _sk_owner 就用它，
+    没有才用现在正在跑的测试。"""
+    self._sk_owner = _owner_test()
+    if self._sk_owner is not None:
+        _THREADS_BY_TEST.setdefault(self._sk_owner, []).append(self)
     return _original_thread_start(self, *args, **kwargs)
 
 
@@ -176,10 +179,23 @@ _KIND_TEXT = {"notify": "真的系统通知（osascript）",
               "security": "真的 /usr/bin/security",
               "process": "真的 /usr/bin/pgrep"}
 _JOIN_BUDGET = 3.0
+# 整次测试收尾时，等上一个测试没等到的线程，最多等这么久（不和 _JOIN_BUDGET 共用）
+_LATE_CHECK_BUDGET = 10.0
+_PENDING_THREADS = []
+
+
+class _WholeRunCheck(unittest.TestCase):
+    """整次测试收尾检查用的占位测试：晚到的记录挂在它身上报出来。"""
+
+    def runTest(self):
+        pass
+
+    def __str__(self):
+        return "整次收尾检查（late guard records）"
 
 
 def _join_started_threads(test):
-    """等这个测试起过的线程收尾，最多等几秒；一直在跑的后台循环不等死。"""
+    """等这个测试起过的线程收尾，最多等几秒；等不到的先记下来，整次收尾再等。"""
     threads = _THREADS_BY_TEST.pop(test, [])
     deadline = time.monotonic() + _JOIN_BUDGET
     for thread in threads:
@@ -189,6 +205,8 @@ def _join_started_threads(test):
         if remaining <= 0:
             break
         thread.join(remaining)
+        if thread.is_alive():
+            _PENDING_THREADS.append(thread)
 
 
 def _guarded_test_case_run(self, result=None):
@@ -227,6 +245,42 @@ def _guarded_test_case_run(self, result=None):
 
 
 unittest.TestCase.run = _guarded_test_case_run
+
+_original_stop_test_run = unittest.TestResult.stopTestRun
+
+
+def _late_records_text(leftovers):
+    """把整次收尾时还剩下的记录拼成报错文字，写明是哪个测试起的线程。"""
+    parts = []
+    for kind, text, owner in leftovers:
+        parts.append("后台线程在 " + str(owner) + " 结束以后才记到" + _KIND_TEXT[kind]
+                     + "，不能算到别的测试头上：" + text)
+    return "；".join(parts)
+
+
+def _guarded_stop_test_run(self):
+    """整次测试收尾：先等上个测试没等到的线程（最多 _LATE_CHECK_BUDGET），再取走
+    剩下的记录；有就记一笔失败，让整次测试以失败结束，不能悄悄丢掉。"""
+    deadline = time.monotonic() + _LATE_CHECK_BUDGET
+    for thread in list(_PENDING_THREADS):
+        if thread is threading.current_thread() or not thread.is_alive():
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        thread.join(remaining)
+    _PENDING_THREADS.clear()
+    leftovers = []
+    for kind in ("notify", "security", "process"):
+        leftovers.extend((kind, text, owner) for text, owner in _take(kind))
+    if leftovers:
+        holder = _WholeRunCheck()
+        message = _late_records_text(leftovers)
+        self.addError(holder, (AssertionError, AssertionError(message), None))
+    return _original_stop_test_run(self)
+
+
+unittest.TestResult.stopTestRun = _guarded_stop_test_run
 
 WHOAMI = (
     '{"accountType":"IamIdentityCenter",'
