@@ -315,6 +315,7 @@ ZH = {
     "running_check.check_failed": "读不到运行状态：检查过程出错",
     "running_check.busy_sessions": "{count} 个任务在运行",
     "running_check.subagents_running": "有 {count} 个子代理正在运行",
+    "running_check.unseen": "看不到 Kiro Crew 里的对话（没批准 ShiftKey 看你开的对话，或者现在一个对话都没开）",
     # ---- profile_picker：选区域 ----
     "profile_picker.no_profiles": "这个账号没开通 Kiro，没有可选的区域",
     "profile_picker.not_logged_in": "当前没有登录",

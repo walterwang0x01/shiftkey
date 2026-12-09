@@ -106,7 +106,11 @@ class IdleTests(unittest.TestCase):
         self.assertEqual(result["sessions"], [])
 
     def test_empty_slots(self):
-        self.assertFalse(running_check.check_running(env=env(), opener=FakeGateway())["busy"])
+        # 1.2.2 起 [] 只说明看不到（可能没批准），算忙，kind 是 unseen
+        result = running_check.check_running(env=env(), opener=FakeGateway())
+        self.assertTrue(result["busy"])
+        self.assertEqual(result["kind"], "unseen")
+        self.assertEqual(result["chats"], 0)
 
     def test_requests_all_sessions(self):
         gw = FakeGateway()
