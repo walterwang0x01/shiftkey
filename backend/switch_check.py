@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import account_store
 import i18n
@@ -27,10 +28,28 @@ class Outcome(str):
         return obj
 
 
+# 说明里不该给人看的东西：ARN、邮箱和 12 位的 AWS 账号数字（ARN 里也有账号 ID）
+_HIDDEN = (
+    re.compile(r"arn:[A-Za-z0-9:/._+=,@-]+"),
+    re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"),
+    re.compile(r"(?<!\d)\d{12}(?!\d)"),
+)
+
+
+def clean(text):
+    """把 ARN、邮箱和 12 位账号数字换成「…」：给人看的字里只留备份名和区域。"""
+    out = str(text or "")
+    for pattern in _HIDDEN:
+        out = pattern.sub("…", out)
+    return out
+
+
 def outcome(kind, where, why):
-    """按种类挑一句给人看的话。where 是「名字」加区域，why 是原来那一步给的原因。"""
+    """按种类挑一句给人看的话。where 是「名字」加区域，why 是原来那一步给的原因。
+
+    只洗 why：kiro-cli 屏幕上的那句话可能带着 ARN 和邮箱，不能进提醒和「最近记录」。"""
     key = "switch_check.reverted" if kind == REVERTED else "switch_check.revert_failed"
-    return Outcome(kind, i18n.t(key, where=where, why=why))
+    return Outcome(kind, i18n.t(key, where=where, why=clean(why)))
 
 
 def take(store):
