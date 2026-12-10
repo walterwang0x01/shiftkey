@@ -34,6 +34,7 @@ import proxy_guard
 import regions
 import running_check
 import settings
+import switch_check
 import update_check
 import usage_export
 import usage
@@ -262,6 +263,11 @@ def switch_changes_nothing(name):
 
 def log_manual_force(text):
     """把手动强切那一笔记进最近记录；记不进去也不影响已经切好的号。"""
+    log_pool_note(text)
+
+
+def log_pool_note(text):
+    """把一句话记进账号池的最近记录；记不进去也不影响已经做完的事。"""
     if not text:
         return
     state = pool_state_instance()
@@ -272,6 +278,44 @@ def log_manual_force(text):
             pool_state.save(data, state.root)
     except Exception:
         pass
+
+
+def login_taken(name):
+    """手动切完马上核对：现在的登录就是这份备份吗。是返回空串，不是返回原因。
+
+    现跑一次 whoami（不用缓存）；读不到邮箱、或者登录的不是这份备份，都算没生效。
+    """
+    now = store().current()
+    if not now.get("email"):
+        return i18n.t("switch_check.why_no_whoami")
+    if account_store.login_key(now) != account_store.login_key(store().backup_whoami(name)):
+        return i18n.t("switch_check.why_other_login")
+    return ""
+
+
+def use_account_checked(name):
+    """手动切到这份备份，切完马上核对；没生效就照留底换回。
+
+    返回 (ok, 说明, 换回了没有)：说明在换回时是带 kind 的 Outcome。
+    """
+    snap = switch_check.take(store())
+    ok, msg = store().use_account(name)
+    if ok:
+        why = login_taken(name)
+        if not why:
+            return True, msg, False
+    else:
+        why = msg
+        if snap is not None and not switch_check.changed(store(), snap):
+            return False, msg, False     # 什么都没写进去，不用换回
+    if snap is None:
+        return False, why, False
+    reverted, _why = switch_check.restore(store(), snap)
+    kind = switch_check.REVERTED if reverted else switch_check.REVERT_FAILED
+    prof = store().backup_profile(name)
+    where = i18n.t("pool_state.where", name=name,
+                   region=regions.kiro_label(profile_picker.region_of(prof["arn"])))
+    return False, switch_check.outcome(kind, where, why), reverted
 
 
 def auto_crew_busy():
@@ -594,11 +638,14 @@ class Handler(BaseHTTPRequestHandler):
             if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
             unchanged = switch_changes_nothing(name)
-            ok, msg = store().use_account(name)
+            ok, msg, reverted = use_account_checked(name)
             if ok:
                 if not unchanged:
                     log_manual_force(forced_manual_note(state))
                 pool_instance().refresh_in_background()
+            elif reverted or getattr(msg, "kind", ""):
+                # 没生效、已经换回：这一笔也记进最近记录（手动切换不推提醒）
+                log_pool_note(msg)
             return self._json(200, {"ok": ok, "busy": False, "msg": msg,
                                     "notice": restart_notice() if ok else ""})
 

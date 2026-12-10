@@ -396,6 +396,49 @@ def fake_cli(output=WHOAMI, returncode=0):
     return runner
 
 
+def set_token(db, text):
+    """把数据库里登录令牌那一行改成 text（和真 kiro-cli 一样存文字）。"""
+    value = str(text).replace("'", "''")
+    sql = ("INSERT INTO auth_kv(key, value) VALUES('" + keychain.SERVICE_TOKEN + "', '" + value
+           + "') ON CONFLICT(key) DO UPDATE SET value=excluded.value;")
+    subprocess.run(["sqlite3", db], input=sql, text=True, check=True)
+
+
+def cli_from_db(db, mapping, default=None):
+    """假的 kiro-cli：whoami 按数据库里现在那一行登录令牌回，换了号就跟过去。
+
+    mapping 是 {令牌原文: whoami 输出}；认不出来的令牌回 default（不给就用 WHOAMI）。
+    """
+    calls = []
+
+    def runner(args, inp=None):
+        calls.append(list(args))
+        names = [str(a) for a in (args or [])]
+        if "whoami" not in names[:2]:      # args[0] 是 kiro-cli 的路径
+            return Proc(0, "")
+        try:
+            token = bytes.fromhex(read_kv(db).get(keychain.SERVICE_TOKEN, "")).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            token = ""
+        return Proc(0, mapping.get(token, default if default is not None else WHOAMI))
+
+    runner.calls = calls
+    return runner
+
+
+def save_backup(store, db, name, token, text):
+    """用指定的登录令牌存一份备份，存完把数据库里的登录还回原样。
+
+    备份里的 auth_kv 就带着这个令牌；配上 cli_from_db，切过去以后 whoami 就回这个账号。
+    """
+    before = read_kv(db).get(keychain.SERVICE_TOKEN, "")
+    set_token(db, token)
+    try:
+        return store.save_account(name, text)
+    finally:
+        set_token(db, bytes.fromhex(before).decode("utf-8", "replace"))
+
+
 def make_db(path, auth_rows=None, state_rows=None):
     """建一个最小可用的 data.sqlite3（只有 auth_kv 与 state）。"""
     stmts = [
