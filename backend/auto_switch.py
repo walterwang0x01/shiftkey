@@ -251,6 +251,7 @@ class AutoSwitch:
             self.lock.release()
             self._notify_notices(notices)
             self.state._notify_alerts(alerts)
+            self.state.write_state()
 
     def _check(self, data, notices, enabled, cfg=None):
         cfg = cfg or settings.load(self.root)
@@ -455,6 +456,7 @@ class AutoSwitch:
                         self.lock.release()
                         self._notify_notices(notices)
                         self.state._notify_alerts(alerts)
+                        self.state.write_state()
                     if waiting_again:
                         continue
                     return              # 切完（或全满）就收工

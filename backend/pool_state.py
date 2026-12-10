@@ -22,6 +22,7 @@ import time
 
 import notify_push
 import settings
+import state_file
 import switch_check
 import usage_history
 import daily
@@ -392,6 +393,7 @@ class PoolState:
         """手动一步切到指定账号和区域；刷新额度或另一处在切时立即拒绝，不排队。"""
         if not self.lock.acquire(blocking=False):
             return False, SWITCH_BUSY
+        switched = False
         try:
             slot = next((s for s in self.pool()
                          if s["name"] == name and s["arn"] == arn), None)
@@ -403,9 +405,12 @@ class PoolState:
             ok, msg = self._apply(slot)
             if not ok:
                 return False, msg or i18n.t("pool_state.switch_failed")
+            switched = True
             return True, i18n.t("pool_state.switched_to", name=slot["name"], region=_region(slot["arn"]))
         finally:
             self.lock.release()
+            if switched:
+                self.write_state()
 
     def record_pool(self, results, now=None):
         """把账号池刷新的结果并进来：每格的读数、这次没读到的原因、每个账号能用的区域。
@@ -450,6 +455,7 @@ class PoolState:
                 pass
             save(data, self.root)
         self._notify_alerts(alerts)
+        self.write_state()
         return data
 
     def _login_expired_alerts(self, data, now, current_email):
@@ -585,6 +591,18 @@ class PoolState:
             data = load(self.root)
             self._log(data, i18n.t("pool_state.feishu_failed_log", why=why or i18n.t("pool_state.push_failed_unknown")))
             save(data, self.root)
+
+    def write_state(self):
+        """把当前状态写成 state.json（给菜单栏工具读）。出任何错都吞掉，不影响别的。
+
+        调用方在锁外调；里面自己读 pool.json 和设置，拿到的就是最后那次的样子。"""
+        try:
+            root = self.root or ROOT
+            data = load(root)
+            state_file.write(root, state_file.build(self.view(), settings.load(root), data,
+                                                    store=self.store))
+        except Exception:
+            pass
 
     def view(self):
         """给页面看：每一格的额度、下一格和最近的提醒记录。

@@ -420,6 +420,7 @@ def switch_region(arn):
         return 200, {"ok": False, "msg": ((msg or i18n.t("pool_state.cli_switch_failed"))
                                       + i18n.t("server.region_unchanged_suffix"))}
     pool_instance().refresh_in_background()
+    pool_state_instance().write_state()
     # 这个账号的备份也跟着记下新区域，以后切回这个账号时还是这个区域
     note = ""
     name = store().primary_backup(account_store.login_key(store().current_for_display()))
@@ -644,6 +645,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not unchanged:
                     log_manual_force(forced_manual_note(state))
                 pool_instance().refresh_in_background()
+                pool_state_instance().write_state()
             elif reverted or getattr(msg, "kind", ""):
                 # 没生效、已经换回：这一笔也记进最近记录（手动切换不推提醒）
                 log_pool_note(msg)
@@ -693,6 +695,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(on, bool):
                 return self._json(400, {"ok": False, "msg": i18n.t("route.enabled_not_bool")})
             auto_instance().set_enabled(on)
+            pool_state_instance().write_state()
             if on:
                 _check_in_background()          # 打开就先查一次，不用等 10 分钟
             return self._json(200, {"ok": True, "msg": i18n.t("route.auto_switch_on") if on else i18n.t("route.auto_switch_off"),
@@ -711,6 +714,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "msg": bad})
             if accepted:
                 settings.save(accepted, pool_state_instance().root)
+                pool_state_instance().write_state()
                 if "ui_lang" in accepted:
                     i18n.set_ui_lang(accepted["ui_lang"])
             return self._json(200, {"ok": True, "msg": i18n.t("route.settings_saved"),
