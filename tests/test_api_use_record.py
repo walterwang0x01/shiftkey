@@ -76,6 +76,20 @@ class UseRecordTests(ServerCase):
         self.assertTrue(body["ok"], body)
         self.assertTrue(self.recorded(), "那份备份存的是另一个区域，要记一笔")
 
+    def test_both_regions_empty_counts_as_a_change(self):
+        """两边都没记区域（都是空串）不能当成没变：switch_changes_nothing 要返回 False。
+
+        走 /api/use 时，没区域的备份会被 use_account 挡下（不切、也不记），所以这里
+        直接问那个判断函数，钉住「要记一笔」的决定。
+        """
+        set_profile(self.db, "")
+        self.store.save_account("acct", whoami_text(CURRENT_EMAIL))
+        self.assertEqual(self.store.backup_profile("acct")["arn"], "")
+        self.assertEqual(self.store.current_profile()["arn"], "")
+        acc = [a for a in self.store.list_accounts()["accounts"] if a["name"] == "acct"][0]
+        self.assertTrue(acc["same_login"], "同一个账号，只差区域")
+        self.assertFalse(server.switch_changes_nothing("acct"), "两边都没区域，不能算没变")
+
     def test_switching_to_another_account_is_recorded(self):
         self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
         self.store.save_account("other", whoami_text("other@example.com", US_ARN))
