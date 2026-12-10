@@ -38,6 +38,11 @@ each Kiro region.
 - Each saved account can carry a short note. Write it in the "···" menu of that
   row: at most 30 characters, kept on this computer only, included when you
   export, and ignored by older versions when they import it.
+- Each account also has a usage chart: in the "···" menu of that row, "Usage
+  chart" shows the last 7 or 30 days. It reads the same `daily.json` as "Export
+  usage". The numbers start on the day ShiftKey began keeping them; this is the
+  reading ShiftKey saw, not a bill, and a day with no reading stays blank. Data
+  from before 1.2.0 only goes back 8 days (it was filled in from `history.json`).
 - Shows the credits left and the overage estimate for each account and region,
   and forecasts when each slot will reach your switch line, estimated from the
   last 2 hours' pace.
@@ -232,6 +237,10 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
   切换线切。
 - 每个账号可以写一句备注：在那一行的「···」里写，最多 30 个字，只存在这台电脑上，导出
   时会带上，旧版导入时会忽略它。
+- 每个账号还能看额度曲线：在那一行的「···」里点「额度曲线」，可以看最近 7 天或 30 天。
+  它和「导出用量」用的是同一份 `daily.json`。从 ShiftKey 开始记录那天起才有数；这是
+  ShiftKey 看到的读数，不是账单，空着的日子是那天没读到。1.2.0 以前的数据只有最近
+  8 天（是用 `history.json` 补的）。
 - 显示每个账号、每个区域还能用多少额度，以及超额估算；还会预计每一格大约什么时候
   用到你的切换线，按最近 2 小时的速度估。
 - 某一格到 95%、用完或开始超额时提醒你。账号登录过期时也会提醒，同一个账号一天最
