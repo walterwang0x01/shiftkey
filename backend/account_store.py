@@ -29,6 +29,7 @@ import backup_crypto   # use_account 里的钥匙状态判断还要用
 import backup_files
 import i18n
 import keychain
+import notes
 import kiro_api
 import regions
 
@@ -532,6 +533,7 @@ class AccountStore:
                 "can_relogin": not mine,
                 "duplicate_of": "" if info is primary else primary["name"],
                 "no_region": not prof["arn"],
+                "note": notes.read(self, info["name"]),
             })
             locked, locked_state = self.backup_locked(info["name"])
             items[-1]["backup_locked"] = locked

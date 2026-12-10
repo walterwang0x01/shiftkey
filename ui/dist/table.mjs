@@ -136,6 +136,8 @@ function AccountRow(props) {
           "aria-expanded": expanded, "data-testid": "account-expand" }, expanded ? "▾" : "▸"),
         h("button", { type: "button", className: "kf-name-button", title: account.email || "",
           onClick: onExpand, "data-testid": "account-name" }, account.name),
+        account.note ? h("span", { className: "kf-badge", "data-testid": "account-note" },
+          account.note) : null,
         account.duplicate_of ? h("span", { className: "kf-tag",
           title: t("xt02", { name: account.duplicate_of }) }, t("xt12")) : null,
         account.login_expired ? h("span", { className: "kf-pill bad", "data-testid": "login-expired" }, t("t124")) : null,
@@ -152,6 +154,8 @@ function AccountRow(props) {
         menu === account.name
           ? h("div", { className: "kf-menu" },
               h("div", { className: "kf-mi", onClick: () => onAction("rename", account) }, t("t126")),
+              h("div", { className: "kf-mi", "data-testid": "note-mi",
+                onClick: () => onAction("note", account) }, t("note.menu")),
               account.current ? h("div", { className: "kf-mi", onClick: () => onAction("region", account) }, t("t127")) : null,
               account.current ? h("div", { className: "kf-mi", onClick: () => onAction("save", account) }, t("t128")) : null,
               account.can_relogin && !account.current
