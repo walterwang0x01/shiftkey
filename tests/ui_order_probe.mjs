@@ -381,6 +381,9 @@ switch (process.argv[2]) {
     byTestId(tree, "order-row-2").props.onDragOver(fakeEvent().ev);
     tree = await settle();
     assert.ok(rowCls(tree, 2).includes("drop-above"), "往上拖，线画在上边");
+    const drop = fakeEvent();
+    byTestId(tree, "order-row-2").props.onDrop(drop.ev);
+    assert.ok(drop.log.prevented >= 1, "onDrop 调了 preventDefault");
     break;
   }
   case "drag-rerender": {
