@@ -237,12 +237,23 @@ def forced_manual_note(state):
     return ""
 
 
-def same_login_account(name):
-    """目标账号是不是现在登录的账号：同一个登录 key，切了也白切。"""
-    for acc in store().list_accounts().get("accounts", []):
-        if acc.get("name") == name:
-            return bool(acc.get("same_login"))
-    return False
+def switch_changes_nothing(name):
+    """切到这一份备份是不是真的一点没变：同一份账号，而且存的区域就是现在的区域。
+
+    只有「切了也白切」才不记那一笔「仍然切了」。查号、读备份出错都当 False（照旧记
+    一笔），切换本身照常进行，不会因为这里的查询卡住。
+    """
+    try:
+        same = False
+        for acc in store().list_accounts().get("accounts", []):
+            if acc.get("name") == name:
+                same = bool(acc.get("same_login"))
+                break
+        if not same:
+            return False
+        return store().backup_profile(name)["arn"] == store().current_profile()["arn"]
+    except Exception:
+        return False
 
 
 def log_manual_force(text):
@@ -578,10 +589,10 @@ class Handler(BaseHTTPRequestHandler):
             force = data.get("force") is True
             if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
-            same_login = same_login_account(name)
+            unchanged = switch_changes_nothing(name)
             ok, msg = store().use_account(name)
             if ok:
-                if not same_login:
+                if not unchanged:
                     log_manual_force(forced_manual_note(state))
                 pool_instance().refresh_in_background()
             return self._json(200, {"ok": ok, "busy": False, "msg": msg,
