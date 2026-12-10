@@ -391,9 +391,13 @@ class PoolState:
 
         results 是 [{"email", "profiles"（None = 这次没列出来，留着上次的）, "readings", "errors"}]，
         readings / errors 都按 ARN 分。读到了就去掉那格以前的错误；没读到只记原因，旧读数留着。
+        查现在登录的是谁、查登录过期这两步出错都不影响记读数，最多少一条提醒。
         """
         now = int(self.clock() if now is None else now)
-        current_email = (self._current()[0] or "").lower()
+        try:
+            current_email = (self._current()[0] or "").lower()
+        except Exception:
+            current_email = ""
         with self.lock:
             data = load(self.root)
             daily.backfill_from_history(self.root or ROOT)
@@ -419,7 +423,10 @@ class PoolState:
                         "kind": str(kind or "")[:40]}
             data["pool_refreshed"] = now
             alerts = self._alerts(data)
-            alerts.extend(self._login_expired_alerts(data, now, current_email))
+            try:
+                alerts.extend(self._login_expired_alerts(data, now, current_email))
+            except Exception:
+                pass
             save(data, self.root)
         self._notify_alerts(alerts)
         return data
