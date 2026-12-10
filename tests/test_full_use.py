@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import _support
 from _support import ServerCase
@@ -528,6 +529,25 @@ class PickTests(Case):
         view = self.next_slot({"full_use": [B_US], "skip": [B_US]})
 
         self.assertEqual((view["next"]["name"], view["next"]["arn"]), ("b", EU))
+
+    def test_a_ticked_next_slot_is_still_picked_by_auto_switch(self):
+        """自动切换挑下一格也按每格自己的线：勾了的 97% 的格照样能被选中。"""
+        pool = pool_state.load(self.root)
+        pool["readings"][A_US] = reading(96.0)
+        for key in (A_EU, B_US, B_EU):
+            pool["readings"][key] = reading(97.0)
+        pool_state.save(pool, self.root)
+        self.pct.update({A_US: 96.0, A_EU: 97.0, B_US: 97.0, B_EU: 97.0})
+        self.build([B_US])
+
+        with mock.patch.object(self.state, "_apply", wraps=self.state._apply) as apply:
+            data = self.auto.check_once()
+
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual((self.store.email, self.store.arn), (B, US))
+        self.assertEqual(apply.call_count, 1, "只切了一格")
+        tried = apply.call_args[0][0]
+        self.assertEqual(full_use.slot_key(tried["email"], tried["arn"]), B_US)
 
     def test_a_ticked_current_slot_uses_its_own_line(self):
         data = pool_state.load(self.root)
