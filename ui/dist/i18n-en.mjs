@@ -379,4 +379,18 @@ export const EN = {
   "order_list.full_use": "Use to 100%",
   "order_list.full_hint": "A slot with \"Use to 100%\" ticked is switched away only at 100%; after the switch line, its usage is read every minute. The chat running at that moment may be blocked once. If overage is on, usage beyond the limit is charged. Unticked slots switch at the line.",
   "auto_switch.full_use_label": "Waiting for 100% to switch",
+  // 1.5.0: the usage chart of each account
+  "curve.menu": "Usage chart",
+  "curve.days7": "Last 7 days",
+  "curve.days30": "Last 30 days",
+  "curve.title": "Usage for {name}",
+  "curve.aria": "{name}: used percentage for each of the last {days} days",
+  "curve.col_date": "Date",
+  "curve.col_region": "Region",
+  "curve.col_day": "Used that day",
+  "curve.col_used": "Used",
+  "curve.cell": "{used} / {limit} ({pct}%)",
+  "curve.cell_plain": "{used} / {limit}",
+  "curve.note": "Data starts on the day ShiftKey began keeping it. This is the reading ShiftKey saw, not a bill. A blank day had no reading.",
+  "curve.empty": "No readings in this period yet",
 };
