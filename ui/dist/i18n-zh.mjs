@@ -376,4 +376,7 @@ export const ZH = {
   "note.title": "「{name}」的备注",
   "note.hint": "最多 30 个字，只存在这台电脑上，导出时会带上。",
   "note.clear": "删掉备注",
+  "order_list.full_use": "用到 100%",
+  "order_list.full_hint": "勾了「用到 100%」的格，自动切换会等它用到 100% 才切走；过了切换线以后每分钟读一次额度。到 100% 那一下，正在跑的对话可能被挡一次；超额开着的话，超出的部分要另外收钱。不勾就照切换线切。",
+  "auto_switch.full_use_label": "等用到 100% 再切",
 };

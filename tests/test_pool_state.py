@@ -179,7 +179,7 @@ class ViewTests(unittest.TestCase):
         slot = next(s for s in view["slots"] if s["name"] == "a" and s["arn"] == US)
         self.assertEqual(slot["level"], pool_state.OVER)
         self.assertEqual(slot["overage"], 1234)
-        self.assertEqual(set(view["next"]), set(view["slots"][0]))
+        self.assertEqual(set(view["next"]), set(view["slots"][0]) | {"switch_at"})
 
     def test_full_slot_counts_again_after_reset_date(self):
         self.assertTrue(pool_state.is_full({"percentage": 99, "resets": "2026-12-01"}, "2026-11-30"))

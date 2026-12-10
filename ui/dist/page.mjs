@@ -276,6 +276,7 @@ function Page() {
   const autoStatus = {
     ok: ["good", t("p025")], off: ["", t("p026")], waiting: ["warn", t("p027")],
     switched: ["good", t("p028")], all_full: ["bad", t("p029")], error: ["bad", t("p030")],
+    full_use: ["warn", t("auto_switch.full_use_label")],
   };
   const st = poolView && autoStatus[poolView.status];
 
@@ -359,7 +360,7 @@ function Page() {
           (cfg && cfg.pick === "most") ? t("pick.order_note") : t("p052")),
         h(OrderList, { slots: allSlots, order: orderKeys, skip: skipKeys,
           pick: (cfg && cfg.pick) || "order", next: poolView && poolView.next,
-          save: saveSettings }),
+          full: (cfg && cfg.full_use) || [], save: saveSettings }),
         poolView && poolView.detail
           ? h("div", { className: poolView.status === "error" || poolView.status === "all_full" ? "kf-warn" : "kf-fine",
               "data-testid": "auto-result" }, poolView.detail

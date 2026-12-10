@@ -493,4 +493,8 @@ EN = {
     "state_file.auto_on": "Auto switch: on, switch line {line}%",
     "state_file.auto_off": "Auto switch: off",
     "state_file.updated": "Updated {clock}",
+    # ---- full_use: letting a slot run to 100% ----
+    "settings.full_use_rule": "A slot ticked \"Use to 100%\" looks like \"email|arn:aws:...\"; at most 200 of them",
+    "auto_switch.full_use_waiting": ("This slot is ticked \"Use to 100%\"; it is at {pct}% now and is "
+                                     "switched away at {line}%."),
 }

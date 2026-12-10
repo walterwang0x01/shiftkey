@@ -1,4 +1,4 @@
-// 自动切换的「切换顺序」列表：上下挪、跳过、恢复默认顺序；保存交给页面的 saveSettings。
+// 自动切换的「切换顺序」列表：上下挪、跳过、用到 100%、恢复默认顺序；保存交给页面的 saveSettings。
 import { t } from "./i18n.mjs";
 import { h, Btn, useState } from "./core.mjs";
 
@@ -14,7 +14,7 @@ function orderRows(slots, order, skip) {
     slot: slots.find((s) => slotKey(s) === key) }));
 }
 
-function OrderList({ slots, order, skip, pick, next, save }) {
+function OrderList({ slots, order, skip, full, pick, next, save }) {
   const rows = orderRows(slots, order, skip);
   const currentKey = (slots.filter((s) => s.current).map(slotKey)[0]) || "";
   const nextKey = next ? slotKey(next) : "";
@@ -29,8 +29,11 @@ function OrderList({ slots, order, skip, pick, next, save }) {
     [next[i], next[j]] = [next[j], next[i]];
     save({ order: next, skip });
   };
+  const fullKeys = full || [];
   const toggleSkip = (key) => save({ order, skip: skip.includes(key)
     ? skip.filter((k) => k !== key) : skip.concat([key]) });
+  const toggleFull = (key) => save({ full_use: fullKeys.includes(key)
+    ? fullKeys.filter((k) => k !== key) : fullKeys.concat([key]) });
   const reset = () => save({ order: [], skip: [] }, t("p012"));
   const startDrag = (e, key) => {
     setDragKey(key);
@@ -94,13 +97,21 @@ function OrderList({ slots, order, skip, pick, next, save }) {
                 h("input", { type: "checkbox", checked: row.skipped,
                   onChange: () => toggleSkip(row.key),
                   "data-testid": "order-skip-" + row.i }),
-                t("p055"))))))
+                t("p055")),
+              h("label", { className: "kf-order-skip" },
+                h("input", { type: "checkbox", checked: fullKeys.includes(row.key),
+                  onChange: () => toggleFull(row.key),
+                  "data-testid": "order-full-" + row.i }),
+                t("order_list.full_use"))))))
       : h("div", { className: "kf-fine" }, t("p056")),
     (pick === "order" || !pick)
       ? h("div", { className: "kf-fine", "data-testid": "order-ring-hint" }, t("order_list.ring_hint"))
       : null,
     rows.length
       ? h("div", { className: "kf-fine", "data-testid": "order-drag-hint" }, t("order_list.drag_hint"))
+      : null,
+    rows.length
+      ? h("div", { className: "kf-fine", "data-testid": "order-full-hint" }, t("order_list.full_hint"))
       : null,
     h("div", { className: "kf-actions", style: { marginTop: "8px" } },
       h(Btn, { onClick: reset, "data-testid": "order-reset" }, t("p057"))));
