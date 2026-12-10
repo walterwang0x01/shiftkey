@@ -142,15 +142,14 @@ def _remaining(reading, today=None):
 
 
 def _as_number(value):
-    """能当成数字就返回 float，否则 None（布尔值不算数）。"""
-    if isinstance(value, bool):
+    """读数里的数字：只认 int / float 的有限值，布尔、字符串、nan、inf 都不算数。
+
+    这个函数只给读数的 remaining / limit 用；两边都来自 JSON 数字，所以字符串一律
+    当没读数，NaN 和无穷也不能混进「剩余最多」的比较里。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
+    return float(value) if math.isfinite(value) else None
 
 
 def next_slot(slots, current, readings, errors=None, tried=None, today=None,
