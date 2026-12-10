@@ -10,8 +10,10 @@ each Kiro region.
 ## What it does
 
 - Saves the `kiro-cli` login of every account you add.
-- Switches the account and the Kiro region by hand. It can also switch
-  automatically (off by default): when the current slot reaches the threshold
+- Switches the account and the Kiro region by hand, and checks the login right
+  after a switch: when it did not take, the old login is put back exactly as it
+  was and the sentence goes into "Recent". It can also switch automatically (off
+  by default): when the current slot reaches the threshold
   (95% by default), it first waits for the kiro-cli chat in a terminal to close
   and for Kiro Crew tasks to finish, checking the credits once a minute, then
   moves to a slot that still has credits. In the auto-switch card you choose
@@ -24,7 +26,18 @@ each Kiro region.
   first row. If nothing goes idle by 98%, it stops waiting, switches anyway and
   tells you. When it switches without waiting, tasks Kiro Crew is running may
   fail or keep using the old account for a while, and a kiro-cli chat open in a
-  terminal has to be closed and opened again.
+  terminal has to be closed and opened again. When an automatic switch does not
+  take and the old login comes back, you also get a reminder, at most once a day
+  per slot. Next to "skipped" in that order list you can also tick "Use to 100%":
+  a ticked slot is switched away only at 100%, and its usage is read once a
+  minute after it passes the switch line (the "nearly used up" reminders still
+  come at the line). At the 100% moment the chat running then may be blocked
+  once; if overage is on, usage beyond the limit costs extra. After an upgrade
+  the limit grows, so the slot has room again. Unticked by default; unticked
+  slots switch at the line, as before.
+- Each saved account can carry a short note. Write it in the "···" menu of that
+  row: at most 30 characters, kept on this computer only, included when you
+  export, and ignored by older versions when they import it.
 - Shows the credits left and the overage estimate for each account and region,
   and forecasts when each slot will reach your switch line, estimated from the
   last 2 hours' pace.
@@ -88,7 +101,7 @@ to be installed.
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.3.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.4.0
 kirocrew app enable shiftkey
 ```
 
@@ -104,7 +117,7 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.3.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.4.0
 kirocrew app enable shiftkey
 ```
 
@@ -159,6 +172,16 @@ Uninstalling does not delete the backups in `~/.shiftkey`.
   `sqlite3` and `osascript` (to open and close the Chrome window and to show
   system notifications).
 
+## Show credits in the menu bar (optional)
+
+ShiftKey writes `~/.shiftkey/state.json` (mode 600; it holds no token, no email
+and no ARN): which slot is in use, how much each slot has used and which one is
+next. To see the credits in the menu bar at the top of the screen, install
+SwiftBar (`brew install swiftbar`, free), pick a plugin folder in its settings,
+and put `extras/swiftbar/shiftkey.1m.sh` from this repository into it with the
+execute bit set (`chmod +x`). The `1m` in the name means it refreshes once a
+minute; ShiftKey updates the credits about every 10 minutes.
+
 ## One switching tool per machine
 
 Use only one account switching tool on a machine at a time. They all switch the
@@ -192,7 +215,8 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 ## 它做什么
 
 - 保存你添加的每个账号的 `kiro-cli` 登录。
-- 手动切换账号和 Kiro 区域。也可以打开自动切换（默认关）：当前这一格用到切换线
+- 手动切换账号和 Kiro 区域，切完马上核对：没生效就把切之前的登录原样写回去，记进
+  「最近记录」。也可以打开自动切换（默认关）：当前这一格用到切换线
   （默认 95%）时，先等终端里的 kiro-cli 聊天关掉、Kiro Crew 的任务跑完，等的时候
   每分钟查一次额度；空下来就换到还有额度的一格。在自动切换卡片里可以选切到哪一格：
   按列表顺序（默认），或者剩余额度最多的那一格先。那个顺序列表可以按住一行拖到别的
@@ -200,7 +224,14 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
   下面那一行往下找，到最后一行再回到第一行；勾了跳过、已经用到切换线、登录过期或没
   开通 Kiro 的行不选，「现在」那一行勾了跳过时从第一行找起。到 98% 还没空下来就不等
   了，直接切，再提醒你。不等就切时，Kiro Crew 正在跑的任务可能出错，或者还会用旧号
-  一会儿；终端里开着的 kiro-cli 聊天要关掉再重新打开。
+  一会儿；终端里开着的 kiro-cli 聊天要关掉再重新打开。自动切换没生效、换回原来的账号
+  时也会推一条提醒，同一格一天最多一次。列表里每一行「跳过」旁边还能勾「用到 100%」：
+  勾了的格，自动切换等它用到 100% 才切走，过了切换线以后每分钟读一次额度，「快满了」
+  的提醒还是按切换线发。到 100% 那一下，正在跑的对话可能被挡一次；超额开着的话，超出
+  的部分要多收一点钱。升档以后额度变大，这格自然又能用。默认不勾，不勾就和以前一样按
+  切换线切。
+- 每个账号可以写一句备注：在那一行的「···」里写，最多 30 个字，只存在这台电脑上，导出
+  时会带上，旧版导入时会忽略它。
 - 显示每个账号、每个区域还能用多少额度，以及超额估算；还会预计每一格大约什么时候
   用到你的切换线，按最近 2 小时的速度估。
 - 某一格到 95%、用完或开始超额时提醒你。账号登录过期时也会提醒，同一个账号一天最
@@ -249,7 +280,7 @@ Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.3.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.4.0
 kirocrew app enable shiftkey
 ```
 
@@ -263,7 +294,7 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.3.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.4.0
 kirocrew app enable shiftkey
 ```
 
@@ -305,6 +336,14 @@ kirocrew app enable shiftkey
 - 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`/usr/bin/pgrep`
   （看终端里有没有开着 kiro-cli 聊天）、`sqlite3` 和 `osascript`（开关 Chrome
   窗口、弹系统通知）。
+
+## 菜单栏显示额度（可选）
+
+ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮箱和 ARN）：现在用
+哪一格、每格用到多少、下一个是谁。想在屏幕顶上的菜单栏看额度：装 SwiftBar
+（`brew install swiftbar`，免费），在它的设置里选一个插件文件夹，把这个仓库里的
+`extras/swiftbar/shiftkey.1m.sh` 放进去并加上执行权限（`chmod +x`）。文件名里的 1m 是
+每分钟刷新一次；ShiftKey 大约每 10 分钟更新一次额度。
 
 ## 一台电脑只用一个切换工具
 
