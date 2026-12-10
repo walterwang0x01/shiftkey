@@ -156,6 +156,8 @@ function AccountRow(props) {
               h("div", { className: "kf-mi", onClick: () => onAction("rename", account) }, t("t126")),
               h("div", { className: "kf-mi", "data-testid": "note-mi",
                 onClick: () => onAction("note", account) }, t("note.menu")),
+              h("div", { className: "kf-mi", "data-testid": "curve-mi",
+                onClick: () => onAction("curve", account) }, t("curve.menu")),
               account.current ? h("div", { className: "kf-mi", onClick: () => onAction("region", account) }, t("t127")) : null,
               account.current ? h("div", { className: "kf-mi", onClick: () => onAction("save", account) }, t("t128")) : null,
               account.can_relogin && !account.current

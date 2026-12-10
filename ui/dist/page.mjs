@@ -15,6 +15,7 @@ import { AccountTable } from "./table.mjs";
 import { PickMode } from "./pick.mjs";
 import { OrderList } from "./order-list.mjs";
 import { NoteModal } from "./note.mjs";
+import { CurveModal } from "./curve.mjs";
 
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
@@ -178,6 +179,7 @@ function Page() {
     setMenu(null);
     if (type === "rename") setModal({ type: "rename", name: account.name });
     if (type === "note") setModal({ type: "note", name: account.name, note: account.note || "" });
+    if (type === "curve") setModal({ type: "curve", name: account.name });
     if (type === "region") setModal({ type: "region" });
     if (type === "save") act("/save", { name: account.name });
     if (type === "relogin") setModal({ type: "login", mode: "relogin",
@@ -421,6 +423,8 @@ function Page() {
           onClose: () => setModal(null), onChanged: refresh, onToast: flash }) : null,
     modal && modal.type === "note"
       ? h(NoteModal, { name: modal.name, note: modal.note, onClose: () => setModal(null), onSaved: () => { setModal(null); refresh(); } }) : null,
+    modal && modal.type === "curve"
+      ? h(CurveModal, { name: modal.name, onClose: () => setModal(null) }) : null,
     modal && modal.type === "region"
       ? h(RegionModal, { onClose: () => setModal(null), onChanged: refresh, onToast: flash,
           onBlocked: askCrew }) : null,

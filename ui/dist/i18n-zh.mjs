@@ -379,4 +379,18 @@ export const ZH = {
   "order_list.full_use": "用到 100%",
   "order_list.full_hint": "勾了「用到 100%」的格，自动切换会等它用到 100% 才切走；过了切换线以后每分钟读一次额度。到 100% 那一下，正在跑的对话可能被挡一次；超额开着的话，超出的部分要另外收钱。不勾就照切换线切。",
   "auto_switch.full_use_label": "等用到 100% 再切",
+  // 1.5.0：每个账号的额度曲线
+  "curve.menu": "额度曲线",
+  "curve.days7": "最近 7 天",
+  "curve.days30": "最近 30 天",
+  "curve.title": "「{name}」的额度",
+  "curve.aria": "「{name}」最近 {days} 天每天的已用百分比",
+  "curve.col_date": "日期",
+  "curve.col_region": "区域",
+  "curve.col_day": "当天用了",
+  "curve.col_used": "已用",
+  "curve.cell": "{used} / {limit}（{pct}%）",
+  "curve.cell_plain": "{used} / {limit}",
+  "curve.note": "从 ShiftKey 开始记录那天起才有数。这是 ShiftKey 看到的读数，不是账单。空着的日子是那天没读到。",
+  "curve.empty": "这段时间还没有记录",
 };
