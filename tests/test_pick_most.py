@@ -93,6 +93,26 @@ class NextSlotMostTests(unittest.TestCase):
         slots, _reads = self.three()
         self.assertEqual(pool_state.next_slot(slots, CUR, {}, pick="most")["name"], "a")
 
+    def test_nan_is_not_a_reading(self):
+        a, b, c = slot("a", US), slot("b", US), slot("c", US)
+        reads = {key(a): reading(float("nan")), key(b): reading(500), key(c): reading(900)}
+        self.assertEqual(pool_state.next_slot([a, b, c], CUR, reads, pick="most")["name"], "c")
+
+    def test_infinity_is_not_a_reading(self):
+        a, b = slot("a", US), slot("b", US)
+        reads = {key(a): reading(float("inf")), key(b): reading(300)}
+        self.assertEqual(pool_state.next_slot([a, b], CUR, reads, pick="most")["name"], "b")
+
+    def test_a_string_remaining_is_not_a_reading(self):
+        a, b = slot("a", US), slot("b", US)
+        reads = {key(a): reading("500"), key(b): reading(400)}
+        self.assertEqual(pool_state.next_slot([a, b], CUR, reads, pick="most")["name"], "b")
+
+    def test_a_bool_remaining_is_not_a_reading(self):
+        a, b = slot("a", US), slot("b", US)
+        reads = {key(a): reading(True), key(b): reading(200)}
+        self.assertEqual(pool_state.next_slot([a, b], CUR, reads, pick="most")["name"], "b")
+
     def test_reset_day_passed_counts_as_the_full_limit(self):
         a, b = slot("a", US), slot("b", US)
         reads = {key(a): reading(500),
