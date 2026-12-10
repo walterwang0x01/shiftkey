@@ -179,7 +179,22 @@ class ApplyTests(SwitchCase):
         self.assertEqual(read_kv(self.db), kv_before)
         self.assertEqual(read_state(self.db), state_before)
         self.assertEqual(self.kc.items, keychain_before)
-        self.assertNotIn("switch_check.no_snapshot", msg)
+        self.assertNotIn(i18n.t("switch_check.no_snapshot"), msg)
+        switch_check.restore.assert_not_called()
+
+    def test_the_note_is_added_when_the_login_could_not_be_kept(self):
+        """没留底（take 返回 None）又切失败：说明后面接「没能留底」那半句，不换回。"""
+        os.unlink(os.path.join(self.root, "b", "token.hex"))
+        spy = mock.patch.object(switch_check, "restore", wraps=switch_check.restore)
+        spy.start()
+        self.addCleanup(spy.stop)
+
+        with mock.patch.object(switch_check, "take", return_value=None):
+            ok, msg = self.state._apply(self.slot("b"))
+
+        self.assertFalse(ok)
+        self.assertIn(i18n.t("switch_check.no_snapshot"), msg)
+        self.assertIn(i18n.t("account_store.token_broken", name="b"), msg)
         switch_check.restore.assert_not_called()
 
     def test_a_switch_that_takes_is_left_alone(self):
