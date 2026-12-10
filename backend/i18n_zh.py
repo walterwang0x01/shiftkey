@@ -429,4 +429,9 @@ ZH = {
     "switch_check.why_other_login": "切完登录的不是这个账号",
     "switch_check.why_no_whoami": "切完读不到 kiro-cli 的登录信息",
     "switch_check.restore_failed": "换回原来的账号时出错了",
+    # ---- notes：每个账号的备注 ----
+    "notes.bad": "备注最多 30 个字，不能换行",
+    "notes.saved": "已保存备注",
+    "notes.cleared": "已删掉备注",
+    "notes.write_failed": "备注没写进去，过一会再试",
 }

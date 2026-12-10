@@ -471,4 +471,9 @@ EN = {
     "switch_check.why_other_login": "after the switch the login is not this account",
     "switch_check.why_no_whoami": "could not read the kiro-cli login after the switch",
     "switch_check.restore_failed": "something went wrong while putting the old login back",
+    # ---- notes: a short note for each account ----
+    "notes.bad": "A note is at most 30 characters and cannot have line breaks",
+    "notes.saved": "Note saved",
+    "notes.cleared": "Note removed",
+    "notes.write_failed": "The note could not be saved; try again in a moment",
 }

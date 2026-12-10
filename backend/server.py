@@ -27,6 +27,7 @@ import feishu
 import i18n
 import login_flow
 import login_settings
+import notes
 import pool_credits
 import private_browser
 import profile_picker
@@ -774,6 +775,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             ok, msg = store().remove_account(name)
             return self._json(200, {"ok": ok, "msg": msg})
+
+        if self._route() == "/api/note":
+            if not account_store.NAME_RE.match(name):
+                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
+            if not store().exists(name):
+                return self._json(400, {"ok": False, "msg": i18n.t("login_flow.no_backup", name=name)})
+            text = data.get("note")
+            ok, msg = notes.write(store(), name, text if isinstance(text, str) else "")
+            return self._json(200 if ok else 400,
+                              {"ok": ok, "msg": msg, "note": notes.read(store(), name)})
 
         if self._route() == "/api/export":
             password = str(data.get("password", "") or "")

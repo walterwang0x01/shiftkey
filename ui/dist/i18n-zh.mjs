@@ -371,4 +371,9 @@ export const ZH = {
   "order_list.now": "现在",
   "order_list.ring_hint": "从「现在」下面那一行往下找，到最后一行再回到第一行。勾了跳过、已经用到切换线、登录过期或没开通 Kiro 的行不选。「现在」这一行勾了跳过时，从第一行找起。",
   "order_list.drag_hint": "按住一行可以拖到别的位置，也可以点 ↑ ↓。",
+  // 1.4.0：每个账号可以写一句备注
+  "note.menu": "备注",
+  "note.title": "「{name}」的备注",
+  "note.hint": "最多 30 个字，只存在这台电脑上，导出时会带上。",
+  "note.clear": "删掉备注",
 };

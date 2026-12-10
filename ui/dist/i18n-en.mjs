@@ -371,4 +371,9 @@ export const EN = {
   "order_list.now": "Now",
   "order_list.ring_hint": "It starts from the row below \"Now\", goes down to the last row, then wraps back to the first. Rows that are skipped, at the switch line, expired or without Kiro are not picked. If the \"Now\" row is skipped, it starts from the first row.",
   "order_list.drag_hint": "Drag a row to a new place, or use \u2191 \u2193.",
+  // 1.4.0: a short note for each account
+  "note.menu": "Note",
+  "note.title": "Note for \"{name}\"",
+  "note.hint": "Up to 30 characters. It stays on this computer and is included when you export.",
+  "note.clear": "Remove note",
 };

@@ -21,9 +21,10 @@ import time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import i18n
+import notes
 
 MAGIC = b"SHIFTKEY1\n"
-FILES = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json")
+FILES = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json", "note.txt")
 # 落盘时会加密的三个文件：导出前先解密（.skex 里存明文，另用导出密码加密），
 # 导入写进去以后再按当前钥匙加密。键令牌类的定义见 account_store.ENCRYPTED_FILES。
 ENCRYPTED_FILES = ("token.hex", "devreg.hex", "auth_kv.tsv")
@@ -193,6 +194,12 @@ class ExportImport:
                     if not written:
                         ok_account = False
                     continue
+                if filename == notes.FILE:
+                    # 备注不合格只跳过这一个文件，账号照常导入
+                    text, why = notes.check(raw.decode("utf-8", "replace"))
+                    if why:
+                        continue
+                    raw = text.encode("utf-8")
                 path = os.path.join(target, filename)
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as f:
