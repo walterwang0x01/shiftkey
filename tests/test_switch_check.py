@@ -13,7 +13,7 @@ from unittest import mock
 
 import _support
 from _support import (
-    Proc, ServerCase, TempCase, US_ARN, cli_from_db, read_kv, read_state,
+    EU_ARN, Proc, ServerCase, TempCase, US_ARN, cli_from_db, read_kv, read_state,
     save_backup as store_backup, set_profile, set_token, whoami_text,
 )
 
@@ -37,6 +37,7 @@ class Picker:
     def __init__(self, db, fail=False):
         self.db = db
         self.fail = fail
+        self.text = "按键失败"
         self.selected = []
 
     def list_profiles(self, cli):
@@ -45,7 +46,7 @@ class Picker:
     def select_profile(self, cli, arn):
         self.selected.append(arn)
         if self.fail:
-            return False, "按键失败"
+            return False, self.text
         set_profile(self.db, arn)
         return True, ""
 
@@ -212,6 +213,79 @@ class ApplyTests(SwitchCase):
         switch_check.take(self.store)
 
         self.assertEqual(self.files(), before)
+
+
+class OutcomeTests(unittest.TestCase):
+    """给人看的那句话里不带邮箱、ARN 和账号数字。"""
+
+    DIRTY = ("kiro-cli 说 arn:aws:codewhisperer:us-east-1:123456789012:profile/ABCDEFGHIJKL "
+             "不在，登录的是 test.user@example.com，账号 123456789012")
+
+    def test_email_arn_and_account_id_are_taken_out(self):
+        where = i18n.t("pool_state.where", name="b", region=pool_state._region(US_ARN))
+
+        out = switch_check.outcome(switch_check.REVERTED, where, self.DIRTY)
+
+        self.assertEqual(out.kind, switch_check.REVERTED)
+        self.assertNotIn("@", out)
+        self.assertNotIn("arn:", out)
+        self.assertNotIn("123456789012", out)
+        self.assertIn("kiro-cli 说", out)
+        self.assertIn(where, out)
+
+    def test_the_same_for_a_failed_revert(self):
+        where = i18n.t("pool_state.where", name="b", region=pool_state._region(US_ARN))
+
+        out = switch_check.outcome(switch_check.REVERT_FAILED, where, self.DIRTY)
+
+        self.assertEqual(out.kind, switch_check.REVERT_FAILED)
+        self.assertNotIn("@", out)
+        self.assertNotIn("arn:", out)
+        self.assertNotIn("123456789012", out)
+        self.assertIn(where, out)
+
+
+class RevertTextTests(SwitchCase):
+    """自动切换换回时：推出去的提醒和「最近记录」里都不带邮箱、ARN 和账号数字。"""
+
+    DIRTY = OutcomeTests.DIRTY
+
+    def setUp(self):
+        super().setUp()
+        data = pool_state.load(self.tmp)
+        data["profiles"][EMAIL_B] = [US_ARN, EU_ARN]   # b 多一个欧洲格，就是这次要切的
+        pool_state.save(data, self.tmp)
+        self.picker.text = self.DIRTY
+        self.picker.fail = True
+        self.pushed = []
+        # b 的美国格跳过，这样切完账号就去换区域，失败说明里带着那一串
+        settings.save({"auto_switch": True,
+                       "skip": [pool_state.slot_key(EMAIL_B, US_ARN)]}, self.tmp)
+        self.auto = auto_switch.AutoSwitch(
+            self.state, self.read, terminal=lambda: "", crew=lambda: "",
+            clock=lambda: 1000, today=TODAY, notifier=lambda text: None,
+            pusher=self.push)
+
+    def read(self):
+        return True, "", {"used": 960.0, "limit": 1000.0, "percentage": 96.0,
+                          "resets": "2026-12-01", "plan": "KIRO PRO", "overage": "disabled"}
+
+    def push(self, app, text, key, url):
+        self.pushed.append(text)
+        return True, ""
+
+    def test_the_notice_and_the_log_hide_them(self):
+        data = self.auto.check_once()
+
+        self.assertEqual(data["status"], "error")
+        self.assertEqual(self.picker.selected, [EU_ARN], "换区域那一步确实失败过")
+        self.assertEqual(len(self.pushed), 1)
+        texts = [data["detail"], self.pushed[0], self.log_text()]
+        for text in texts:
+            self.assertNotIn("@", text)
+            self.assertNotIn("arn:", text)
+            self.assertNotIn("123456789012", text)
+            self.assertIn("kiro-cli 说", text)
 
 
 class ManualUseTests(ServerCase):
