@@ -369,6 +369,6 @@ export const ZH = {
   "cards.unseen_line": "看不到 Kiro Crew 里的对话",
   "format.forecast_line": "预计（估算，按最近 {hours} 小时的速度）约 {time} 到 {line}%（还有 {remaining}）",
   "order_list.now": "现在",
-  "order_list.ring_hint": "从「现在」下面那一行开始往下找，到最后一行再从第一行接着找。",
+  "order_list.ring_hint": "从「现在」下面那一行往下找，到最后一行再回到第一行。勾了跳过、已经用到切换线、登录过期或没开通 Kiro 的行不选。「现在」这一行勾了跳过时，从第一行找起。",
   "order_list.drag_hint": "按住一行可以拖到别的位置，也可以点 ↑ ↓。",
 };

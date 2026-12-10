@@ -18,11 +18,13 @@ each Kiro region.
   which slot to pick: list order (the default) or the slot with the most credits
   left. You can drag a row of that list to a new place, or use the up and down
   buttons. The list marks the slot in use as "Now" and the next one as "Next";
-  with list order it starts from the row below "Now", goes down to the last row,
-  then wraps to the top. If nothing goes idle by 98%, it stops waiting, switches
-  anyway and tells you. When it switches without waiting, tasks Kiro Crew is
-  running may fail or keep using the old account for a while, and a kiro-cli chat
-  open in a terminal has to be closed and opened again.
+  with list order it starts from the row below "Now", goes down to the last row
+  and wraps back to the first. Rows marked skipped, at the switch line, expired
+  or without Kiro are not picked; if the "Now" row is skipped, it starts from the
+  first row. If nothing goes idle by 98%, it stops waiting, switches anyway and
+  tells you. When it switches without waiting, tasks Kiro Crew is running may
+  fail or keep using the old account for a while, and a kiro-cli chat open in a
+  terminal has to be closed and opened again.
 - Shows the credits left and the overage estimate for each account and region,
   and forecasts when each slot will reach your switch line, estimated from the
   last 2 hours' pace.
@@ -195,9 +197,10 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
   每分钟查一次额度；空下来就换到还有额度的一格。在自动切换卡片里可以选切到哪一格：
   按列表顺序（默认），或者剩余额度最多的那一格先。那个顺序列表可以按住一行拖到别的
   位置，也可以点 ↑ ↓；列表里标着「现在」和「下一个」两格。按列表顺序挑时，从「现在」
-  下面那一行开始往下找，到最后一行再从第一行接着找。到 98% 还没空下来就不等了，直接
-  切，再提醒你。不等就切时，Kiro Crew 正在跑的任务可能出错，或者还会用旧号一会儿；
-  终端里开着的 kiro-cli 聊天要关掉再重新打开。
+  下面那一行往下找，到最后一行再回到第一行；勾了跳过、已经用到切换线、登录过期或没
+  开通 Kiro 的行不选，「现在」那一行勾了跳过时从第一行找起。到 98% 还没空下来就不等
+  了，直接切，再提醒你。不等就切时，Kiro Crew 正在跑的任务可能出错，或者还会用旧号
+  一会儿；终端里开着的 kiro-cli 聊天要关掉再重新打开。
 - 显示每个账号、每个区域还能用多少额度，以及超额估算；还会预计每一格大约什么时候
   用到你的切换线，按最近 2 小时的速度估。
 - 某一格到 95%、用完或开始超额时提醒你。账号登录过期时也会提醒，同一个账号一天最
