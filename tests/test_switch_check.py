@@ -253,6 +253,61 @@ class ManualUseTests(ServerCase):
         # 手动切换不推提醒：铃铛、系统通知、飞书都没有
         self.assertEqual(_support.FORBIDDEN_NOTIFY_CALLS, [])
 
+    def test_a_switch_that_writes_nothing_is_not_put_back(self):
+        """use_account 早早就失败、什么都没写：把原来的说明回给页面，不换回。"""
+        self.idle()
+        os.unlink(os.path.join(self.root, "b", "token.hex"))
+        kv_before, state_before = read_kv(self.db), read_state(self.db)
+        keychain_before = dict(self.kc.items)
+        spy = mock.patch.object(switch_check, "restore", wraps=switch_check.restore)
+        spy.start()
+        self.addCleanup(spy.stop)
+
+        status, body = self.post("/api/use", {"name": "b"})
+
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"], body)
+        self.assertEqual(body["msg"], i18n.t("account_store.token_broken", name="b"))
+        switch_check.restore.assert_not_called()
+        self.assertEqual(read_kv(self.db), kv_before)
+        self.assertEqual(read_state(self.db), state_before)
+        self.assertEqual(self.kc.items, keychain_before)
+
+    def test_a_switch_that_reads_no_email_is_put_back(self):
+        """切完 whoami 读不到邮箱：换回，说明里是「读不到登录信息」那一句。"""
+        self.idle()
+        self.who["TOKEN-B"] = whoami_text("", US_ARN)
+        self.store.cli_runner = cli_from_db(self.db, self.who)
+        kv_before = read_kv(self.db)
+        keychain_before = dict(self.kc.items)
+
+        status, body = self.post("/api/use", {"name": "b"})
+
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"], body)
+        self.assertEqual(body["msg"], self.reverted("b", "switch_check.why_no_whoami"))
+        self.assertIn(i18n.t("switch_check.why_no_whoami"), body["msg"])
+        self.assertEqual(read_kv(self.db), kv_before)
+        self.assertEqual(self.kc.items, keychain_before)
+
+    def test_a_revert_that_fails_is_named_in_the_message(self):
+        """切完登录的不是这个账号、换回又写库失败：说明是「换回也没成功」那一句。"""
+        self.idle()
+        self.who["TOKEN-B"] = whoami_text(UNKNOWN, US_ARN)
+        self.store.cli_runner = cli_from_db(self.db, self.who)
+        self.store.sql_runner = FailSecondRewrite()
+        expected = i18n.t("switch_check.revert_failed",
+                          where=i18n.t("pool_state.where", name="b",
+                                       region=pool_state._region(US_ARN)),
+                          why=i18n.t("switch_check.why_other_login"))
+
+        status, body = self.post("/api/use", {"name": "b"})
+
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"], body)
+        self.assertEqual(body["msg"], expected)
+        self.assertIn(expected, self.log_text())
+
     def test_a_normal_switch_answers_like_before(self):
         self.idle()
 
