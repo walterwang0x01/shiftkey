@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
@@ -38,6 +39,7 @@ import settings
 import switch_check
 import update_check
 import usage_export
+import usage_curve
 import usage
 
 PORT = int(os.environ.get("PORT", 9100))
@@ -540,6 +542,25 @@ class Handler(BaseHTTPRequestHandler):
             if session is None:
                 return self._json(404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")})
             return self._json(200, {"ok": True, "session": session})
+        if self._route() == "/api/usage-curve":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            names = query.get("name") or []
+            wanted = query.get("days") or []
+            if len(names) != 1 or len(wanted) != 1:
+                return self._json(400, {"ok": False, "msg": i18n.t("usage_curve.bad")})
+            name, days = names[0], wanted[0]
+            if not account_store.NAME_RE.match(name) or days not in ("7", "30"):
+                return self._json(400, {"ok": False, "msg": i18n.t("usage_curve.bad")})
+            if not store().exists(name):
+                return self._json(404, {"ok": False, "msg": i18n.t("login_flow.no_backup", name=name)})
+            try:
+                # 和 /api/usage-export 一样把 root 传进去：读的是同一份 daily.json
+                found = usage_curve.curve(store(), name, int(days), root=pool_state.ROOT)
+                reply = {"ok": True, "name": name, "days": found["days"],
+                         "series": found["series"]}
+            except Exception:
+                return self._json(500, {"ok": False, "msg": i18n.t("usage_curve.failed")})
+            return self._json(200, reply)
         return self._json(404, {"error": "not found"})
 
     def do_POST(self):

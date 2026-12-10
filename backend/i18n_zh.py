@@ -454,4 +454,7 @@ ZH = {
     # ---- full_use：每格「用到 100%」 ----
     "settings.full_use_rule": "「用到 100%」的格子格式是「邮箱|arn:aws:...」，最多 200 个",
     "auto_switch.full_use_waiting": "这一格勾了「用到 100%」，现在是 {pct}%，用到 {line}% 才切走。",
+    # ---- usage_curve：每个账号的额度曲线 ----
+    "usage_curve.bad": "name 要是备份名，days 要是 7 或 30",
+    "usage_curve.failed": "读取额度曲线失败",
 }

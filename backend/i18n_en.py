@@ -497,4 +497,7 @@ EN = {
     "settings.full_use_rule": "A slot ticked \"Use to 100%\" looks like \"email|arn:aws:...\"; at most 200 of them",
     "auto_switch.full_use_waiting": ("This slot is ticked \"Use to 100%\"; it is at {pct}% now and is "
                                      "switched away at {line}%."),
+    # ---- usage_curve: each account's usage chart ----
+    "usage_curve.bad": "name must be a backup name and days must be 7 or 30",
+    "usage_curve.failed": "Could not read the usage chart",
 }
