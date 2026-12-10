@@ -240,8 +240,9 @@ def forced_manual_note(state):
 def switch_changes_nothing(name):
     """切到这一份备份是不是真的一点没变：同一份账号，而且存的区域就是现在的区域。
 
-    只有「切了也白切」才不记那一笔「仍然切了」。查号、读备份出错都当 False（照旧记
-    一笔），切换本身照常进行，不会因为这里的查询卡住。
+    区域要求两边都有、而且相等；备份里没记区域时切过去区域还是空的，算变了，照旧
+    记一笔。只有「切了也白切」才不记那一笔「仍然切了」。查号、读备份出错都当 False
+    （照旧记一笔），切换本身照常进行，不会因为这里的查询卡住。
     """
     try:
         same = False
@@ -251,7 +252,10 @@ def switch_changes_nothing(name):
                 break
         if not same:
             return False
-        return store().backup_profile(name)["arn"] == store().current_profile()["arn"]
+        stored = store().backup_profile(name)["arn"]
+        current = store().current_profile()["arn"]
+        # 两边都空不叫「没变」：那份备份没记区域，切过去区域还是空的，照样记一笔。
+        return bool(stored) and stored == current
     except Exception:
         return False
 
