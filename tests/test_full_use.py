@@ -370,6 +370,26 @@ class TransitionTests(Case):
         self.assertEqual(self.status(), "switched")
         self.assertEqual(self.store.arn, EU)
 
+    def test_unticking_during_the_full_use_wait_goes_back_to_waiting(self):
+        """勾着的格在等 100%、Crew 在忙；中途取消勾选：下一轮按没勾的规则，97 没到 98 就等着。"""
+        self.crew_busy = "crew"
+        self.build([A_US])
+        self.assertEqual(self.auto.check_once()["status"], "full_use")
+        notes = list(self.notes)
+
+        settings.save({"full_use": []}, self.root)
+        with mock.patch.object(self.auto, "_switch_next",
+                               wraps=self.auto._switch_next) as switch_next:
+            self.run_rounds(until=lambda: self.status() != "full_use")
+
+        self.assertEqual(self.status(), "waiting")
+        self.assertEqual(self.store.arn, US, "没切走")
+        switch_next.assert_not_called()
+        expected = (i18n.t("auto_switch.waiting_prefix") + self.crew()
+                    + i18n.t("auto_switch.force_note", line=auto_switch.FORCE_LINE))
+        self.assertEqual(pool_state.load(self.root)["detail"], expected)
+        self.assertEqual(self.notes, notes, "没有多推提醒")
+
     def test_ticking_during_a_wait_turns_it_into_full_use(self):
         self.crew_busy = "crew"
         self.pct[A_US] = 96.0
@@ -431,17 +451,26 @@ class OffTests(Case):
         self.assertEqual(self.auto.check_once(force=True)["status"], "off")
 
 
+def waiting_threads():
+    """现在有几个等待轮询线程在跑（_start_wait 起的那个）。"""
+    return [t for t in threading.enumerate()
+            if getattr(getattr(t, "_target", None), "__qualname__", "")
+            == "AutoSwitch._start_wait.<locals>.loop"]
+
+
 class LoopOnceTests(Case):
     def test_a_check_while_the_loop_runs_adds_no_thread_and_no_notice(self):
         self.build([A_US])
         self.auto.check_once()
         rounds, notes = len(self.slept), list(self.notes)
+        self.assertEqual(len(waiting_threads()), 1, "只有刚开始的那一个")
 
         data = self.auto.check_once()
         time.sleep(0.02)
 
         self.assertEqual(data["status"], "full_use")
         self.assertTrue(self.auto.waiting)
+        self.assertEqual(len(waiting_threads()), 1, "没有再起一个")
         self.assertEqual(self.notes, notes, "没有重复提醒")
         self.assertGreaterEqual(len(self.slept), rounds)
 
@@ -462,10 +491,12 @@ class NearAlertTests(Case):
 
 class PickTests(Case):
     def next_slot(self, cfg_patch=None):
+        """改一下设置再看一次 view；取 next 的字段之前先确认真的挑出了下一格。"""
         cfg = settings.load(self.root)
         cfg.update(cfg_patch or {})
         settings.save(cfg, self.root)
         view = self.state.view()
+        self.assertIsNotNone(view["next"], "应该挑得出下一格")
         return view
 
     def test_a_ticked_97_is_a_candidate(self):
