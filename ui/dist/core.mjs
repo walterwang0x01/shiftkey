@@ -196,6 +196,10 @@ a.kf-btn{text-decoration:none;display:inline-flex;align-items:center;white-space
 .kf-order-name{min-width:0;font-weight:500}
 .kf-order-name .kf-badge{margin-left:8px;font-weight:400}
 .kf-order-skip{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted,#737373);white-space:nowrap}
+.kf-pick{margin-top:12px}
+.kf-pick-label{display:block;font-size:11.5px;color:var(--text-muted,#737373)}
+.kf-pick-option{display:inline-flex;align-items:center;gap:6px;margin:6px 16px 0 0;font-size:12px;color:var(--text,#111);white-space:nowrap}
+.kf-pick-text{font-size:12px}
 .kf-order-handle{cursor:grab;color:var(--text-muted,#737373);font-size:13px;letter-spacing:-2px;user-select:none;flex:none}
 .kf-order-row.dragging{opacity:.45}
 .kf-order-row.drop-above{box-shadow:inset 0 2px 0 var(--accent,#111)}

@@ -369,6 +369,6 @@ export const EN = {
   "cards.unseen_line": "Cannot see the chats in Kiro Crew",
   "format.forecast_line": "Forecast (estimate, at the last {hours}-hour pace) about {time} to {line}% ({remaining} left)",
   "order_list.now": "Now",
-  "order_list.ring_hint": "It looks from the row below \"Now\" down to the last row, then wraps to the top.",
+  "order_list.ring_hint": "It starts from the row below \"Now\", goes down to the last row, then wraps back to the first. Rows that are skipped, at the switch line, expired or without Kiro are not picked. If the \"Now\" row is skipped, it starts from the first row.",
   "order_list.drag_hint": "Drag a row to a new place, or use \u2191 \u2193.",
 };
