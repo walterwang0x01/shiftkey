@@ -305,6 +305,26 @@ class AutoSwitchTests(SwitchCase):
         self.assertNotIn("@", data["detail"])
         self.assertNotIn("arn:", data["detail"])
 
+    def test_a_failed_revert_is_an_error_and_one_notice_too(self):
+        """换回也失败（写库失败）时：记一笔、推一次、状态 error，这一轮不再试别的格。"""
+        self.store.sql_runner = FailSecondRewrite()
+        why = i18n.t("pool_state.cli_switch_failed")
+        expected = i18n.t("switch_check.revert_failed",
+                          where=i18n.t("pool_state.where", name="b",
+                                       region=pool_state._region(US_ARN)),
+                          why=why)
+        with mock.patch.object(self.state, "_apply", wraps=self.state._apply) as apply:
+            data = self.auto.check_once()
+
+        self.assertEqual(data["status"], "error")
+        self.assertEqual(data["detail"], expected)
+        self.assertEqual(len(self.pushed), 1)
+        self.assertIn(expected, self.pushed[0])
+        self.assertIn(expected, self.log_text())
+        self.assertEqual(apply.call_count, 1, "没去试别的格")
+        tried = apply.call_args[0][0]
+        self.assertEqual(tried["name"], "b")
+
     def test_the_same_slot_only_notices_once_a_day(self):
         self.auto.check_once()
         self.assertEqual(len(self.pushed), 1)
