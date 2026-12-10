@@ -422,4 +422,11 @@ ZH = {
     "process_check.exit_code": "pgrep 退出码 {code}",
     "process_check.timeout": "pgrep 超时",
     "process_check.failed": "pgrep 跑不起来",
+    # ---- switch_check：切换以后马上核对 ----
+    "switch_check.reverted": "切到{where}没有生效（{why}），已换回原来的账号。",
+    "switch_check.revert_failed": "切到{where}没有生效（{why}），换回原来的账号也没成功。打开 ShiftKey 看一下，必要时在终端跑 kiro-cli login 重新登录。",
+    "switch_check.no_snapshot": "（切之前的登录没能留底，没有换回）",
+    "switch_check.why_other_login": "切完登录的不是这个账号",
+    "switch_check.why_no_whoami": "切完读不到 kiro-cli 的登录信息",
+    "switch_check.restore_failed": "换回原来的账号时出错了",
 }

@@ -137,7 +137,9 @@ class NoLeakTests(ServerCase):
 
     def run_manual(self, payload):
         """手动切换一次，返回 (状态码, 回包, 原始回包文字)。"""
-        self.store.save_account("acct", whoami_text("other@example.com", EU_ARN))
+        other = whoami_text("other@example.com", EU_ARN)
+        _support.save_backup(self.store, self.db, "acct", "TOKEN-OTHER", other)
+        self.store.cli_runner = _support.cli_from_db(self.db, {"TOKEN-OTHER": other})
         with mock.patch.object(server, "RUNNING_CHECK", side_effect=crew_state):
             status, body = self.post("/api/use", payload)
         return status, body, json.dumps(body, ensure_ascii=False)

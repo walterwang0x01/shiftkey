@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import threading
 import time
 
@@ -31,6 +32,7 @@ import notify_push
 import pool_state
 import process_check
 import settings
+import switch_check
 import usage_history
 
 INTERVAL = 600
@@ -330,6 +332,13 @@ class AutoSwitch:
                         return self._set(data, "waiting", self._waiting_text(blocked[0]))
             ok, msg = self.state._apply(nxt)
             if not ok:
+                kind = getattr(msg, "kind", "")
+                if kind in (switch_check.REVERTED, switch_check.REVERT_FAILED):
+                    # 没生效、已经换回（或换不回去）：这一轮不再试别的格，下一轮再查。
+                    self.state._log(data, msg)
+                    if self._first_revert_today(data, nxt):
+                        notices.append({"key": "revert", "text": msg})
+                    return self._set(data, "error", msg)
                 self.state._log(data, i18n.t("auto_switch.switch_failed_log", name=nxt["name"], msg=msg))
                 continue
             self._cache_profiles(data, nxt["email"])
@@ -343,6 +352,13 @@ class AutoSwitch:
             self.state._log(data, i18n.t("auto_switch.next_still_full_1", name=nxt["name"],
                                   region=pool_state._region(nxt["arn"]))
                       + i18n.t("auto_switch.next_still_full_2", pct=got["percentage"]))
+
+    def _first_revert_today(self, data, nxt):
+        """同一格同一天只推一次「换回了」的提醒；不是当天第一次就只记最近记录。"""
+        today = self.today() if callable(self.today) else self.today
+        day = today or datetime.date.fromtimestamp(self.clock()).isoformat()
+        key = pool_state.slot_key(nxt["email"], nxt["arn"])
+        return pool_state.first_today(data, "revert", key, day)
 
     def _finish_switch(self, data, notices, nxt, got, force, forced_pct, forced):
         """切到这一格收尾：状态、最近记录和提醒。强切和照常切说法不一样。"""

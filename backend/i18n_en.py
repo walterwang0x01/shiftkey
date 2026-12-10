@@ -461,4 +461,14 @@ EN = {
     "process_check.exit_code": "pgrep exited with code {code}",
     "process_check.timeout": "pgrep timed out",
     "process_check.failed": "pgrep could not run",
+    # ---- switch_check: checking right after a switch ----
+    "switch_check.reverted": ("Switched to {where}, but it did not take ({why}); "
+                              "the old login has been put back."),
+    "switch_check.revert_failed": ("Switched to {where}, but it did not take ({why}), and putting "
+                                   "the old login back did not work either. Open ShiftKey and, if "
+                                   "needed, run kiro-cli login in a terminal to sign in again."),
+    "switch_check.no_snapshot": " (the login from before the switch could not be kept, so nothing was put back)",
+    "switch_check.why_other_login": "after the switch the login is not this account",
+    "switch_check.why_no_whoami": "could not read the kiro-cli login after the switch",
+    "switch_check.restore_failed": "something went wrong while putting the old login back",
 }

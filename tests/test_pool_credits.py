@@ -542,7 +542,10 @@ class EndpointTests(ServerCase):
         self.assertNotIn("credits_pending", by_arn[EU_ARN])
 
     def test_switching_account_refreshes_the_pool(self):
-        write_backup(self.root, "other.user", B, US_ARN, token_text("a", "b", FRESH), devreg_text("c"))
+        token = token_text("a", "b", FRESH)
+        write_backup(self.root, "other.user", B, US_ARN, token, devreg_text("c"))
+        # 切过去以后 whoami 就回 B：按数据库里现在那一行令牌认人
+        self.store.cli_runner = _support.cli_from_db(self.db, {token: whoami_text(B, US_ARN)})
         with mock.patch.object(server, "RUNNING_CHECK",
                                return_value={"busy": False, "reason": "", "sessions": []}):
             status, body = self.post("/api/use", {"name": "other.user"})

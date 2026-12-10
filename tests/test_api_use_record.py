@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 import _support
-from _support import ServerCase, US_ARN, set_profile, whoami_text
+from _support import ServerCase, US_ARN, save_backup as store_backup, set_profile, whoami_text
 from test_api_force_switch import busy
 
 import i18n
@@ -24,6 +24,14 @@ class UseRecordTests(ServerCase):
     def setUp(self):
         super().setUp()
         set_profile(self.db, US_ARN)
+        self.cli_map = {}
+
+    def save(self, name, token, email, arn=US_ARN):
+        """存一份带指定令牌的备份，装好按令牌回 whoami 的假 kiro-cli。"""
+        text = whoami_text(email, arn)
+        store_backup(self.store, self.db, name, token, text)
+        self.cli_map[token] = text
+        self.store.cli_runner = _support.cli_from_db(self.db, self.cli_map)
 
     def patch(self, value):
         """让 Crew 的运行检查固定回这一份结果。"""
@@ -39,7 +47,7 @@ class UseRecordTests(ServerCase):
         return i18n.t("server.forced_manual", count=count) in "\n".join(self.log_text())
 
     def test_same_backup_same_region_is_not_recorded(self):
-        self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
+        self.save("acct", "TOKEN-A", CURRENT_EMAIL)
         self.patch(busy())
         status, body = self.post("/api/use", {"name": "acct", "force": True})
         self.assertEqual(status, 200)
@@ -47,7 +55,7 @@ class UseRecordTests(ServerCase):
         self.assertFalse(self.recorded(), "真没变，不该记")
 
     def test_same_backup_with_another_region_is_recorded(self):
-        self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
+        self.save("acct", "TOKEN-A", CURRENT_EMAIL)
         set_profile(self.db, "arn:aws:codewhisperer:eu-central-1:123456789012:profile/OTHER1")
         self.patch(busy())
         status, body = self.post("/api/use", {"name": "acct", "force": True})
@@ -56,8 +64,8 @@ class UseRecordTests(ServerCase):
         self.assertTrue(self.recorded(), "区域会变，要记一笔")
 
     def test_another_backup_of_the_same_account_in_the_same_region_is_not_recorded(self):
-        self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
-        self.store.save_account("acct2", whoami_text(CURRENT_EMAIL, US_ARN))
+        self.save("acct", "TOKEN-A", CURRENT_EMAIL)
+        self.save("acct2", "TOKEN-C", CURRENT_EMAIL)
         self.patch(busy())
         status, body = self.post("/api/use", {"name": "acct2", "force": True})
         self.assertEqual(status, 200)
@@ -65,10 +73,10 @@ class UseRecordTests(ServerCase):
         self.assertFalse(self.recorded(), "同一区域、同一账号，切了也不变")
 
     def test_another_backup_of_the_same_account_with_another_region_is_recorded(self):
-        self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
+        self.save("acct", "TOKEN-A", CURRENT_EMAIL)
         eu = "arn:aws:codewhisperer:eu-central-1:123456789012:profile/OTHER2"
         set_profile(self.db, eu)
-        self.store.save_account("acct2", whoami_text(CURRENT_EMAIL, eu))
+        self.save("acct2", "TOKEN-C", CURRENT_EMAIL, eu)
         set_profile(self.db, US_ARN)
         self.patch(busy())
         status, body = self.post("/api/use", {"name": "acct2", "force": True})
@@ -91,8 +99,8 @@ class UseRecordTests(ServerCase):
         self.assertFalse(server.switch_changes_nothing("acct"), "两边都没区域，不能算没变")
 
     def test_switching_to_another_account_is_recorded(self):
-        self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
-        self.store.save_account("other", whoami_text("other@example.com", US_ARN))
+        self.save("acct", "TOKEN-A", CURRENT_EMAIL)
+        self.save("other", "TOKEN-B", "other@example.com")
         self.patch(busy())
         status, body = self.post("/api/use", {"name": "other", "force": True})
         self.assertEqual(status, 200)
@@ -100,8 +108,8 @@ class UseRecordTests(ServerCase):
         self.assertTrue(self.recorded(), "换了账号，要记一笔")
 
     def test_a_failing_account_list_still_switches(self):
-        self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
-        self.store.save_account("other", whoami_text("other@example.com", US_ARN))
+        self.save("acct", "TOKEN-A", CURRENT_EMAIL)
+        self.save("other", "TOKEN-B", "other@example.com")
         set_profile(self.db, US_ARN)
         self.patch({"busy": False, "kind": "", "reason": "", "sessions": [],
                     "running": 0, "chats": 0})
@@ -112,8 +120,8 @@ class UseRecordTests(ServerCase):
         self.assertEqual(self.store.last_switch().get("name"), "other", "切换照常进行")
 
     def test_a_failing_account_list_while_busy_still_switches_and_records(self):
-        self.store.save_account("acct", whoami_text(CURRENT_EMAIL, US_ARN))
-        self.store.save_account("other", whoami_text("other@example.com", US_ARN))
+        self.save("acct", "TOKEN-A", CURRENT_EMAIL)
+        self.save("other", "TOKEN-B", "other@example.com")
         self.patch(busy())
         with mock.patch.object(self.store, "list_accounts", side_effect=RuntimeError("坏了")):
             status, body = self.post("/api/use", {"name": "other", "force": True})

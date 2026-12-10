@@ -40,8 +40,13 @@ class UseForceTests(ServerCase):
 
     def setUp(self):
         super().setUp()
+        other = whoami_text("other@example.com", EU_ARN)
+        _support.set_token(self.db, "TOKEN-A")
         self.store.save_account("acct")
-        self.store.save_account("other", whoami_text("other@example.com", EU_ARN))
+        _support.save_backup(self.store, self.db, "other", "TOKEN-B", other)
+        # 假的 whoami 按数据库里现在的令牌回：切到 other 以后就回 other 那个账号
+        self.store.cli_runner = _support.cli_from_db(
+            self.db, {"TOKEN-A": _support.WHOAMI, "TOKEN-B": other})
 
     def patch(self, value):
         patcher = mock.patch.object(server, "RUNNING_CHECK", return_value=value)

@@ -22,6 +22,7 @@ import time
 
 import notify_push
 import settings
+import switch_check
 import usage_history
 import daily
 import feishu as feishu_mod
@@ -349,7 +350,28 @@ class PoolState:
         return out
 
     def _apply(self, slot):
-        """切到这一格。返回 (ok, 说明)。换没换成以 kiro-cli 数据库为准。"""
+        """切到这一格。返回 (ok, 说明)。换没换成以 kiro-cli 数据库为准。
+
+        切之前先把登录留在内存里（switch_check.take）；任何一步没成功、而登录又已经
+        被写过，就照留底换回切之前的样子，说明换成带 kind 的 Outcome。
+        """
+        snap = switch_check.take(self.store)
+        ok, msg = self._switch_to(slot)
+        if ok:
+            return True, ""
+        if snap is None:
+            return False, msg + i18n.t("switch_check.no_snapshot")
+        if not switch_check.changed(self.store, snap):
+            return False, msg
+        reverted, _why = switch_check.restore(self.store, snap)
+        kind = switch_check.REVERTED if reverted else switch_check.REVERT_FAILED
+        prof = self.store.backup_profile(slot["name"])
+        region = _region(prof["arn"])
+        where = i18n.t("pool_state.where", name=slot["name"], region=region)
+        return False, switch_check.outcome(kind, where, msg)
+
+    def _switch_to(self, slot):
+        """真的切：换账号、换区域，最后核对邮箱和 ARN。返回 (ok, 原因)。"""
         email, arn = self._current()
         if email.lower() != slot["email"].lower():
             ok, msg = self.store.use_account(slot["name"])
