@@ -216,6 +216,42 @@ class AutoMostTests(unittest.TestCase):
         self.assertEqual((self.store.email, self.store.arn), ("b@example.com", US))
 
 
+class NextStillFullMostTests(unittest.TestCase):
+    """most 模式下新格也到线：接着往下找，不会绕回出发点那一格。"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.store = FakeStore()
+        self.remaining = {("a@example.com", US): 40, ("a@example.com", EU): 200,
+                          ("b@example.com", US): 600, ("b@example.com", EU): 500}
+        self.state = pool_state.PoolState(
+            self.store, "kiro-cli", FakePicker(self.store), root=self.root,
+            clock=lambda: 1000, today="2026-11-25", notifier=lambda text: None)
+        settings.save({"auto_switch": True, "pick": "most"}, self.root)
+        seed(self.root, list(self.remaining.items()))
+        self.auto = auto_switch.AutoSwitch(
+            self.state, self.read, terminal=lambda: "", crew=lambda: "",
+            clock=lambda: 1000, today="2026-11-25", notifier=lambda text: None)
+
+    def read(self):
+        """两个账号的美国格都是 96%，别的格按剩余额度算成低百分比。"""
+        if (self.store.email, self.store.arn) in (("a@example.com", US), ("b@example.com", US)):
+            return True, "", {"used": 960, "limit": 1000, "remaining": 40,
+                              "percentage": 96, "resets": "2026-12-01",
+                              "plan": "KIRO PRO", "overage": "disabled"}
+        rem = self.remaining.get((self.store.email, self.store.arn), 900)
+        return True, "", {"used": 1000 - rem, "limit": 1000, "remaining": rem,
+                          "percentage": (1000 - rem) / 10, "resets": "2026-12-01",
+                          "plan": "KIRO PRO", "overage": "disabled"}
+
+    def test_a_full_next_slot_makes_it_look_further_and_not_back(self):
+        data = self.auto.check_once()
+        self.assertEqual(data["status"], "switched")
+        self.assertEqual((self.store.email, self.store.arn), ("b@example.com", EU),
+                         "停在还有额度的那一格，不绕回出发的那格")
+
+
 class SettingsPickTests(ServerCase):
     """pick 设置：默认 order，只认 order / most。"""
 

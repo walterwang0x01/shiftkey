@@ -123,6 +123,32 @@ class LoginExpiredAlertTests(unittest.TestCase):
                      errors={("a@example.com", US): "auth"})
         self.assertEqual(len(self.pushes), 2)
 
+    def test_two_expired_accounts_push_two_alerts_with_their_own_keys(self):
+        """同一轮两个账号都过期：各一条，各用各的备份名，铃铛 key 不一样。"""
+        self.store.email = "c@example.com"
+        self.refresh(errors={("a@example.com", US): "auth", ("b@example.com", US): "auth"})
+        self.assertEqual(len(self.pushes), 2)
+        texts = "\n".join(p["text"] for p in self.pushes)
+        self.assertIn("「a」登录过期了", texts)
+        self.assertIn("「b」登录过期了", texts)
+        self.assertNotIn("@", texts)
+        keys = [p["key"] for p in self.pushes]
+        self.assertEqual(len(set(keys)), 2, "两个账号的铃铛 key 要不一样")
+
+    def test_yesterdays_daily_entries_are_dropped(self):
+        """daily_alerts 里只有今天留下的项，昨天的被清掉。"""
+        today = datetime.date.fromtimestamp(self.now).isoformat()
+        yesterday = (datetime.date.fromtimestamp(self.now)
+                     - datetime.timedelta(days=1)).isoformat()
+        data = pool_state.load(self.root)
+        data["daily_alerts"] = {"login|old@example.com": yesterday,
+                                "login|a@example.com": today}
+        pool_state.save(data, self.root)
+        self.store.email = "b@example.com"
+        self.refresh(errors={("a@example.com", US): "auth"})
+        kept = pool_state.load(self.root)["daily_alerts"]
+        self.assertEqual(kept, {"login|a@example.com": today})
+
     def test_old_pool_json_without_daily_alerts_still_loads(self):
         path = os.path.join(self.root, "pool.json")
         with open(path, "w", encoding="utf-8") as handle:
