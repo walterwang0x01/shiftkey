@@ -120,7 +120,8 @@ function NextCard(props) {
   const r = next && next.reading;
   const level = (next && next.level) || "";
   const percentage = Number((r && r.percentage) || 0);
-  const line = String(threshold || 95);
+  // 当前格勾了「用到 100%」时，后端把它的线放在 next.switch_at 里
+  const line = String((next && next.switch_at) || threshold || 95);
   return h("section", { className: "kf-card kf-next" + (level ? " level-" + level : ""),
       "data-testid": "next-card" },
     h("div", { className: "kf-card-label" }, t("c088"),

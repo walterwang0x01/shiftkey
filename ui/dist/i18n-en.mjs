@@ -376,4 +376,7 @@ export const EN = {
   "note.title": "Note for \"{name}\"",
   "note.hint": "Up to 30 characters. It stays on this computer and is included when you export.",
   "note.clear": "Remove note",
+  "order_list.full_use": "Use to 100%",
+  "order_list.full_hint": "A slot with \"Use to 100%\" ticked is switched away only at 100%; after the switch line, its usage is read every minute. The chat running at that moment may be blocked once. If overage is on, usage beyond the limit is charged. Unticked slots switch at the line.",
+  "auto_switch.full_use_label": "Waiting for 100% to switch",
 };

@@ -451,4 +451,7 @@ ZH = {
     "state_file.auto_on": "自动切换：开，切换线 {line}%",
     "state_file.auto_off": "自动切换：关",
     "state_file.updated": "更新于 {clock}",
+    # ---- full_use：每格「用到 100%」 ----
+    "settings.full_use_rule": "「用到 100%」的格子格式是「邮箱|arn:aws:...」，最多 200 个",
+    "auto_switch.full_use_waiting": "这一格勾了「用到 100%」，现在是 {pct}%，用到 {line}% 才切走。",
 }

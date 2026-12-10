@@ -152,6 +152,7 @@ def settings_view():
     webhook = feishu.get("webhook") or ""
     return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
             "order": list(cfg["order"]), "skip": list(cfg["skip"]),
+            "full_use": list(cfg["full_use"]),
             "pick": cfg.get("pick", "order"),
             "update_check": cfg["update_check"],
             "language": cfg["language"], "ui_lang": cfg["ui_lang"],

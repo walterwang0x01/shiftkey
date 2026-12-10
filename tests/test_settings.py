@@ -19,7 +19,7 @@ class DefaultsTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(settings.defaults(), {
             "auto_switch": False, "threshold": 95, "order": [], "skip": [],
-            "pick": "order", "feishu": {}, "update_check": True,
+            "full_use": [], "pick": "order", "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh"})
 
     def test_missing_file(self):
@@ -43,7 +43,7 @@ class LoadValidationTests(unittest.TestCase):
         self.write({"threshold": "90", "auto_switch": True, "order": [US_KEY]})
         self.assertEqual(settings.load(self.root),
                          {"auto_switch": True, "threshold": 95, "order": [US_KEY],
-                          "skip": [], "pick": "order", "feishu": {},
+                          "skip": [], "full_use": [], "pick": "order", "feishu": {},
                           "update_check": True, "language": "auto", "ui_lang": "zh"})
 
     def test_threshold_bounds(self):

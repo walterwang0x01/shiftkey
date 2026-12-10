@@ -154,9 +154,7 @@ def _comparable(data):
     out = dict(data)
     out.pop("updated_at", None)
     lines = str(out.get("menu") or "").split("\n")
-    if lines and lines[-1].startswith(i18n.t("state_file.updated", clock="")):
-        lines = lines[:-1]
-    out["menu"] = "\n".join(lines)
+    out["menu"] = "\n".join(lines[:-1] if lines else lines)     # 最后一行是「更新于」
     return out
 
 

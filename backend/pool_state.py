@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 
+import full_use
 import notify_push
 import settings
 import state_file
@@ -155,11 +156,12 @@ def _as_number(value):
 
 
 def next_slot(slots, current, readings, errors=None, tried=None, today=None,
-              threshold=THRESHOLD, pick="order"):
+              threshold=THRESHOLD, pick="order", lines=None):
     """从当前格之后按池子顺序找下一格，跳过已试过、已满、没开通 Kiro 和登录过期的格。
 
     pick 是 order 时取顺序里第一个；most 时取剩余额度最多的一格，一样多取靠前的，
-    没读数或读数不是数字的排在有读数的后面、也按顺序。
+    没读数或读数不是数字的排在有读数的后面、也按顺序。lines 是勾了「用到 100%」的
+    格子（键 -> 100）：这些格子按自己的线算满没满，别的按 threshold。
     """
     keys = [slot_key(s["email"], s["arn"]) for s in slots]
     at = keys.index(current) if current in keys else -1
@@ -174,7 +176,7 @@ def next_slot(slots, current, readings, errors=None, tried=None, today=None,
         err = (errors or {}).get(key)
         if isinstance(err, dict) and err.get("kind") == "no_kiro":
             continue
-        if is_full((readings or {}).get(key), today, threshold):
+        if is_full((readings or {}).get(key), today, (lines or {}).get(key, threshold)):
             continue
         candidates.append((slot, key))
     if not candidates:
@@ -611,6 +613,7 @@ class PoolState:
         data = load(self.root)
         cfg = settings.load(self.root)
         threshold = cfg["threshold"]
+        lines = full_use.lines_of(cfg)
         email, arn = self._current()
         cur = slot_key(email, arn)
         today = self.today() if callable(self.today) else self.today
@@ -623,19 +626,23 @@ class PoolState:
             r = data["readings"].get(k)
             cost = overage_cost(r)
             overage_total += cost
+            line = lines.get(k, threshold)
             slots.append({"name": s["name"], "email": s["email"], "arn": s["arn"],
                           "region": _region(s["arn"]), "current": k == cur,
-                          "reading": r, "full": is_full(r, today, threshold),
+                          "reading": r, "full": is_full(r, today, line),
                           "level": alert_level(r, threshold), "overage": overage_amount(r),
-                          "prediction": usage_history.forecast(history, k, r, now, line=threshold),
+                          "line": line,
+                          "prediction": usage_history.forecast(history, k, r, now, line=line),
                           "overage_cost": round(cost, 2),
                           "error": data["errors"].get(k)})
         nxt = next_slot(ordered_slots(slots, cfg["order"], cfg["skip"]), cur,
                         data["readings"], data["errors"],
-                        tried={cur}, today=today, threshold=threshold,
+                        tried={cur}, today=today, threshold=threshold, lines=lines,
                         pick=cfg.get("pick", "order"))
         return {"threshold": threshold, "overage_total": round(overage_total, 2),
-                "pool_refreshed": data["pool_refreshed"], "next": dict(nxt) if nxt else None,
+                "pool_refreshed": data["pool_refreshed"],
+                # switch_at 是「当前格」的线：自动切换要等它到多少才切走
+                "next": dict(nxt, switch_at=lines.get(cur, threshold)) if nxt else None,
                 "slots": slots, "log": list(reversed(data["log"][-10:]))}
 
 

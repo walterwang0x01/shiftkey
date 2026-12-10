@@ -27,6 +27,7 @@ import datetime
 import threading
 import time
 
+import full_use
 import i18n
 import notify_push
 import pool_state
@@ -264,6 +265,16 @@ class AutoSwitch:
             return self._set(data, "error", why)
         if reading["percentage"] < threshold:
             return self._set(data, "ok", i18n.t("auto_switch.no_switch_needed", pct=reading["percentage"]))
+        # 勾了「用到 100%」的格：过了切换线也不切，等到 100% 再说（有的号用满还能升一档）
+        pct = _percentage(reading)
+        line = full_use.lines_of(cfg).get(pool_state.slot_key(email, arn))
+        if line is not None and (pct is None or pct < line):
+            if not enabled:
+                return self._set(data, "ok", i18n.t("auto_switch.no_switch_needed",
+                                                   pct=reading["percentage"]))
+            self._mark_waiting_slot(email, arn)
+            self._start_wait()
+            return self._set(data, "full_use", self._full_use_text(pct))
         if not enabled:
             return self._set(data, "off",
                              i18n.t("auto_switch.off_not_switching", pct=reading["percentage"]))
@@ -283,6 +294,11 @@ class AutoSwitch:
         self._start_wait()
         return self._set(data, "waiting", self._waiting_text(blocked))
 
+    def _full_use_text(self, pct):
+        """勾了「用到 100%」的格在等：现在多少，等到 100 才切。"""
+        return i18n.t("auto_switch.full_use_waiting", pct=_fmt_pct(pct),
+                      line=full_use.FULL_LINE)
+
     def _waiting_text(self, blocked):
         """等待时给页面看的一句：原因 + 到 FORCE_LINE 就不等了的说明。"""
         return (i18n.t("auto_switch.waiting_prefix") + blocked
@@ -301,6 +317,7 @@ class AutoSwitch:
         """
         email, arn = self.state._current()
         start = pool_state.slot_key(email, arn)
+        lines = full_use.lines_of(cfg)
         self._cache_profiles(data, email)
         tried = {start}
         today = self.today() if callable(self.today) else self.today
@@ -310,7 +327,7 @@ class AutoSwitch:
             cur = pool_state.slot_key(*self.state._current())
             nxt = pool_state.next_slot(slots, cur, data["readings"], data["errors"],
                                        tried=tried, today=today, threshold=threshold,
-                                       pick=cfg.get("pick", "order"))
+                                       lines=lines, pick=cfg.get("pick", "order"))
             if nxt is None:
                 text = i18n.t("auto_switch.all_full")
                 self.state._log(data, text)
@@ -348,7 +365,7 @@ class AutoSwitch:
                 self.state._log(data, i18n.t("auto_switch.switch_read_failed_log", name=nxt["name"], why=why))
                 return self._set(data, "error",
                                  i18n.t("auto_switch.switched_read_failed", name=nxt["name"], why=why))
-            if got["percentage"] < threshold:
+            if got["percentage"] < lines.get(k, threshold):
                 return self._finish_switch(data, notices, nxt, got, force, forced_pct, forced)
             self.state._log(data, i18n.t("auto_switch.next_still_full_1", name=nxt["name"],
                                   region=pool_state._region(nxt["arn"]))
@@ -409,14 +426,14 @@ class AutoSwitch:
                     if not cfg["auto_switch"]:
                         return
                     data = pool_state.load(self.root)
-                    if data["status"] != "waiting":
+                    if data["status"] not in ("waiting", "full_use"):
                         return          # 别的检查已经切走了或出了错
                     if not self.lock.acquire(blocking=False):
                         continue        # 别处在切换，下一轮再看
                     alerts, notices = [], []
                     try:
                         data = pool_state.load(self.root)
-                        if data["status"] != "waiting":
+                        if data["status"] not in ("waiting", "full_use"):
                             return
                         # 等待期间用户可能手动换了格：先看格，换过就不读额度
                         email, arn = self.state._current()
@@ -435,6 +452,12 @@ class AutoSwitch:
                                                          pct=reading["percentage"]))
                             pool_state.save(data, self.root)
                             return
+                        # 勾了「用到 100%」：没到 100 就接着等，不切也不强切
+                        line = full_use.lines_of(cfg).get(cur)
+                        if line is not None and (pct is None or pct < line):
+                            self._set(data, "full_use", self._full_use_text(pct))
+                            pool_state.save(data, self.root)
+                            continue
                         blocked = self._blocks()
                         if not blocked:
                             self._switch_next(data, notices, cfg, cfg["threshold"])
