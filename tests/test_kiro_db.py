@@ -6,7 +6,11 @@
 from __future__ import annotations
 
 import os
+import shutil
+import sqlite3
 import subprocess
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -15,6 +19,7 @@ from _support import TempCase
 
 import account_store
 import kiro_db
+from _support import read_kv, read_state
 
 
 # 把备份整套写回库时发给 sqlite3 的两段脚本，逐字钉住。
@@ -143,6 +148,146 @@ class SqliteArgsTests(TempCase):
         self.assertEqual(kwargs.get("timeout"), 7)
         self.assertEqual(kwargs.get("sqlite_bin"), "x-sqlite")
         self.assertIs(kwargs.get("runner"), sentinel)
+
+
+PY_ONLY = "no-such-sqlite3-xyz"
+
+
+class TwoPathsTests(TempCase):
+    """命令和 Python 两条路：同一个起始库，同样的脚本，输出和库都要一样。"""
+
+    def setUp(self):
+        super().setUp()
+        # 目录名带空格和 #：路径必须编码好才能当 URI 用
+        self.dir = os.path.join(self.tmp, "dir with space #1")
+        os.makedirs(self.dir)
+        self.cmd_db = os.path.join(self.dir, "cmd.sqlite3")
+        self.py_db = os.path.join(self.dir, "py.sqlite3")
+        shutil.copyfile(self.db, self.cmd_db)
+        shutil.copyfile(self.db, self.py_db)
+
+    def both(self, script):
+        return (kiro_db.run(script, self.cmd_db, sqlite_bin="sqlite3"),
+                kiro_db.run(script, self.py_db, sqlite_bin=PY_ONLY))
+
+    def same(self, script):
+        cmd, py = self.both(script)
+        self.assertEqual(cmd, py, script)
+        return cmd
+
+    def test_the_two_paths_give_the_same_output(self):
+        self.same("SELECT key, hex(value) FROM auth_kv;")
+        self.same("SELECT key, hex(value) FROM state WHERE key IN "
+                  "('auth.idc.region','api.codewhisperer.profile');")
+        wrote = self.same(
+            "BEGIN IMMEDIATE;\n"
+            "DELETE FROM auth_kv;\n"
+            "INSERT INTO auth_kv(key,value) VALUES('k1', CAST(x'4142' AS TEXT));\n"
+            "INSERT INTO auth_kv(key,value) VALUES('k2', CAST(x'4344' AS TEXT));\n"
+            "COMMIT;")
+        self.assertTrue(wrote[0], wrote)
+        changes = self.same(
+            "BEGIN IMMEDIATE;\n"
+            "UPDATE auth_kv SET value=CAST(x'5A5A' AS TEXT) WHERE key='k1';\n"
+            "SELECT changes();\n"
+            "COMMIT;")
+        self.assertEqual(changes[1], "1\n", changes)
+        self.assertEqual(self.same("SELECT NULL;"), (True, "\n"))
+        self.assertEqual(read_kv(self.cmd_db), read_kv(self.py_db))
+        self.assertEqual(read_state(self.cmd_db), read_state(self.py_db))
+
+    def test_a_failure_in_the_middle_looks_the_same_and_rolls_back(self):
+        script = ("BEGIN IMMEDIATE;\n"
+                  "SELECT count(*) FROM auth_kv;\n"
+                  "DELETE FROM auth_kv;\n"
+                  "INSERT INTO no_such_table VALUES(1);\n"
+                  "COMMIT;")
+        cmd, py = self.both(script)
+        self.assertFalse(cmd[0], cmd)
+        self.assertFalse(py[0], py)
+        self.assertEqual(cmd[1], py[1])
+        self.assertNotEqual(py[1].strip(), "")
+        for db in (self.cmd_db, self.py_db):
+            rows = read_kv(db)
+            self.assertEqual(len(rows), len(_support.AUTH_KV_ROWS), db)
+
+    def test_a_missing_database_is_not_created(self):
+        path = os.path.join(self.dir, "not-there.sqlite3")
+        self.assertEqual(kiro_db.run("SELECT 1;", path, sqlite_bin=PY_ONLY), (False, ""))
+        self.assertFalse(os.path.exists(path))
+
+    def test_it_waits_for_a_lock_and_gives_up_after_busy_ms(self):
+        holder = sqlite3.connect(self.py_db, isolation_level=None, check_same_thread=False)
+        self.addCleanup(holder.close)
+        holder.execute("BEGIN IMMEDIATE;")
+
+        write = ("BEGIN IMMEDIATE;\n"
+                 "INSERT INTO auth_kv(key,value) VALUES('k1', CAST(x'4142' AS TEXT));\n"
+                 "COMMIT;")
+        started = time.monotonic()
+        self.assertFalse(kiro_db.run(write, self.py_db, sqlite_bin=PY_ONLY, busy_ms=100)[0])
+        self.assertLess(time.monotonic() - started, 3.0)
+        self.assertNotIn("k1", read_kv(self.py_db))
+
+        holder.execute("ROLLBACK;")
+        holder.execute("BEGIN IMMEDIATE;")
+        timer = threading.Timer(0.3, holder.execute, args=("COMMIT;",))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        ok, out = kiro_db.run(write, self.py_db, sqlite_bin=PY_ONLY, busy_ms=3000)
+        waited = time.monotonic() - started
+        timer.join(5)
+        self.assertTrue(ok, out)
+        self.assertGreaterEqual(waited, 0.2)
+        self.assertIn("k1", read_kv(self.py_db))
+
+    def test_the_last_statement_runs_without_a_semicolon(self):
+        script = ("BEGIN IMMEDIATE;\n"
+                  "DELETE FROM auth_kv;\n"
+                  "INSERT INTO auth_kv(key,value) VALUES('k1', CAST(x'4142' AS TEXT));\n"
+                  "COMMIT")
+        cmd, py = self.both(script)
+        self.assertEqual(cmd, py)
+        self.assertTrue(py[0], py)
+        for db in (self.cmd_db, self.py_db):
+            self.assertEqual(sorted(read_kv(db)), ["k1"], db)
+
+
+class CommandPathTests(TempCase):
+    def test_ok_follows_the_exit_code_of_the_fake_runner(self):
+        self.assertEqual(kiro_db.run("SELECT 1;", self.db, runner=lambda a, s: Proc(0, "x\n")),
+                         (True, "x\n"))
+        self.assertEqual(kiro_db.run("SELECT 1;", self.db, runner=lambda a, s: Proc(1, "")),
+                         (False, ""))
+
+        def boom(args, script):
+            raise RuntimeError("no sqlite here")
+
+        self.assertEqual(kiro_db.run("SELECT 1;", self.db, runner=boom), (False, ""))
+
+    def test_sqlite_ok_reports_the_failure_and_sqlite_only_the_text(self):
+        self.store.sql_runner = lambda args, inp=None: Proc(1, "half\n")
+        self.assertEqual(self.store._sqlite_ok("SELECT 1;"), (False, "half\n"))
+        self.assertEqual(self.store._sqlite("SELECT 1;"), "half\n")
+
+    def test_mac_takes_the_command_path(self):
+        with mock.patch.object(kiro_db.sqlite3, "connect",
+                               side_effect=AssertionError("Mac 上不许走 Python 这条路")):
+            ok, out = kiro_db.run("SELECT key, hex(value) FROM auth_kv;", self.db,
+                                  sqlite_bin="sqlite3")
+        self.assertTrue(ok)
+        self.assertEqual(len(out.splitlines()), len(_support.AUTH_KV_ROWS))
+
+    def test_the_whole_store_works_without_the_command(self):
+        want_fp = self.store.login_fingerprint()
+        want_kv, want_st = self.store._db_rows()
+        self.assertNotEqual(want_fp, "")
+        self.store.sqlite_bin = PY_ONLY
+        self.assertEqual(self.store.login_fingerprint(), want_fp)
+        kv, st = self.store._db_rows()
+        self.assertEqual(sorted(kv), sorted(want_kv))
+        self.assertEqual(sorted(st), sorted(want_st))
 
 
 if __name__ == "__main__":
