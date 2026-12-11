@@ -29,6 +29,8 @@ import i18n
 import login_flow
 import login_settings
 import notes
+import os_mac
+import os_select
 import pool_credits
 import private_browser
 import profile_picker
@@ -46,31 +48,28 @@ PORT = int(os.environ.get("PORT", 9100))
 APP_NAME = os.environ.get("KIROCREW_APP_NAME", "shiftkey")
 
 HOME = os.path.expanduser("~")
-APP_SUPPORT = os.path.join(HOME, "Library", "Application Support", "kiro-cli")
-DB = os.path.join(APP_SUPPORT, "data.sqlite3")
+
+
+def _os_module():
+    """选系统模块；系统没有对应模块时暂用 Mac 的（和现在的行为一样）。"""
+    return os_select.load()[0] or os_mac
+
+
+OS = _os_module()
+APP_SUPPORT = OS.kiro_data_dir()
+DB = OS.kiro_db_path()
 STORE = os.path.join(HOME, ".shiftkey", "accounts")
 
 # 选文件导入时解码后的上限
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
 
 
-def _find_kiro_cli():
-    """后台进程的 PATH 未必含 ~/.local/bin，逐个候选位置找 kiro-cli。"""
-    import shutil
-    cand = shutil.which("kiro-cli")
-    if cand:
-        return cand
-    for p in (
-        os.path.join(HOME, ".local", "bin", "kiro-cli"),
-        "/usr/local/bin/kiro-cli",
-        "/opt/homebrew/bin/kiro-cli",
-    ):
-        if os.path.isfile(p) and os.access(p, os.X_OK):
-            return p
-    return "kiro-cli"  # 兜底，让它自己报错
+def _kiro_cli():
+    """kiro-cli 的位置；哪里都找不到就返回名字，让调用时自己报错。"""
+    return OS.find_kiro_cli() or "kiro-cli"
 
 
-KIRO_CLI = _find_kiro_cli()
+KIRO_CLI = _kiro_cli()
 
 # 测试会把 STORE_OBJ 换成一个指向临时目录的实例
 STORE_OBJ = account_store.AccountStore(root=STORE, db_path=DB, cli_path=KIRO_CLI)
