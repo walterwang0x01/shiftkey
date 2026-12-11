@@ -258,7 +258,8 @@ class RouteTests(_support.ServerCase):
         ok, msg = _support.save_backup(self.store, self.db, "work", "TOKEN-work",
                                        _support.whoami_text(EMAIL, US))
         self.assertTrue(ok, msg)
-        seed(self.tmp, [("2026-12-01", EMAIL, US, entry(100))])
+        # 路由不传 today，用的是本机的今天，所以这条读数也要放在今天。
+        seed(self.tmp, [(datetime.date.today().isoformat(), EMAIL, US, entry(100))])
 
     def path(self, name="work", days="7"):
         parts = []
@@ -303,6 +304,10 @@ class RouteTests(_support.ServerCase):
         self.assertEqual(body["name"], "work")
         self.assertEqual(len(body["days"]), 7)
         self.assertEqual([s["region"] for s in body["series"]], ["us-east-1"])
+        # 设的那条读数就在范围内：线上至少有一个点，且它的 used 是 100。
+        points = [p for p in body["series"][0]["points"] if p is not None]
+        self.assertTrue(points, "us-east-1 的线上至少要有一个点")
+        self.assertEqual([p["used"] for p in points], [100])
         self.assertNotIn(b"@", _raw)
         self.assertNotIn(b"arn:", _raw)
         self.assertNotIn(b"123456789012", _raw)
