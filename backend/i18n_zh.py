@@ -457,4 +457,12 @@ ZH = {
     # ---- usage_curve：每个账号的额度曲线 ----
     "usage_curve.bad": "name 要是备份名，days 要是 7 或 30",
     "usage_curve.failed": "读取额度曲线失败",
+    # ---- 导入结果（按「是不是同一个号」合并以后）----
+    "server.import_renamed": "，另有 {count} 个和这台的同名账号不是同一个号，改了名字：",
+    "server.import_rename_pair": "{old} 改叫 {new}",
+    "server.import_already": "，还有 {count} 个这台已经有了，没再导入：",
+    "server.import_already_other": "{name}（这台叫 {local}）",
+    "server.import_already_hint": "；同名的要换新的，先删掉这台那份过期的",
+    "server.import_invalid": "，{count} 个名字不合规，没导入：",
+    "server.import_not_written": "，{count} 个没写进去，已经删掉写了一半的文件：",
 }
