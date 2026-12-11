@@ -33,6 +33,9 @@ class RoundTripTests(TempCase):
         super().setUp()
         self.store.save_account("work")
         self.kc.items["kirocli:odic:token"] = b'{"token":"second"} \t'
+        # 第二份是另一个号（另一个邮箱），否则导入时会按「这台已经有了」跳过
+        self.store.cli_runner = _support.fake_cli(
+            _support.whoami_text("home.user@example.com"))
         self.store.save_account("home")
         self.exporter = ExportImport(self.store)
 
@@ -116,12 +119,13 @@ class ImportRulesTests(TempCase):
         self.store.save_account("work")
         self.exporter = ExportImport(self.store)
 
-    def test_duplicate_name_is_skipped_and_kept(self):
+    def test_duplicate_name_is_already_here_and_kept(self):
         blob = self.exporter.export_bytes("pw")
         original = snapshot(self.root)
         result = self.exporter.import_bytes(blob, "pw")
         self.assertEqual(result["imported"], [])
-        self.assertEqual(result["skipped"], ["work"])
+        self.assertEqual(result["skipped"], [])
+        self.assertEqual(result["already"], [["work", "work"]])
         self.assertEqual(snapshot(self.root), original)
 
     def test_path_traversal_name_is_ignored(self):
