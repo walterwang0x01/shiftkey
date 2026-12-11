@@ -162,7 +162,7 @@ function ImportModal(props) {
           h("div", { className: "kf-rowend" },
             h(Btn, { solid: true, onClick: () => { props.onClose(); props.onChanged(); } }, t("md231"))))
       : h(React.Fragment, null,
-          h("p", null, t("md232")),
+          h("p", null, t("import.hint")),
           h(Field, { label: t("md233") },
             h("input", { type: "file", accept: ".skex", className: "kf-file", onChange: onFile })),
           fileName

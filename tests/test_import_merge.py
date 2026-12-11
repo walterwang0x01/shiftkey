@@ -16,6 +16,7 @@ import _support
 
 import daily
 import export_import
+import i18n
 import pool_state
 import settings
 
@@ -79,8 +80,8 @@ def home_snapshot(home, skip):
     return out
 
 
-class MergeCase(_support.TempCase):
-    """本机存几份备份、再造几个导出包的工具。"""
+class MergeHelpers:
+    """本机存几份备份、再造几个导出包的工具（TempCase 和 ServerCase 都能用）。"""
 
     def save_local(self, name, email=EMAIL, start=START):
         """按指定的邮箱和登录地址在本机存一份备份。"""
@@ -103,6 +104,43 @@ class MergeCase(_support.TempCase):
 
     def run_import(self, accounts, password="pw"):
         return self.importer().import_bytes(make_blob(accounts, password), password)
+
+
+class MergeCase(MergeHelpers, _support.TempCase):
+    """临时目录 + 假钥匙串 + 假 kiro-cli。"""
+
+
+class HintMessageTests(MergeHelpers, _support.ServerCase):
+    """同名同号时，结果文字里那一句提示只出现一次；同号不同名时不出现。"""
+
+    def post_blob(self, accounts):
+        blob = make_blob(accounts)
+        return self.post("/api/import", {"password": "pw",
+                                         "file_b64": b64(blob)})
+
+    def test_r2b_the_hint_is_there_once_when_the_name_is_the_same(self):
+        self.save_local("work", EMAIL, START)
+        status, body = self.post_blob({"work": files_of(EMAIL, START)})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["already"], [["work", "work"]])
+        hint = i18n.t("server.import_already_hint")
+        self.assertIn(hint, body["msg"])
+        self.assertEqual(body["msg"].count(hint), 1)
+
+    def test_r2b_the_hint_is_there_once_with_several_already_items(self):
+        self.save_local("work", EMAIL, START)
+        status, body = self.post_blob({"work": files_of(EMAIL, START),
+                                       "work-alt": files_of(EMAIL, START)})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["already"], [["work", "work"], ["work-alt", "work"]])
+        hint = i18n.t("server.import_already_hint")
+        self.assertEqual(body["msg"].count(hint), 1)
+
+    def test_r2_the_hint_is_not_there_when_only_the_name_differs(self):
+        self.save_local("work", EMAIL, START)
+        status, body = self.post_blob({"other-name": files_of(EMAIL, START)})
+        self.assertEqual(status, 200, body)
+        self.assertNotIn(i18n.t("server.import_already_hint"), body["msg"])
 
 
 class NewAccountTests(MergeCase):
