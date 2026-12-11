@@ -14,15 +14,12 @@ kiro-cli 只在终端里弹出选择列表，后台没有终端，所以这里�
 """
 from __future__ import annotations
 
-import fcntl
 import os
-import pty
 import re
 import select
 import signal
 import struct
 import subprocess
-import termios
 import threading
 import time
 
@@ -120,6 +117,11 @@ class _Pty:
     """开一个伪终端跑一条命令，读它画到屏幕上的字。"""
 
     def __init__(self, argv, env):
+        # pty、fcntl、termios 只在 POSIX 上有，放在这里 import，Windows 上 import 本文件才不会失败
+        import fcntl
+        import pty
+        import termios
+
         self.master, slave = pty.openpty()
         try:
             # 宽一点：一行放得下整条 ARN，不会被折到下一行
