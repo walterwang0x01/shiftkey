@@ -185,3 +185,35 @@ class DuplicateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FONT_STEPS = {11, 12, 13, 16, 20, 28}
+FONT_SIZE_RE = re.compile(r"font-size:\s*([0-9.]+)px")
+FONT_SHORT_RE = re.compile(r"font:\s*([0-9.]+)px/")
+FONT_JS_RE = re.compile(r'fontSize:\s*"([0-9.]+)px"')
+
+
+def font_sizes():
+    """ui/dist 下所有 .mjs 里写死 px 的字号：font-size、font: 简写、JS 里的 fontSize。"""
+    dist = os.path.dirname(CORE)
+    found = []
+    for name in sorted(os.listdir(dist)):
+        if not name.endswith(".mjs"):
+            continue
+        with open(os.path.join(dist, name), encoding="utf-8") as f:
+            src = f.read()
+        for pattern in (FONT_SIZE_RE, FONT_SHORT_RE, FONT_JS_RE):
+            found.extend(pattern.findall(src))
+    return found
+
+
+class FontSizeTest(unittest.TestCase):
+    def test_sizes_are_six_steps(self):
+        """字号只许是 11 / 12 / 13 / 16 / 20 / 28。"""
+        bad = sorted({s for s in font_sizes() if s not in {str(v) for v in FONT_STEPS}})
+        self.assertEqual(bad, [])
+
+    def test_every_step_is_used(self):
+        """六档每档都至少有一处在用（防止表和代码脱节）。"""
+        used = {int(float(s)) for s in font_sizes()}
+        self.assertEqual(used, FONT_STEPS)
