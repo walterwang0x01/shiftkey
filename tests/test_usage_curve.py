@@ -159,8 +159,10 @@ class SeriesTests(CurveCase):
                          ["eu-central-1", "us-east-1"])
         self.assertEqual(self.line(got, "us-east-1")["label"],
                          "美国 us-east-1")
-        self.assertEqual(self.point(got, "us-east-1", "2026-12-02")["used"], 180)
-        self.assertEqual(self.point(got, "us-east-1", "2026-12-02")["used_that_day"], 80)
+        point = self.point(got, "us-east-1", "2026-12-02")
+        self.assertIsNotNone(point, "us-east-1 在 2026-12-02 要有一个点")
+        self.assertEqual(point["used"], 180)
+        self.assertEqual(point["used_that_day"], 80)
 
     def test_two_arns_in_one_region_make_one_line_with_the_newest_reading(self):
         self.backup()
