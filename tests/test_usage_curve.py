@@ -182,6 +182,23 @@ class SeriesTests(CurveCase):
         self.assertEqual(got["series"], [])
         self.assertEqual(len(got["days"]), 7)
 
+    def test_a_region_with_no_reading_in_the_range_is_left_out(self):
+        self.backup()
+        seed(self.tmp, [("2026-11-20", EMAIL, US, entry(400))])
+        self.assertEqual(self.curve(7)["series"], [])
+        wide = self.curve(30)
+        self.assertEqual([s["region"] for s in wide["series"]], ["us-east-1"])
+        self.assertEqual(self.point(wide, "us-east-1", "2026-11-20")["used"], 400)
+
+    def test_only_the_region_with_a_reading_in_the_range_gets_a_line(self):
+        self.backup()
+        seed(self.tmp, [
+            ("2026-12-01", EMAIL, US, entry(100)),
+            ("2026-11-20", EMAIL, EU, entry(50)),
+        ])
+        got = self.curve(7)
+        self.assertEqual([s["region"] for s in got["series"]], ["us-east-1"])
+
     def test_bad_cells_are_skipped_without_raising(self):
         self.backup()
         data = daily.load(self.tmp)
@@ -315,6 +332,14 @@ class RouteTests(_support.ServerCase):
     def test_no_record_still_returns_200_and_an_empty_series(self):
         seed(self.tmp, [])
         os.unlink(daily._path(self.tmp))
+        status, body, _raw = self.get(self.path())
+        self.assertEqual(status, 200)
+        self.assertEqual(body["series"], [])
+
+    def test_a_record_outside_the_range_gives_an_empty_series(self):
+        os.unlink(daily._path(self.tmp))
+        old = (datetime.date.today() - datetime.timedelta(days=40)).isoformat()
+        seed(self.tmp, [(old, EMAIL, US, entry(100))])
         status, body, _raw = self.get(self.path())
         self.assertEqual(status, 200)
         self.assertEqual(body["series"], [])

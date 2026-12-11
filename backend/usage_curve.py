@@ -104,7 +104,8 @@ def curve(store, name, days, root=None, today=None):
     """这个账号最近 days 天每天的额度：{"days": [...], "series": [...]}。
 
     没有这份备份返回 None；days 只认 7 和 30，别的抛 ValueError。读不到邮箱、
-    这段时间一条记录都没有时 series 是空列表。结果里不放邮箱，也不放 ARN。"""
+    这段时间一条记录都没有时 series 是空列表。范围里一个点都没有的区域不出线；
+    别的线按区域代码排序。结果里不放邮箱，也不放 ARN。"""
     if days not in RANGE_DAYS:
         raise ValueError("days must be 7 or 30")
     if not store.exists(name):
@@ -114,7 +115,11 @@ def curve(store, name, days, root=None, today=None):
     if not email:
         return {"days": dates, "series": []}
     slots = _slots_of_email(daily.load(root), email)
-    series = [{"region": region, "label": regions.kiro_label(region),
-               "points": _points(dates, cells)}
-              for region, cells in sorted(slots.items())]
+    series = []
+    for region, cells in sorted(slots.items()):
+        points = _points(dates, cells)
+        if all(point is None for point in points):
+            continue
+        series.append({"region": region, "label": regions.kiro_label(region),
+                       "points": points})
     return {"days": dates, "series": series}
