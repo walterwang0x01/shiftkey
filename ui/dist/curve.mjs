@@ -5,7 +5,7 @@ import { t } from "./i18n.mjs";
 import { h, Btn, Modal, api, useState, useEffect } from "./core.mjs";
 
 // One colour and one dash pattern per line, so lines differ without colour too.
-const COLORS = ["var(--accent)", "var(--warn)", "var(--ok)", "var(--text-muted)"];
+const COLORS = ["var(--accent)", "var(--warn)", "var(--ok)", "var(--muted)"];
 const DASHES = ["", "6 4", "3 3", "9 3 2 3"];
 
 const WIDTH = 600;
@@ -73,7 +73,7 @@ function grid(top) {
       h("line", { x1: LEFT, y1: y, x2: LEFT + PLOT_W, y2: y, stroke: "var(--border)",
         strokeWidth: 1 }),
       h("text", { x: LEFT - 6, y: y + 3, textAnchor: "end", fontSize: 9,
-        "data-grid": String(value), fill: "var(--text-muted)" }, String(value)));
+        "data-grid": String(value), fill: "var(--muted)" }, String(value)));
   });
 }
 
@@ -82,7 +82,7 @@ function axis(days, top) {
   const middle = Math.floor(last / 2);
   const marks = [0, middle, last].filter((index, at, all) => all.indexOf(index) === at);
   return marks.map((index) => h("text", { key: "day" + index, x: xAt(index, days),
-    y: HEIGHT - 8, fontSize: 9, fill: "var(--text-muted)", "data-day": String(index),
+    y: HEIGHT - 8, fontSize: 9, fill: "var(--muted)", "data-day": String(index),
     textAnchor: index === 0 ? "start" : index === last ? "end" : "middle" },
     String(days[index] || "").slice(5)));
 }
@@ -119,7 +119,7 @@ function UsageChart(props) {
 function Legend(props) {
   return h("div", { "data-testid": "curve-legend",
     style: { display: "flex", flexWrap: "wrap", gap: "6px 16px",
-      marginTop: "8px", fontSize: "11.5px", color: "var(--text-muted)" } },
+      marginTop: "8px", fontSize: "11.5px", color: "var(--muted)" } },
     props.series.map((item, at) => h("span", { key: "legend" + at,
       style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
       h("svg", { width: 22, height: 8, viewBox: "0 0 22 8", "aria-hidden": "true" },
@@ -151,7 +151,7 @@ function Table(props) {
       fontSize: "11.5px", fontVariantNumeric: "tabular-nums" } },
     h("thead", null, h("tr", null, head.map((key) => h("th", { key,
       style: { padding: "4px 8px", textAlign: "left", fontWeight: 500,
-        color: "var(--text-muted)" } }, t(key))))),
+        color: "var(--muted)" } }, t(key))))),
     h("tbody", null, rows.map((row, at) => {
       const point = row.item.points[row.index];
       return h("tr", { key: "row" + at },

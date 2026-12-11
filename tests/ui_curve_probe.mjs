@@ -422,9 +422,8 @@ switch (process.argv[2]) {
     assert.ok(!CJK.test(src), "curve.mjs has no Hanzi or CJK punctuation");
     assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(src), "no hex colours");
     const colors = [...src.matchAll(/var\((--[a-z-]+)\)/g)].map((m) => m[1]);
-    const allowed = new Set(["--accent", "--warn", "--ok", "--text-muted", "--border",
-      "--chip", "--card", "--text", "--danger", "--shadow", "--scrim", "--bg-subtle",
-      "--accent-subtle"]);
+    const allowed = new Set(["--accent", "--warn", "--ok", "--muted", "--border",
+      "--card", "--text", "--danger", "--accent-subtle", "--bg-hover", "--bg-accent"]);
     colors.forEach((name) => assert.ok(allowed.has(name), "colour " + name + " is allowed"));
     assert.ok(colors.length > 0, "the chart uses the theme colours");
     const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
