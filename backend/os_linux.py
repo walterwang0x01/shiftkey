@@ -101,3 +101,113 @@ def staged_env(staging_home, env=None):
 def staged_db_path(staging_home):
     """单独目录里 kiro-cli 的库文件路径。"""
     return posixpath.join(staging_home, ".local", "share", "kiro-cli", "data.sqlite3")
+
+
+def _secret_service(op, value=None):
+    """碰 secretstorage 的唯一入口：op 是 "get" 就读，是 "set" 就写。
+
+    没有 secretstorage 抛 ImportError；连不上桌面会话的 D-Bus 抛
+    ConnectionError；钥匙环锁着、解不开抛 RuntimeError。
+    """
+    import secretstorage
+
+    attrs = {"service": "shiftkey-backup-key", "account": "shiftkey"}
+    not_available = secretstorage.exceptions.SecretServiceNotAvailableException
+    try:
+        conn = secretstorage.dbus_init()
+    except not_available:
+        raise ConnectionError("secret service not available")
+    try:
+        try:
+            collection = secretstorage.get_default_collection(conn)
+        except not_available:
+            raise ConnectionError("secret service not available")
+        if collection.is_locked():
+            # Kiro 已定：解锁一次。桌面上会弹解锁框，用户一直不点就一直等。
+            collection.unlock()
+            if collection.is_locked():
+                raise RuntimeError("keyring locked")
+        if op == "get":
+            items = list(collection.search_items(attrs))
+            if not items:
+                return None
+            return items[0].get_secret().decode("ascii")
+        if op == "set":
+            collection.create_item("ShiftKey backup key", attrs,
+                                   value.encode("ascii"), replace=False)
+            return None
+        raise ValueError("bad op")
+    finally:
+        conn.close()
+
+
+def backup_key_read(runner=None, env=None, home=None):
+    """读备份钥匙的十六进制文字。
+
+    没有可用的钥匙环是 NO_KEYRING，钥匙环在但读不出来是 UNAVAILABLE。
+    """
+    # runner、env、home 在 Linux 上用不到，留着是为了和别的系统签名一样
+    try:
+        key = _secret_service("get")
+    except (ImportError, ConnectionError):
+        return (None, NO_KEYRING, None)
+    except Exception:
+        return (None, UNAVAILABLE, None)
+    if key is None:
+        return (None, NOT_FOUND, None)
+    if not isinstance(key, str) or not key:
+        return (None, UNAVAILABLE, None)
+    return (key, OK, None)
+
+
+def backup_key_write(key_hex, runner=None, env=None, home=None):
+    """写备份钥匙；已经有了就不覆盖。
+
+    没有钥匙环时绝不返回 OK（约定第 4.3 节）。
+    """
+    # runner、env、home 在 Linux 上用不到，留着是为了和别的系统签名一样
+    try:
+        have = _secret_service("get")
+    except (ImportError, ConnectionError):
+        return (NO_KEYRING, None)
+    except Exception:
+        return (UNAVAILABLE, None)
+    if have is not None:
+        return (EXISTS, None)
+    try:
+        _secret_service("set", key_hex)
+    except (ImportError, ConnectionError):
+        return (NO_KEYRING, None)
+    except Exception:
+        return (UNAVAILABLE, None)
+    return (OK, None)
+
+
+def login_secret_read(service, kv_rows=None, runner=None):
+    """从库里读出的行里找登录令牌，原样返回字节，不 strip。
+
+    Linux 上登录只存在 data.sqlite3 的 auth_kv 表里，不起进程。
+    """
+    # runner 在 Linux 上用不到，留着是为了和别的系统签名一样
+    if kv_rows is None:
+        return (b"", NOT_FOUND)
+    for row in kv_rows:
+        if len(row) != 2:
+            continue
+        key, text = row
+        if key != service:
+            continue
+        try:
+            raw = bytes.fromhex(text)
+        except (ValueError, TypeError):
+            return (b"", NOT_FOUND)
+        if not raw:
+            return (b"", NOT_FOUND)
+        return (raw, OK)
+    return (b"", NOT_FOUND)
+
+
+def legacy_copy_write(service, raw, runner=None):
+    """Linux 上没有旧副本要写：什么都不做，直接算成功。"""
+    # 不起进程，runner 用不到，留着是为了和别的系统签名一样
+    return OK
