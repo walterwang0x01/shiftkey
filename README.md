@@ -54,6 +54,9 @@ each Kiro region.
   region, the network, the Kiro Crew gateway, the Kiro Crew chats, the config
   directory permissions, expired backups, backup encryption, and the running
   processes.
+- A second Mac that only has `kiro-cli` can run a small standalone script to
+  export its login as a ShiftKey export file, then you import it here with
+  "Import" (macOS only for now).
 
 ## Kiro Crew chats
 
@@ -107,7 +110,7 @@ to be installed.
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.5.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
 kirocrew app enable shiftkey
 ```
 
@@ -123,11 +126,58 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.5.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
 kirocrew app enable shiftkey
 ```
 
 Uninstalling does not delete the backups in `~/.shiftkey`.
+
+## Export a login on another Mac
+
+When another Mac only has `kiro-cli` and not Kiro Crew or ShiftKey, you can
+carry a login over with one small script instead of signing in again by hand.
+
+1. Get the script on that Mac: copy `extras/shiftkey_export_login.py` from this
+   repository (AirDrop, a USB stick, or download it from the v1.6.0 page on
+   GitHub). First sign in with `kiro-cli` there, and pick a Kiro region with
+   `kiro-cli profile`. This needs a `kiro-cli` version that keeps the login in
+   its database; which version that started was not checked. Do not use
+   `kiro-cli` while the script runs.
+2. Run it in the folder that holds the script:
+
+   ```
+   /usr/bin/python3 -m venv ~/shiftkey-export-venv && ~/shiftkey-export-venv/bin/pip install --only-binary=:all: cryptography==48.0.1 && ~/shiftkey-export-venv/bin/python shiftkey_export_login.py
+   ```
+
+   If you have `uv` on that Mac, this also works:
+
+   ```
+   uv run --with cryptography==48.0.1 shiftkey_export_login.py
+   ```
+
+   If a window asks you to install the command line developer tools, install
+   them and run the same command again. If `/usr/bin/python3` is older than
+   3.9, install a newer Python first (python.org, or `brew install python`).
+   `--only-binary=:all:` makes pip stop with an error instead of compiling
+   when there is no ready wheel. The script asks for a password twice and then
+   writes `shiftkey-<date>-<time>.skex` into Downloads. The script does not
+   change `kiro-cli`'s data itself, but `kiro-cli whoami` may refresh the
+   login. Kiro Crew's code says the `kiro-cli` database is in WAL mode (not
+   measured here), so reading it with SQLite may leave `-wal` and `-shm` files
+   next to it; the `kiro-cli` data itself is not changed. The account name is
+   the part of the email before `@`; use `--name` to change it.
+3. Copy the `.skex` file back to this Mac, click "Import" in ShiftKey, choose
+   the file and enter the password. When it is done, delete the `.skex` file on
+   both Macs, and delete that venv on the other one
+   (`rm -rf ~/shiftkey-export-venv`).
+
+The `.skex` file holds credentials that can sign in directly. Keep it like a
+password and do not send it in a chat or by email; use a new password that you
+only use here.
+
+Using the same account on two Macs may sign the other one out and ask you to
+sign in again (not measured). When an account with the same name already
+exists here, Import skips it.
 
 ## Data and security
 
@@ -146,6 +196,8 @@ Uninstalling does not delete the backups in `~/.shiftkey`.
 - `~/.shiftkey/settings.json` holds your preferences. If you set a Feishu
   webhook, the webhook URL is stored there — anyone who gets it can post to
   your group. Treat it like a password.
+- The script `extras/shiftkey_export_login.py` is a standalone file: ShiftKey
+  never runs it, you only run it by hand on the other Mac.
 - Export files are encrypted with the password you set. Do not send them to
   anyone, and do not commit them to git.
 - ShiftKey reads and writes the local database of `kiro-cli`,
@@ -248,6 +300,8 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
   多一次；提醒文字里只有账号名，不出现邮箱。
 - 一键自检：kiro-cli 命令、登录、Kiro 区域、网络、Kiro Crew 网关、Kiro Crew 对话、
   配置目录权限、过期备份、备份加密，以及正在跑的程序。
+- 另一台只装了 `kiro-cli` 的 Mac，可以用一个单独的小脚本把它的登录导出成导出文件，
+  再在这台的「导入」里导入（这一版只支持 macOS）。
 
 ## Kiro Crew 对话
 
@@ -290,7 +344,7 @@ Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.5.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
 kirocrew app enable shiftkey
 ```
 
@@ -304,11 +358,50 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.5.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
 kirocrew app enable shiftkey
 ```
 
 卸载不会删 `~/.shiftkey` 里的备份。
+
+## 在另一台 Mac 上导出登录
+
+另一台 Mac 只装了 `kiro-cli`、没有 Kiro Crew 和 ShiftKey 时，可以用一个小脚本把登录
+带过来，不用手动再登录一次。
+
+1. 在那台 Mac 上拿到脚本：把仓库里的 `extras/shiftkey_export_login.py` 拷过去
+   （AirDrop、U 盘，或者从 GitHub 的 v1.6.0 页面下载）。先在那台用 `kiro-cli`
+   登录好，再用 `kiro-cli profile` 选好 Kiro 区域。需要 `kiro-cli` 把登录存在数据库
+   里的版本（没有核实从哪个版本起）。运行脚本时不要同时用 `kiro-cli`。
+2. 在脚本所在的文件夹里运行：
+
+   ```
+   /usr/bin/python3 -m venv ~/shiftkey-export-venv && ~/shiftkey-export-venv/bin/pip install --only-binary=:all: cryptography==48.0.1 && ~/shiftkey-export-venv/bin/python shiftkey_export_login.py
+   ```
+
+   那台有 `uv` 的话，也可以：
+
+   ```
+   uv run --with cryptography==48.0.1 shiftkey_export_login.py
+   ```
+
+   如果弹出安装命令行开发工具的窗口，先装好，再运行同一条命令。如果
+   `/usr/bin/python3` 低于 3.9，先装 3.9 以上的 Python（python.org，或者
+   `brew install python`）。`--only-binary=:all:` 的作用是找不到现成的轮子就直接
+   报错，不会退回去编译。脚本会问两次导出密码，然后在「下载」文件夹里生成
+   `shiftkey-日期-时间.skex`。脚本自己不改 `kiro-cli` 的数据，但 `kiro-cli whoami`
+   可能刷新登录；Kiro Crew 的代码说 `kiro-cli` 的库是 WAL 模式（没有实测），SQLite
+   读的时候可能在它旁边留下 `-wal`、`-shm` 两个辅助文件，`kiro-cli` 的数据本身
+   不改。账号名默认取邮箱 `@` 前面那段，可以用 `--name` 改。
+3. 把 `.skex` 文件拷回这台 Mac，在 ShiftKey 里点「导入」，选文件，输入密码。导完
+   以后，两台都删掉 `.skex` 文件；另一台再删掉那个 venv
+   （`rm -rf ~/shiftkey-export-venv`）。
+
+`.skex` 文件里是能直接登录的凭证，要像密码一样保管，不要发到聊天或邮件里；密码要用
+一个只用在这里的新密码。
+
+两台电脑同时用同一个账号，可能把对方挤掉、需要重新登录（没有实测）。这台已有同名
+账号时，导入会跳过它。
 
 ## 数据和安全
 
@@ -322,6 +415,8 @@ kirocrew app enable shiftkey
 - `~/.shiftkey/login.json` 存的是你填的公司登录链接和区域，不是密码。
 - `~/.shiftkey/settings.json` 存的是你的偏好设置。填了飞书机器人地址时，地址就存
   在这里——谁拿到它都能往你的群里发消息，要和密码一样保管。
+- `extras/shiftkey_export_login.py` 是单独的文件，不会被 ShiftKey 运行，只在另一台
+  手动运行。
 - 导出文件用你设的密码加密。不要发给别人，也不要提交到 git。
 - ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
   `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro

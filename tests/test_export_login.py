@@ -856,3 +856,31 @@ class WalTest(ExportCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadmeTest(unittest.TestCase):
+    """README 里讲这个脚本的那几节，要和脚本本身对得上。"""
+
+    def readme(self):
+        """README 的中英两份，按「在另一台 Mac 上导出登录」那几节切开。"""
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            text = f.read()
+        english = text.split("## Data and security")[0]
+        chinese = text.split("## 数据和安全")[0]
+        return english[english.index("## Export a login on another Mac"):], \
+            chinese[chinese.rindex("## 在另一台 Mac 上导出登录"):]
+
+    def test_sections_name_the_script_and_the_pinned_version(self):
+        """两处都写了脚本文件名和写死的 cryptography 版本。"""
+        module = load_script()
+        english, chinese = self.readme()
+        for section in (english, chinese):
+            self.assertIn("extras/shiftkey_export_login.py", section)
+            self.assertIn(module.PINNED_CRYPTOGRAPHY, section)
+
+    def test_no_read_only_wording(self):
+        """讲这个脚本的那一节里不出现「只读」这类说法。"""
+        english, chinese = self.readme()
+        self.assertNotIn("只读", chinese)
+        self.assertNotIn("read-only", english.lower())
+        self.assertNotIn("readonly", english.lower())
