@@ -211,3 +211,56 @@ def legacy_copy_write(service, raw, runner=None):
     """Linux 上没有旧副本要写：什么都不做，直接算成功。"""
     # 不起进程，runner 用不到，留着是为了和别的系统签名一样
     return OK
+
+
+def notify_send(title, text, runner=None, env=None, which=None):
+    """弹一条桌面通知：没有 notify-send 就是 NO_TOOL。"""
+    # env 用不到，留着是为了和别的系统签名一样
+    find = shutil.which if which is None else which
+    if not find("notify-send"):
+        return NO_TOOL
+    # shortcut: 正文以 - 开头时 notify-send 会当成选项；B 线传的标题是固定的，
+    # 正文不以 - 开头，所以不加 --；要加就同时改约定第 4.5 节
+    try:
+        proc = _run(["notify-send", title, text], runner, 10)
+    except subprocess.TimeoutExpired:
+        return TIMEOUT
+    except FileNotFoundError:
+        return NO_TOOL
+    except Exception:
+        return FAILED
+    if getattr(proc, "returncode", None) == 0:
+        return OK
+    return FAILED
+
+
+def open_private_window(url, runner=None, env=None, which=None, isfile=None):
+    """用无痕窗口打开网址；没有桌面、没有浏览器都是 NO_TOOL。"""
+    # isfile 用不到，留着是为了和别的系统签名一样
+    source = os.environ if env is None else env
+    if not source.get("DISPLAY") and not source.get("WAYLAND_DISPLAY"):
+        return (NO_TOOL, "")
+    find = shutil.which if which is None else which
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        exe = find(name)
+        if not exe:
+            continue
+        try:
+            _spawn([exe, "--incognito", url], runner)
+        except FileNotFoundError:
+            return (NO_TOOL, "")
+        except Exception:
+            return (FAILED, "")
+        return (OK, "")
+    return (NO_TOOL, "")
+
+
+def close_private_window(handle, runner=None):
+    """Linux 上开完就不管：没有窗口句柄可关，返回 UNSUPPORTED。"""
+    # 不起进程，runner 用不到，留着是为了和别的系统签名一样
+    return UNSUPPORTED
+
+
+def profile_select_mode():
+    """Linux 上用写状态文件的办法选账号：TUI 读它。"""
+    return PICK_STATE
