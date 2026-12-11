@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import struct
 import time
 
@@ -26,6 +27,7 @@ except ImportError:      # 极简的 Python 里可能没有这个模块
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import account_store
 import i18n
 import notes
 
@@ -183,53 +185,164 @@ class ExportImport:
         if not isinstance(accounts, dict):
             raise ExportError(i18n.t("export_import.no_accounts"))
 
-        imported, skipped = [], []
-        for name, files in accounts.items():
-            if not isinstance(name, str) or not self.store.valid_user_name(name):
+        known, _unknown = _local_index(self.store)
+        # 文件里所有名字（不管合不合规）都算被占了，改名时不取它们
+        taken = {name for name in accounts if isinstance(name, str)}
+        imported, skipped, renamed = [], [], []
+        already, invalid, failed = [], [], []
+        for name, files in sorted(accounts.items(),
+                                  key=lambda pair: pair[0] if isinstance(pair[0], str)
+                                  else repr(pair[0])):
+            if not isinstance(name, str) or not self.store.valid_user_name(name) \
+                    or not isinstance(files, dict):
+                invalid.append(name if isinstance(name, str) else repr(name))
+                continue
+            key = _identity_of_files(files)
+            if key is not None and key in known:
+                # 本机已经有这个号，或者这个文件前面刚导进这个号
+                already.append([name, known[key]])
                 continue
             if self.store.exists(name):
+                local_key = _local_key(self.store, name)
+                if key is not None and local_key is not None and key != local_key:
+                    new_name = _rename_for(self.store, name, taken)
+                    if _write_account(self.store, new_name, files):
+                        renamed.append([name, new_name])
+                        imported.append(new_name)
+                        known[key] = new_name
+                    else:
+                        failed.append(name)
+                    continue
+                # 有一边认不出：照旧按名字，同名跳过
                 skipped.append(name)
                 continue
-            if not isinstance(files, dict):
+            if _write_account(self.store, name, files):
+                imported.append(name)
+                if key is not None:
+                    known[key] = name
+            else:
+                failed.append(name)
+        result = {"imported": sorted(imported), "skipped": sorted(skipped)}
+        if renamed:
+            result["renamed"] = renamed
+        if already:
+            result["already"] = already
+        if invalid:
+            result["invalid"] = sorted(invalid)
+        if failed:
+            result["failed"] = sorted(failed)
+        return result
+
+
+def _identity_of_files(files):
+    """导出文件里一个账号的 files 认得出的 login_key；认不出返回 None。
+
+    whoami.json 从 base64 解开按 UTF-8 读；没有、解不开、里面没有邮箱都算认不出。"""
+    item = files.get("whoami.json") if isinstance(files, dict) else None
+    if not isinstance(item, str):
+        return None
+    try:
+        text = base64.b64decode(item, validate=True).decode("utf-8")
+    except Exception:
+        return None
+    return account_store.login_key(account_store.parse_whoami(text))
+
+
+def _local_key(store, name):
+    """本机这份备份的 login_key；没有 whoami.json 或里面没邮箱返回 None。
+
+    只读文件，读法照 usage_curve._email_of；不跑 kiro-cli，不调 list_accounts。"""
+    text = store._read_text(os.path.join(store.acct_dir(name), "whoami.json"))
+    return account_store.login_key(account_store.parse_whoami(text))
+
+
+def _local_index(store):
+    """本机索引：(认得出的 {login_key: 本机名字}, 认不出的名字集合)。
+
+    只看 store.names()（点开头的内部备份不算），只读 whoami.json。同一个号有几份
+    备份时取名字排序最前的那个，所以每次一样。"""
+    known, unknown = {}, set()
+    for name in store.names():
+        key = _local_key(store, name)
+        if key is None:
+            unknown.add(name)
+        elif key not in known:
+            known[key] = name
+    return known, unknown
+
+
+def _rename_for(store, name, taken):
+    """同名不同号时的新名字：原名-n，n 从 2 起取最小、合规、没被占的。
+
+    taken 是导入文件里的所有名字；本机已有的目录用 os.path.exists 查（前面写完的
+    改名账号这时已经在磁盘上，所以两个人不会取到同一个新名字）。原名太长就从后面
+    截短到新名字合规为止。"""
+    n = 2
+    while True:
+        suffix = "-" + str(n)
+        base = name
+        while base and not account_store.user_name_ok(base + suffix):
+            base = base[:-1]
+        candidate = base + suffix
+        if (account_store.user_name_ok(candidate) and candidate not in taken
+                and not os.path.exists(store.acct_dir(candidate))):
+            return candidate
+        n += 1
+
+
+def _write_account(store, name, files):
+    """把一个账号写进本机备份目录，写成返回 True，写失败返回 False。
+
+    失败时只删这次自己新建的那个目录；开始前就存在的路径（包括是个普通文件）不删。
+    解不开的 base64、不合格的 note.txt、不认识的文件名只跳过那一个文件，不算失败。"""
+    target = store.acct_dir(name)
+    created = False
+    if not os.path.isdir(target):
+        try:
+            os.makedirs(target)
+            created = True
+        except OSError:
+            return False
+    ok = True
+    try:
+        os.chmod(target, 0o700)
+        for filename in FILES:
+            if filename not in files:
                 continue
-            target = self.store.acct_dir(name)
-            os.makedirs(target, exist_ok=True)
             try:
-                os.chmod(target, 0o700)
+                raw = base64.b64decode(files[filename], validate=True)
             except Exception:
-                pass
-            ok_account = True
-            for filename in FILES:
-                if filename not in files:
-                    continue
+                continue
+            if filename in ENCRYPTED_FILES:
+                # 目标是加密文件、钥匙又拿不到时 store 返回 False，这个账号算失败
                 try:
-                    raw = base64.b64decode(files[filename], validate=True)
+                    written = store.write_backup_raw(name, filename, raw)
                 except Exception:
+                    ok = False
+                    break
+                if not written:
+                    ok = False
+                    break
+                continue
+            if filename == notes.FILE:
+                text, why = notes.check(raw.decode("utf-8", "replace"))
+                if why:
                     continue
-                if filename in ENCRYPTED_FILES:
-                    # 写进去以后按当前钥匙加密；目标是加密文件、钥匙又拿不到时
-                    # store 会拒绝写（返回 False），这个账号不算导入成功
-                    try:
-                        written = self.store.write_backup_raw(name, filename, raw)
-                    except Exception:
-                        continue
-                    if not written:
-                        ok_account = False
-                    continue
-                if filename == notes.FILE:
-                    # 备注不合格只跳过这一个文件，账号照常导入
-                    text, why = notes.check(raw.decode("utf-8", "replace"))
-                    if why:
-                        continue
-                    raw = text.encode("utf-8")
-                path = os.path.join(target, filename)
+                raw = text.encode("utf-8")
+            path = os.path.join(target, filename)
+            try:
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as f:
                     f.write(raw)
                 os.chmod(path, 0o600)
-            if ok_account:
-                imported.append(name)
-        return {"imported": sorted(imported), "skipped": sorted(skipped)}
+            except OSError:
+                ok = False
+                break
+    except OSError:
+        ok = False
+    if not ok and created:
+        shutil.rmtree(target, ignore_errors=True)
+    return ok
 
 
 def default_export_dir():
