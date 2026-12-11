@@ -38,6 +38,61 @@ class FixedSampleTests(unittest.TestCase):
     def test_k1_the_fixed_sample_still_opens(self):
         self.assertEqual(export_import.decrypt(SAMPLE, SAMPLE_PASSWORD), SAMPLE_PLAINTEXT)
 
+    def test_k3_the_fixed_sample_opens_without_hashlib_scrypt(self):
+        """没有 hashlib.scrypt 的机器（走 cryptography）也要能解开老样本。"""
+        def boom(*args, **kwargs):
+            raise AssertionError("不该走 hashlib.scrypt")
+
+        with mock.patch.object(hashlib, "scrypt", boom):
+            self.assertEqual(export_import.decrypt(SAMPLE, SAMPLE_PASSWORD),
+                             SAMPLE_PLAINTEXT)
+
+
+@unittest.skipUnless(hasattr(hashlib, "scrypt"), "这个 Python 没有 hashlib.scrypt")
+class TwoPathsTests(unittest.TestCase):
+    """两条路算出的钥匙逐字节一样；有 cryptography 时走它。"""
+
+    CASES = (("pw-1", bytes(range(16))),
+             ("correct horse battery", bytes([0xFF] * 16)),
+             ("pw-sample-1", bytes([0x11] * 16)))
+
+    def test_k2_both_paths_derive_the_same_key(self):
+        for password, salt in self.CASES:
+            with self.subTest(password=password, salt=salt.hex()):
+                self.assertEqual(
+                    export_import._scrypt_cryptography(password, salt),
+                    export_import._scrypt_hashlib(password, salt))
+
+    def test_k4_an_export_without_cryptography_opens_with_it(self):
+        self.assertIsNotNone(export_import.Scrypt, "这台机器应该有 cryptography")
+        with mock.patch.object(export_import, "Scrypt", None):
+            blob = export_import.encrypt(b"plain", "pw-four")
+        self.assertEqual(export_import.decrypt(blob, "pw-four"), b"plain")
+        blob2 = export_import.encrypt(b"plain", "pw-four")
+        with mock.patch.object(export_import, "Scrypt", None):
+            self.assertEqual(export_import.decrypt(blob2, "pw-four"), b"plain")
+
+    def test_k5_the_cryptography_path_is_the_one_used(self):
+        def boom(*args, **kwargs):
+            raise AssertionError("有 cryptography 时不该走 hashlib.scrypt")
+
+        with mock.patch.object(hashlib, "scrypt", boom):
+            blob = export_import.encrypt(b"plain", "pw-five")
+        self.assertEqual(export_import.decrypt(blob, "pw-five"), b"plain")
+
+    def test_k6_without_cryptography_it_falls_back_to_hashlib(self):
+        calls = []
+        real = hashlib.scrypt
+
+        def counting(*args, **kwargs):
+            calls.append(1)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(export_import, "Scrypt", None), \
+                mock.patch.object(hashlib, "scrypt", counting):
+            export_import.encrypt(b"plain", "pw-six")
+        self.assertEqual(len(calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
