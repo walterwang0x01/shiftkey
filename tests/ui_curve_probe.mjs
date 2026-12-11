@@ -24,7 +24,7 @@ const React = {
     const old = c.deps[i];
     if (deps && old && deps.length === old.length && deps.every((d, k) => d === old[k])) return;
     c.deps[i] = deps;
-    c.effects.push(fn);
+    c.effects.push({ at: i, fn });
   },
   useCallback(fn) { return fn; },
   useRef(v) { const c = cur, i = c.i++; if (!(i in c.state)) c.state[i] = { current: v }; return c.state[i]; },
@@ -55,6 +55,8 @@ const baseSettings = {
   update_check: false, feishu: { set: false },
 };
 let curveReply = { ok: true, name: "a", days: [], series: [] };
+let holdCurve = false;      // 打开时 /usage-curve 的回包先不给，由用例自己放
+const held = [];            // [{ days, resolve }]，按请求先后记下来
 let replies = {
   "/list": { accounts, current_email: "a.user@example.com", current_region: "us-east-1",
     last_switch: null, switch_state: "ok" },
@@ -77,6 +79,10 @@ globalThis.fetch = (url, opt) => {
   const query = rest.includes("?") ? rest.slice(rest.indexOf("?") + 1) : "";
   calls.push({ path, query, url: full, body, method: (opt && opt.method) || "GET" });
   if (path === "/usage-curve") {
+    if (holdCurve) {
+      const days = Number(new URLSearchParams(query).get("days"));
+      return new Promise((resolve) => { held.push({ days, resolve }); });
+    }
     return Promise.resolve({ json: () => Promise.resolve(curveReply) });
   }
   return Promise.resolve({ json: () => Promise.resolve(replies[path] !== undefined ? replies[path] : { ok: true }) });
@@ -101,12 +107,15 @@ function expand(node, path) {
   if (typeof node.type === "function") {
     const key = path + ":" + componentName(node.type);
     let ctx = contexts.get(key);
-    if (!ctx) { ctx = { state: {}, deps: {}, effects: [], dirty: false, i: 0 }; contexts.set(key, ctx); }
+    if (!ctx) { ctx = { state: {}, deps: {}, effects: [], cleanups: {}, dirty: false, i: 0 }; contexts.set(key, ctx); }
     ctx.i = 0;
     cur = ctx;
     let sub;
     try { sub = node.type(Object.assign({}, node.props, { children: node.children })); } finally { cur = null; }
-    if (ctx.effects.length) { effectQueue.push(...ctx.effects); ctx.effects = []; }
+    if (ctx.effects.length) {
+      effectQueue.push(...ctx.effects.map((entry) => ({ ctx, at: entry.at, fn: entry.fn })));
+      ctx.effects = [];
+    }
     return expand(sub, path + "(" + componentName(node.type) + ")");
   }
   return Object.assign({}, node, { children: expand(node.children, path + "/c") });
@@ -118,7 +127,14 @@ async function mount(component, props, rounds) {
     effectQueue.length = 0;
     tree = expand(React.createElement(component, props), "");
     const fx = [...effectQueue];
-    for (const fn of fx) fn();
+    for (const entry of fx) {
+      // 同一个位置的 effect 重跑之前，先调上一次的清理函数，和真 React 一样
+      const prev = entry.ctx.cleanups[entry.at];
+      entry.ctx.cleanups[entry.at] = undefined;
+      if (typeof prev === "function") prev();
+      const back = entry.fn();
+      entry.ctx.cleanups[entry.at] = typeof back === "function" ? back : undefined;
+    }
     await tick(); await tick();
   }
   return tree;
@@ -164,6 +180,19 @@ const pt = (date, used, limit, pct, dayUsed) => ({ date, used, limit, pct,
   used_that_day: dayUsed === undefined ? null : dayUsed });
 const seriesOf = (region, label, points) => ({ region, label, points });
 const curveCalls = () => calls.filter((c) => c.path === "/usage-curve");
+
+// 被挂住的回包：7 天和 30 天给不同的数，好看出哪一份最后留在页面上。
+function curveReplyFor(days) {
+  const list = Array.from({ length: days }, (_, i) => isoDay(i));
+  const used = days === 30 ? 333 : 111;
+  const points = list.map((date, i) => (i === list.length - 1
+    ? pt(date, used, 1000, used / 10, used) : null));
+  return { ok: true, name: "a", days: list, series: [seriesOf("us-east-1", "US us-east-1", points)] };
+}
+
+const release = (entry) => {
+  entry.resolve({ json: () => Promise.resolve(curveReplyFor(entry.days)) });
+};
 
 function chartNode(series, days, name) {
   return UsageChart({ series, days, name: name || "a" });
@@ -401,6 +430,31 @@ switch (process.argv[2]) {
     const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
     imports.forEach((from) => assert.ok(from === "./core.mjs" || from === "./i18n.mjs",
       "import " + from + " is allowed"));
+    break;
+  }
+  case "late-reply": {
+    holdCurve = true;
+    let tree = await mount(CurveModal, { name: "a", onClose() {} });
+    assert.equal(held.length, 1, "the 7 day request is waiting");
+    assert.equal(held[0].days, 7, "the first request asks for 7 days");
+    byTestId(tree, "curve-30").props.onClick();
+    tree = await mount(CurveModal, { name: "a", onClose() {} });
+    assert.equal(held.length, 2, "the 30 day request is waiting too");
+    assert.equal(held[1].days, 30, "the second request asks for 30 days");
+    const seven = held[0], thirty = held[1];
+    // 先放 30 天的回包，再放 7 天那份晚到的旧回包
+    release(thirty);
+    tree = await mount(CurveModal, { name: "a", onClose() {} });
+    release(seven);
+    tree = await mount(CurveModal, { name: "a", onClose() {} }, 8);
+    holdCurve = false;
+    const rows = byType(byTestId(tree, "curve-table"), "tr").slice(1);
+    const table = textOf(byTestId(tree, "curve-table"));
+    assert.equal(rows.length, 30, "the table shows the 30 day range, got " + rows.length);
+    assert.ok(table.includes("333"), "the 30 day reading stays: " + table.slice(0, 120));
+    assert.ok(!table.includes("111"), "the late 7 day reading is dropped");
+    assert.equal(byTestId(tree, "curve-30").props["aria-pressed"], true, "30 is pressed");
+    assert.equal(byTestId(tree, "curve-7").props["aria-pressed"], false, "7 is not pressed");
     break;
   }
   default:
