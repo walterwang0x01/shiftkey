@@ -500,4 +500,12 @@ EN = {
     # ---- usage_curve: each account's usage chart ----
     "usage_curve.bad": "name must be a backup name and days must be 7 or 30",
     "usage_curve.failed": "Could not read the usage chart",
+    # ---- import result (after merging by account) ----
+    "server.import_renamed": ", {count} renamed because the name here belongs to another login: ",
+    "server.import_rename_pair": "{old} is now {new}",
+    "server.import_already": ", {count} already here, not imported: ",
+    "server.import_already_other": "{name} (here as {local})",
+    "server.import_already_hint": "; to use a same-named account, delete the outdated copy here first",
+    "server.import_invalid": ", {count} had names that are not allowed, not imported: ",
+    "server.import_not_written": ", {count} could not be written, the half-written files were removed: ",
 }
