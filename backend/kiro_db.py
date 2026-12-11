@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import shutil
@@ -111,3 +112,79 @@ def read_login_rows(run_sql, state_keys, db_path=None):
               + ",".join(f"'{sql_quote(k)}'" for k in state_keys) + ");")
     st = parse_rows(run_sql(script, db_path))
     return kv, st
+
+
+def backup_kv_rows(text):
+    """备份 auth_kv.tsv 里的合格行：(键, 小写十六进制)。筛选和整表写回时用的那套一样。"""
+    rows = []
+    for line in (text or "").splitlines():
+        if "\t" not in line:
+            continue
+        key, value = line.split("\t", 1)
+        value = value.strip()
+        if not KEY_RE.match(key) or not value or not HEX_RE.match(value):
+            continue
+        rows.append((key, value.lower()))
+    return rows
+
+
+def backup_state_rows(text, state_keys):
+    """备份 state.tsv 里身份键那几行：(键, 小写十六进制)。
+
+    带 hex: 的取十六进制；老备份里的明文值取它的 UTF-8 十六进制（写回库时就是这段文字）。
+    """
+    rows = []
+    for line in (text or "").splitlines():
+        if "\t" not in line:
+            continue
+        key, value = line.split("\t", 1)
+        if not KEY_RE.match(key) or key not in state_keys:
+            continue
+        if value.startswith("hex:"):
+            value = value[4:].strip()
+            if not HEX_RE.match(value):
+                continue
+            rows.append((key, value.lower()))
+        else:
+            rows.append((key, value.encode("utf-8").hex()))
+    return rows
+
+
+def _lower_rows(rows):
+    """把一串 (键, 十六进制) 的十六进制转成小写。"""
+    return [(key, str(value).lower()) for key, value in rows]
+
+
+def rows_match(want, got):
+    """两组登录行是不是完全一样：十六进制不分大小写，顺序不比。"""
+    return sorted(_lower_rows(want)) == sorted(_lower_rows(got))
+
+
+def rows_contained(want, got):
+    """want 里的每一行在 got 里都有、值一样；got 多出来的行不算不一致。"""
+    have = dict(_lower_rows(got))
+    return all(have.get(key) == value for key, value in _lower_rows(want))
+
+
+LOGIN_TABLE_SQL = "SELECT name FROM sqlite_master WHERE type='table' AND name='auth_kv';"
+
+
+def login_table_ready(run_sql, db_path):
+    """库文件在、而且里面有 auth_kv 表：没有就请用户先跑一次 kiro-cli，什么也不写。
+
+    run_sql 是收 (脚本, db_path)、返回 (ok, out) 的函数；只看不改，不会建出空库。
+    """
+    if not os.path.isfile(db_path):
+        return False
+    ok, out = run_sql(LOGIN_TABLE_SQL, db_path)
+    return bool(ok and out.strip())
+
+
+def wrote_backup(kv_text, state_text, state_keys, rows):
+    """写完核对：库里的登录（rows，就是读回的 (kv, st)）和备份对得上没有。
+
+    auth_kv 要一行不差；state 只比备份里有的身份键，库里多出来的不算不一致。
+    """
+    kv, st = rows
+    return (rows_match(backup_kv_rows(kv_text), kv)
+            and rows_contained(backup_state_rows(state_text, state_keys), st))

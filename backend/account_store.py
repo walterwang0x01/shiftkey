@@ -822,10 +822,7 @@ class AccountStore:
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
-    def _restore_auth_kv(self, d):
-        text, state = self._read_backup_file(d, "auth_kv.tsv")
-        if text is None or state:
-            return False     # 解不开：不写数据库，调用方在上面已经报错了
+    def _restore_auth_kv(self, d, text):
         lines = text.splitlines()
         stmts = ["BEGIN IMMEDIATE;", "DELETE FROM auth_kv;"]
         for line in lines:
@@ -839,7 +836,7 @@ class AccountStore:
                 f"INSERT INTO auth_kv(key,value) VALUES('{_sql_quote(k)}', CAST(x'{v}' AS TEXT));"
             )
         stmts.append("COMMIT;")
-        self._sqlite("\n".join(stmts))
+        return self._sqlite_ok("\n".join(stmts))[0]
 
     def _restore_state(self, d):
         lines = self._read_text(os.path.join(d, "state.tsv")).splitlines()
@@ -862,7 +859,15 @@ class AccountStore:
                 f"ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
             )
         stmts.append("COMMIT;")
-        self._sqlite("\n".join(stmts))
+        return self._sqlite_ok("\n".join(stmts))[0]
+
+    def _restore_and_verify(self, d, kv_text):
+        """把备份写进库、再读回来核对，返回写进去了没有（脚本和筛选都不许变）。"""
+        ok_kv = self._restore_auth_kv(d, kv_text)
+        ok_state = self._restore_state(d)
+        state_text = self._read_text(os.path.join(d, "state.tsv"))
+        return bool(ok_kv and ok_state
+                    and kiro_db.wrote_backup(kv_text, state_text, STATE_KEYS, self._db_rows()))
 
     def use_account(self, name):
         """把备份整套写回。返回 (ok, msg)。"""
@@ -873,6 +878,10 @@ class AccountStore:
         if not profile["arn"]:
             return False, (i18n.t("account_store.no_region_use_1", name=name)
                            + i18n.t("account_store.no_region_use_2"))
+
+        # 库不在了、或者里面还没有登录表：写钥匙串之前就停下（原来会悄悄返回已切换）
+        if not kiro_db.login_table_ready(self._sqlite_ok, self.db_path):
+            return False, i18n.t("account_store.db_missing")
 
         token = self.read_token_bytes(name)
         if token is None:
@@ -891,8 +900,12 @@ class AccountStore:
         if devreg:
             keychain.write_secret(keychain.SERVICE_DEVREG, devreg, self.keychain_runner)
 
-        self._restore_auth_kv(d)
-        self._restore_state(d)
+        # 备份的登录表解不开时不能往下写：否则会先把库里的行删光再「核对成功」
+        kv_text, kv_state = self._read_backup_file(d, "auth_kv.tsv")
+        if kv_text is None or kv_state:
+            return False, i18n.t("account_store.switch_not_applied", name=name)
+        if not self._restore_and_verify(d, kv_text):
+            return False, i18n.t("account_store.switch_not_applied", name=name)
 
         info = parse_whoami(self._read_text(os.path.join(d, "whoami.json")))
         try:
