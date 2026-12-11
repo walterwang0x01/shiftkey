@@ -255,11 +255,13 @@ def database_path():
                         "kiro-cli", "data.sqlite3")
 
 
+# shortcut: Kiro Crew 的代码说 kiro-cli 的库是 WAL 模式（kiro_crew/identity_stores.py
+# 第 206 到 213 行，是 Crew 的说明，没有实测），SQLite 读的时候可能在它旁边留下
+# -wal、-shm 两个辅助文件；kiro-cli 的数据本身不改。
 def _read_rows(db_path):
     """用只读 URI 读 auth_kv 全部行和 state 里的身份键，返回 ([(key, hex)], [(key, hex)])。
 
-    URI 里用 ?mode=ro：不拷数据库、不写临时文件；SQLite 在 WAL 模式下可能在库旁边
-    留 -wal / -shm 两个辅助文件，kiro-cli 的数据本身不改。
+    URI 里用 ?mode=ro：不拷数据库、不写临时文件。
     """
     uri = "file:" + quote(db_path) + "?mode=ro"
     try:
