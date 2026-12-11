@@ -217,3 +217,111 @@ class FontSizeTest(unittest.TestCase):
         """六档每档都至少有一处在用（防止表和代码脱节）。"""
         used = {int(float(s)) for s in font_sizes()}
         self.assertEqual(used, FONT_STEPS)
+
+
+PAGE = os.path.join(os.path.dirname(CORE), "page.mjs")
+BTN_RE = re.compile(r"h\(Btn,\s*")
+T_KEY_RE = re.compile(r'(?<![A-Za-z0-9_$])t\("([^"]+)"')
+CLASSNAME_RE = re.compile(r'className:\s*"([^"]*)"')
+
+# main 上 ui/dist 里 className 的字符串字面量（拼出来的只收字面量前缀）。
+CLASS_NAMES = {
+    "kf", "kf-account", "kf-account-actions", "kf-account-details", "kf-account-name",
+    "kf-account-row", "kf-actions", "kf-auto-head", "kf-autolog", "kf-badge", "kf-bar",
+    "kf-bar-fill", "kf-big", "kf-btn", "kf-card kf-alerts", "kf-card kf-auto", "kf-card kf-next",
+    "kf-card kf-now", "kf-card kf-update", "kf-card-label", "kf-cards kf-overview",
+    "kf-cell-current", "kf-cell-left", "kf-cell-switch", "kf-cell-text", "kf-code", "kf-count",
+    "kf-credit-over", "kf-crew-credits", "kf-crew-main", "kf-cur", "kf-detail-error",
+    "kf-detail-identity", "kf-detail-region", "kf-detail-title", "kf-diag-advice",
+    "kf-diag-label", "kf-diag-row", "kf-diag-text", "kf-dot", "kf-dot on", "kf-empty", "kf-err",
+    "kf-expander", "kf-feishu", "kf-field", "kf-fields", "kf-file", "kf-filters", "kf-fine",
+    "kf-fine kf-pick", "kf-foot", "kf-head", "kf-hint", "kf-input", "kf-input kf-search",
+    "kf-line", "kf-linecard kf-crew-line", "kf-link", "kf-mail", "kf-mask", "kf-menu", "kf-mi",
+    "kf-mi danger", "kf-mini-bar", "kf-modal", "kf-mono", "kf-name", "kf-name-button",
+    "kf-next-empty", "kf-next-line", "kf-order-handle", "kf-order-list", "kf-order-name",
+    "kf-order-row", "kf-order-skip", "kf-pick-label", "kf-pick-option", "kf-pick-text", "kf-pill",
+    "kf-pill bad", "kf-pill good", "kf-pill warn", "kf-pills", "kf-pool-line", "kf-raw",
+    "kf-region", "kf-reminder bad", "kf-reminder warn", "kf-reminder-note", "kf-reminders",
+    "kf-rowend", "kf-rowstart", "kf-sec-title", "kf-select", "kf-sub", "kf-table",
+    "kf-table-head", "kf-table-heading", "kf-table-heading-left", "kf-table-note",
+    "kf-table-section", "kf-tag", "kf-title", "kf-toast", "kf-toolbar", "kf-update-cmds",
+    "kf-updateline", "kf-url", "kf-wait", "kf-warn", "kf-pill ", "kf-reminder ",
+}
+
+
+def toolbar_block():
+    """page.mjs 里 tools 那一块（表格下面那排按钮）的源码。"""
+    with open(PAGE, encoding="utf-8") as f:
+        page = f.read()
+    start = page.index('"data-testid": "tools"')
+    block = page[start:]
+    return block[block.index("},") + 2:block.index('autoOpen ? h("section"')]
+
+
+class StyleTest(unittest.TestCase):
+    def test_round_corners_bars_and_pills(self):
+        """容器 12px、控件 8px、进度条 6px 高、小标签带浅底色、数字等宽写在 font 之后。"""
+        table = effective()
+
+        def value(selector, prop):
+            """某个选择器某个属性的生效值（没有就返回 None）。"""
+            return table.get((None, selector), {}).get(prop)
+
+        self.assertEqual(value(".kf-card", "border-radius"), "12px")
+        self.assertIn("1px", value(".kf-card", "border"))
+        self.assertEqual(value(".kf-modal", "border-radius"), "12px")
+        self.assertEqual(value(".kf-bar", "height"), "6px")
+        self.assertEqual(value(".kf-bar", "border-radius"), "3px")
+        self.assertEqual(value(".kf-pill", "border-radius"), "6px")
+        self.assertEqual(value(".kf-pill", "background"), "var(--bg-hover)")
+        self.assertEqual(value(".kf-pill", "color"), "var(--muted)")
+        self.assertEqual(value(".kf-pill.good", "background"), "var(--ok-subtle)")
+        self.assertEqual(value(".kf-pill.bad", "background"), "var(--danger-subtle)")
+        self.assertEqual(value(".kf-pill.warn", "background"), "var(--warn-subtle)")
+
+    def test_tabular_nums_come_after_the_font_shorthand(self):
+        """两条带 font: 简写的规则里，font-variant-numeric 都写在简写后面。"""
+        rules = [r for r in rules_of_core() if FONT_SHORT_RE.search(r["body"])]
+        self.assertEqual(sorted(r["selector"] for r in rules), [".kf", ".kf-modal,.kf-toast"])
+        for rule in rules:
+            body = rule["body"]
+            self.assertIn("font-variant-numeric:tabular-nums", body)
+            self.assertLess(body.index("font:"), body.index("font-variant-numeric"))
+
+
+class ToolbarQuietTest(unittest.TestCase):
+    def test_only_the_first_button_is_main(self):
+        """这排 8 个按钮里只有一个主按钮，是第 1 个（下标 0）「备份当前」。"""
+        buttons = []
+        for chunk in BTN_RE.split(toolbar_block())[1:]:
+            head = chunk[:chunk.index("}")]
+            hit = T_KEY_RE.search(chunk)
+            buttons.append((hit.group(1) if hit else "", "quiet: true" in head))
+        self.assertEqual(len(buttons), 8)
+        self.assertEqual([key for key, _quiet in buttons[:2]], ["p039", "p040"])
+        self.assertEqual([key for key, quiet in buttons if not quiet], ["p039"])
+        self.assertEqual([quiet for _key, quiet in buttons[1:]], [True] * 7)
+
+
+class PageSizeTest(unittest.TestCase):
+    def test_page_has_452_lines(self):
+        """page.mjs 这一版一行都不许多。"""
+        with open(PAGE, encoding="utf-8") as f:
+            self.assertEqual(len(f.read().splitlines()), 452)
+
+
+class ClassNameTest(unittest.TestCase):
+    def test_class_names_are_pinned(self):
+        """className 的字符串值一个都不许改。"""
+        dist = os.path.dirname(CORE)
+        found = set()
+        for name in sorted(os.listdir(dist)):
+            if name.endswith(".mjs"):
+                with open(os.path.join(dist, name), encoding="utf-8") as f:
+                    found.update(CLASSNAME_RE.findall(f.read()))
+        self.assertEqual(found, CLASS_NAMES)
+
+
+def rules_of_core():
+    """摊平后的规则（给上面几条用）。"""
+    return rules()
