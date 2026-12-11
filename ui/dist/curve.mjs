@@ -119,7 +119,7 @@ function UsageChart(props) {
 function Legend(props) {
   return h("div", { "data-testid": "curve-legend",
     style: { display: "flex", flexWrap: "wrap", gap: "6px 16px",
-      marginTop: "8px", fontSize: "11.5px", color: "var(--muted)" } },
+      marginTop: "8px", fontSize: "11px", color: "var(--muted)" } },
     props.series.map((item, at) => h("span", { key: "legend" + at,
       style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
       h("svg", { width: 22, height: 8, viewBox: "0 0 22 8", "aria-hidden": "true" },
@@ -148,7 +148,7 @@ function Table(props) {
     textAlign: "left", fontWeight: 400 };
   return h("table", { "data-testid": "curve-table",
     style: { width: "100%", borderCollapse: "collapse", marginTop: "10px",
-      fontSize: "11.5px", fontVariantNumeric: "tabular-nums" } },
+      fontSize: "11px", fontVariantNumeric: "tabular-nums" } },
     h("thead", null, h("tr", null, head.map((key) => h("th", { key,
       style: { padding: "4px 8px", textAlign: "left", fontWeight: 500,
         color: "var(--muted)" } }, t(key))))),
