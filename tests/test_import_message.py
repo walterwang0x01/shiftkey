@@ -211,11 +211,13 @@ class TableTests(unittest.TestCase):
         with open(os.path.join(here, "ui", "dist", "modals.mjs"), encoding="utf-8") as f:
             src = f.read()
         self.assertIn('t("import.hint")', src)
-        self.assertNotIn("md232", src)
+        # 旧的提示键：拼出来，免得这一行自己成了 git grep 的命中
+        old_key = "md" + "232"
+        self.assertNotIn(old_key, src)
         for name in ("i18n-zh.mjs", "i18n-en.mjs"):
             with open(os.path.join(here, "ui", "dist", name), encoding="utf-8") as f:
                 text = f.read()
-            self.assertNotIn("md232", text, name)
+            self.assertNotIn(old_key, text, name)
             hit = re.search(r'"import\.hint":\s*"((?:[^"\\]|\\.)*)"', text)
             self.assertIsNotNone(hit, name)
             self.assertTrue(hit.group(1).strip(), name)
