@@ -853,11 +853,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "msg": str(e)})
             except Exception:
                 return self._json(500, {"ok": False, "msg": i18n.t("server.import_failed")})
-            joiner = i18n.t("server.name_joiner")
             msg = i18n.t("server.imported_count", count=len(result["imported"]))
             if result["skipped"]:
-                msg += i18n.t("server.skipped_same_name", count=len(result["skipped"])) \
-                    + joiner.join(result["skipped"])
+                msg += (i18n.t("server.skipped_same_name", count=len(result["skipped"]))
+                    + i18n.t("server.name_joiner").join(result["skipped"]))
+            joiner = i18n.t("server.name_joiner")
             if result.get("renamed"):
                 pairs = [i18n.t("server.import_rename_pair", old=o, new=n)
                          for o, n in result["renamed"]]
