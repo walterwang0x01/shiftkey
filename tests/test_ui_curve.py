@@ -63,6 +63,9 @@ class CurveProbeTests(unittest.TestCase):
     def test_a_day_without_a_percentage_gets_the_plain_cell(self):
         self.probe("null-pct")
 
+    def test_a_late_reply_does_not_replace_the_new_range(self):
+        self.probe("late-reply")
+
 
 if __name__ == "__main__":
     unittest.main()
