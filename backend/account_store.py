@@ -29,6 +29,7 @@ import backup_crypto   # use_account 里的钥匙状态判断还要用
 import backup_files
 import i18n
 import keychain
+import kiro_db
 import notes
 import kiro_api
 import regions
@@ -45,8 +46,9 @@ STATE_KEYS = [
 # 账号名白名单：挡命令注入和路径穿越；"." 和 ".." 会指到别处，单独挡掉。
 # 点开头的内部临时名（.relogin-…）不受影响。
 NAME_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,40}$")
-_HEX_RE = re.compile(r"^[0-9a-fA-F]*$")
-_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,120}$")
+# 这两个正则和转义搬进了 kiro_db.py，这里留着原来的名字（文件里别处还在用）。
+_HEX_RE = kiro_db.HEX_RE
+_KEY_RE = kiro_db.KEY_RE
 _UIN_RE = re.compile(r"arn:aws:[a-z-]+:[a-z0-9-]+:(\d{12}):")
 _ARN_REGION_RE = re.compile(r"^arn:aws:codewhisperer:([a-z0-9-]+):\d{12}:profile/[A-Za-z0-9]+$")
 
@@ -143,8 +145,7 @@ def parse_whoami(text):
     return out
 
 
-def _sql_quote(text):
-    return text.replace("'", "''")
+_sql_quote = kiro_db.sql_quote
 
 
 def _replace_file(path, text):
@@ -204,12 +205,9 @@ class AccountStore:
 
         db_path 不给就是真实的 kiro-cli 数据库；add 模式读单独 HOME 里的那份。
         """
-        try:
-            p = self._run([self.sqlite_bin, "-bail", db_path or self.db_path],
-                          inp=script, runner=self.sql_runner)
-        except Exception:
-            return ""
-        return p.stdout or ""
+        _ok, out = kiro_db.run(script, db_path or self.db_path, runner=self.sql_runner,
+                               sqlite_bin=self.sqlite_bin, timeout=self.timeout)
+        return out
 
     # ---------- 路径 ----------
     def acct_dir(self, name):
@@ -647,23 +645,7 @@ class AccountStore:
 
     def _db_rows(self, db_path=None):
         """读 auth_kv 全部行和 state 里的身份键，返回 ([(key, hex)], [(key, hex)])。"""
-        kv = []
-        for line in self._sqlite("SELECT key, hex(value) FROM auth_kv;", db_path).splitlines():
-            if "|" not in line:
-                continue
-            k, v = line.split("|", 1)
-            if _KEY_RE.match(k) and _HEX_RE.match(v or ""):
-                kv.append((k, v))
-        st = []
-        script = ("SELECT key, hex(value) FROM state WHERE key IN ("
-                  + ",".join(f"'{_sql_quote(k)}'" for k in STATE_KEYS) + ");")
-        for line in self._sqlite(script, db_path).splitlines():
-            if "|" not in line:
-                continue
-            k, v = line.split("|", 1)
-            if _KEY_RE.match(k) and _HEX_RE.match(v or ""):
-                st.append((k, v))
-        return kv, st
+        return kiro_db.read_login_rows(self._sqlite, STATE_KEYS, db_path)
 
     def _write_rows(self, d, kv, st):
         """auth_kv.tsv 走加密读写；state.tsv 已确认无令牌，保持明文。
