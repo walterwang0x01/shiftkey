@@ -7,7 +7,8 @@
 头部 JSON 记录 KDF 参数、随机 salt 和 nonce，作为 AAD 一起参与认证 —— 改一个
 字节就解不开。密码不写进文件，只用来派生密钥。
 
-KDF 用标准库 hashlib.scrypt，加密用后台解释器自带的 cryptography，不自己写算法。
+KDF 有 cryptography 就用它的 Scrypt，没有退回标准库 hashlib.scrypt（两者的输出一样）；
+加密用后台解释器自带的 cryptography，不自己写算法。
 """
 from __future__ import annotations
 
@@ -17,6 +18,11 @@ import json
 import os
 import struct
 import time
+
+try:
+    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+except ImportError:      # 极简的 Python 里可能没有这个模块
+    Scrypt = None
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -44,10 +50,26 @@ class ExportError(Exception):
     """导出/导入失败，message 直接给用户看。"""
 
 
-def _derive_key(password, salt):
+def _scrypt_cryptography(password, salt):
+    """用 cryptography 的 Scrypt 派生导出钥匙。"""
+    return Scrypt(salt=salt, length=KEY_BYTES, n=KDF_N, r=KDF_R, p=KDF_P).derive(
+        password.encode("utf-8"))
+
+
+def _scrypt_hashlib(password, salt):
+    """用标准库 hashlib.scrypt 派生导出钥匙（没有 cryptography 时用，输出一样）。"""
     return hashlib.scrypt(password.encode("utf-8"), salt=salt,
                           n=KDF_N, r=KDF_R, p=KDF_P,
                           dklen=KEY_BYTES, maxmem=KDF_MAXMEM)
+
+
+# shortcut: 只在 import 时挑一次；cryptography 的 Scrypt 在运行时报错
+# （比如系统 OpenSSL 不支持）不会自动退回 hashlib，遇到再加。
+def _derive_key(password, salt):
+    """导出钥匙：有 cryptography 的 Scrypt 就用它，没有就走 hashlib。"""
+    if Scrypt is not None:
+        return _scrypt_cryptography(password, salt)
+    return _scrypt_hashlib(password, salt)
 
 
 def encrypt(payload, password):
