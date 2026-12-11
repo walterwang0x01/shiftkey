@@ -130,7 +130,6 @@ export const EN = {
   "md229": "Import",
   "md230": "Import finished",
   "md231": "OK",
-  "md232": "Accounts with the same name are not overwritten; they are skipped.",
   "md233": "Choose an export file",
   "md234": "or type a file path (fallback)",
   "md235": "Password",
@@ -393,4 +392,5 @@ export const EN = {
   "curve.cell_plain": "{used} / {limit}",
   "curve.note": "Data starts on the day ShiftKey began keeping it. This is the reading ShiftKey saw, not a bill. A blank day had no reading.",
   "curve.empty": "No readings in this period yet",
+  "import.hint": "An account that is already here is not imported again. One with the same name but a different login is imported under a new name.",
 };
