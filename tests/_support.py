@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import hashlib
 import hmac
 import http.client
+import importlib
 import io
 import json
 import os
@@ -52,13 +54,14 @@ import server  # noqa: E402
 FORBIDDEN_NOTIFY_CALLS = []
 FORBIDDEN_SECURITY_CALLS = []
 FORBIDDEN_PROCESS_CALLS = []
+FORBIDDEN_OS_CALLS = []
 
 # —— 每一笔违禁调用是哪个测试、哪个线程记的 ——
 # 后台线程可能在测试结束以后才记到。线程在 start 的时候就把当时在跑的测试记在
 # 线程自己身上，守门记一笔时连测试一起记；收尾时按测试归类，不串到下一个测试头上。
 _ACTIVE_TEST = None
 _THREADS_BY_TEST = {}
-_OWNERS = {"notify": [], "security": [], "process": []}
+_OWNERS = {"notify": [], "security": [], "process": [], "os": []}
 
 _original_thread_start = threading.Thread.start
 
@@ -90,7 +93,7 @@ def _record(kind, text):
 def _take(kind):
     """取走这一类的新记录，返回 [(文字, 测试)]，并清空。"""
     calls = {"notify": FORBIDDEN_NOTIFY_CALLS, "security": FORBIDDEN_SECURITY_CALLS,
-             "process": FORBIDDEN_PROCESS_CALLS}[kind]
+             "process": FORBIDDEN_PROCESS_CALLS, "os": FORBIDDEN_OS_CALLS}[kind]
     owners = _OWNERS[kind]
     if len(owners) < len(calls):
         owners.extend([None] * (len(calls) - len(owners)))
@@ -168,6 +171,82 @@ def _guarded_process_run(args, timeout):
 process_check._run = _guarded_process_run
 
 
+# d) 系统模块（os_mac、以后的 os_linux / os_windows）的守门：会起进程的 _run、_spawn
+#    换成「没给 runner 就记一笔再抛错」，备份钥匙用的三个私有函数一律记一笔再抛错。
+#    原函数先存进 _REAL_OS_HELPERS，C、D 的测试要靠它核对真函数体。
+#    记录只留模块名和程序名：参数里可能有令牌，一个都不落进日志。
+_REAL_OS_HELPERS = {}
+
+
+def _os_program_name(argv):
+    """argv 里的程序名（最后一段），其余参数一个都不进记录。"""
+    try:
+        first = str(argv[0]) if argv else ""
+    except (TypeError, IndexError, KeyError):
+        first = ""
+    return first.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _os_runner_of(args, kwargs):
+    """这次调用传的 runner：位置参数第二个，或者关键字 runner。"""
+    if "runner" in kwargs:
+        return kwargs["runner"]
+    return args[1] if len(args) > 1 else None
+
+
+def _make_os_process_guard(name, func_name, real):
+    """守门版 _run / _spawn：runner 给了就原样转给真函数，没给就记一笔再抛错。"""
+    @functools.wraps(real)      # inspect.signature 跟到原函数，一致性测试要用
+    def guarded(*args, **kwargs):
+        if _os_runner_of(args, kwargs) is not None:
+            return real(*args, **kwargs)
+        argv = args[0] if args else kwargs.get("args") or ()
+        summary = name + ": " + _os_program_name(argv)
+        FORBIDDEN_OS_CALLS.append(summary)
+        _record("os", summary)
+        raise AssertionError("测试里调到了" + _KIND_TEXT["os"] + "：" + summary)
+    guarded.__name__ = func_name
+    return guarded
+
+
+def _make_os_private_guard(name, func_name, real):
+    """守门版私有函数：一律记一笔（只有模块名和函数名）再抛错。"""
+    @functools.wraps(real)
+    def guarded(*args, **kwargs):
+        summary = name + ": " + func_name
+        FORBIDDEN_OS_CALLS.append(summary)
+        _record("os", summary)
+        raise AssertionError("测试里调到了" + _KIND_TEXT["os"] + "：" + summary)
+    guarded.__name__ = func_name
+    return guarded
+
+
+def guard_os_module(mod, name):
+    """把一个系统模块里会起进程的函数换成守门版，原函数存进 _REAL_OS_HELPERS。
+
+    只换模块里真的有那几个函数；测试也可以拿一个假模块直接调它。
+    """
+    for func_name in ("_run", "_spawn"):
+        real = getattr(mod, func_name, None)
+        if real is None:
+            continue
+        _REAL_OS_HELPERS[(name, func_name)] = real
+        setattr(mod, func_name, _make_os_process_guard(name, func_name, real))
+    for func_name in ("_secret_service", "_dpapi_protect", "_dpapi_unprotect"):
+        real = getattr(mod, func_name, None)
+        if real is None:
+            continue
+        _REAL_OS_HELPERS[(name, func_name)] = real
+        setattr(mod, func_name, _make_os_private_guard(name, func_name, real))
+
+
+# 文件真的存在的系统模块才上守门：这一段只有 os_mac。server 早就 import 过它们，
+# 这里换的是同一个模块对象上的函数，所以 server 里拿到的也已经换成守门版了。
+for _os_name in ("os_mac", "os_linux", "os_windows"):
+    if os.path.isfile(os.path.join(BACKEND, _os_name + ".py")):
+        guard_os_module(importlib.import_module(_os_name), _os_name)
+
+
 # —— unittest.TestCase.run 的包装 ——
 # 原来只有 TempCase.tearDown 做这笔兜底检查；现在挂在 run 上，不管测试类继承
 # 的是 TempCase 还是 unittest.TestCase、异常有没有被吞、是不是发生在后台线程，
@@ -177,7 +256,8 @@ _original_test_case_run = unittest.TestCase.run
 
 _KIND_TEXT = {"notify": "真的系统通知（osascript）",
               "security": "真的 /usr/bin/security",
-              "process": "真的 /usr/bin/pgrep"}
+              "process": "真的 /usr/bin/pgrep",
+              "os": "真的系统模块起进程（os_mac 等）"}
 _JOIN_BUDGET = 3.0
 # 整次测试收尾时，等上一个测试没等到的线程，最多等这么久（不和 _JOIN_BUDGET 共用）
 _LATE_CHECK_BUDGET = 10.0
@@ -225,7 +305,7 @@ def _guarded_test_case_run(self, result=None):
         _ACTIVE_TEST = previous
         _join_started_threads(self)
         mine, others = [], []
-        for kind in ("notify", "security", "process"):
+        for kind in ("notify", "security", "process", "os"):
             for text, owner in _take(kind):
                 if owner is None or owner is self:
                     mine.append((kind, text))
@@ -233,7 +313,7 @@ def _guarded_test_case_run(self, result=None):
                     others.append((kind, text, owner))
         if mine or others:
             parts = []
-            for kind in ("notify", "security", "process"):
+            for kind in ("notify", "security", "process", "os"):
                 picked = [text for k, text in mine if k == kind]
                 if picked:
                     parts.append("测试调到了" + _KIND_TEXT[kind]
@@ -271,7 +351,7 @@ def _guarded_stop_test_run(self):
         thread.join(remaining)
     _PENDING_THREADS.clear()
     leftovers = []
-    for kind in ("notify", "security", "process"):
+    for kind in ("notify", "security", "process", "os"):
         leftovers.extend((kind, text, owner) for text, owner in _take(kind))
     if leftovers:
         holder = _WholeRunCheck()
@@ -513,6 +593,7 @@ class TempCase(unittest.TestCase):
         FORBIDDEN_NOTIFY_CALLS.clear()
         FORBIDDEN_SECURITY_CALLS.clear()
         FORBIDDEN_PROCESS_CALLS.clear()
+        FORBIDDEN_OS_CALLS.clear()
         self.tmp = tempfile.mkdtemp(prefix="shiftkey-test-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         # 备份加密的内存缓存跨测试会串味：每个用例前后都清一次
