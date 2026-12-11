@@ -200,13 +200,18 @@ class AccountStore:
         except Exception:
             return ""
 
+    def _sqlite_ok(self, script, db_path=None):
+        """整段脚本一次执行，返回 (ok, out)：写库没写成这次看得见，不用再猜。"""
+        return kiro_db.run(script, db_path or self.db_path, runner=self.sql_runner,
+                           sqlite_bin=self.sqlite_bin, timeout=self.timeout)
+
     def _sqlite(self, script, db_path=None):
         """整段脚本一次执行，调用方自己写 BEGIN/COMMIT。失败返回空串。
 
         db_path 不给就是真实的 kiro-cli 数据库；add 模式读单独 HOME 里的那份。
+        要分得出「没有结果」和「失败了」的调用方用 _sqlite_ok。
         """
-        _ok, out = kiro_db.run(script, db_path or self.db_path, runner=self.sql_runner,
-                               sqlite_bin=self.sqlite_bin, timeout=self.timeout)
+        _ok, out = self._sqlite_ok(script, db_path)
         return out
 
     # ---------- 路径 ----------
