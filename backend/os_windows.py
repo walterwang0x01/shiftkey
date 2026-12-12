@@ -196,7 +196,34 @@ def profile_select_mode():
 
 
 def open_private_window(url, runner=None, env=None, which=None, isfile=None):
-    """开一个无痕窗口打开网址（D2 之前的占位）。"""
+    """按 Chrome、Edge 的顺序找浏览器，开一个无痕窗口。
+
+    which 在 Windows 这里用不到（浏览器按固定路径找），留着是为了和别的系统签名一样。
+    """
+    exists = _is_file if isfile is None else isfile
+    source = _env(env)
+    roots = []
+    for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = _getenv(source, name)
+        if base:
+            roots.append(base)
+    candidates = []
+    for base in roots:
+        candidates.append((ntpath.join(base, "Google", "Chrome", "Application", "chrome.exe"),
+                           "--incognito"))
+    for base in roots:
+        candidates.append((ntpath.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                           "--inprivate"))
+    for path, flag in candidates:
+        if not exists(path):
+            continue
+        try:
+            _spawn([path, flag, url], runner)
+        except FileNotFoundError:
+            return NO_TOOL, ""
+        except Exception:
+            return FAILED, ""
+        return OK, ""
     return NO_TOOL, ""
 
 
