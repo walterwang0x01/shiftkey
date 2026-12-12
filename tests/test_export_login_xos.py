@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -498,6 +499,57 @@ class MessageKeyTest(unittest.TestCase):
         new_keys = {key for key in self.module.MESSAGES["en"] if key.endswith(suffixes)}
         self.assertTrue(new_keys, "至少要有几个新键")
         self.assertEqual(sorted(new_keys - used), [])
+
+
+class OutputFlagsTest(unittest.TestCase):
+    """write_output 传给 os.open 的标志（Windows 上要带 O_BINARY，Mac 上不能带）。"""
+
+    def setUp(self):
+        self.module = load_script()
+        self.home = tempfile.mkdtemp(prefix="shiftkey-xos-out-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+
+    def run_write(self, blob):
+        """在临时 HOME 里跑一次 write_output，返回 (写出来的路径, os.open 收到的标志)。"""
+        seen = []
+        real_open = os.open
+
+        def spy_open(path, flags, *args, **kwargs):
+            """记下标志再照常开。"""
+            seen.append(flags)
+            return real_open(path, flags, *args, **kwargs)
+
+        env = mock.patch.dict(os.environ, {"HOME": self.home})
+        env.start()
+        self.addCleanup(env.stop)
+        with mock.patch.object(os, "open", spy_open):
+            path = call(self, self.module.write_output, blob, lambda: 1765432109)
+        return path, seen
+
+    def test_output_flags_without_o_binary(self):
+        """没有 O_BINARY 时标志正好是那三个（和 1.6.0 一样）。"""
+        had = hasattr(os, "O_BINARY")
+        saved = getattr(os, "O_BINARY", None)
+        if had:
+            del os.O_BINARY
+        try:
+            path, seen = self.run_write(b"abc")
+        finally:
+            if had:
+                os.O_BINARY = saved
+        self.assertEqual(seen, [os.O_WRONLY | os.O_CREAT | os.O_EXCL])
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"abc")
+
+    def test_output_flags_with_o_binary(self):
+        """有 O_BINARY（0x8000）时多加这一位，写出来的字节一个都不变。"""
+        blob = b"a\r\nb\nc\x00d\r\n"
+        with mock.patch.object(os, "O_BINARY", 0x8000, create=True):
+            path, seen = self.run_write(blob)
+        self.assertEqual(seen, [os.O_WRONLY | os.O_CREAT | os.O_EXCL | 0x8000])
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), blob, "换行和 NUL 都原样写进去")
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
 
 class MacTextsTest(unittest.TestCase):
