@@ -1,6 +1,7 @@
 """os_windows 的路径、kiro-cli 位置和两个起进程的帮手。"""
 from __future__ import annotations
 
+import copy
 import ntpath
 import os
 import subprocess
@@ -223,6 +224,101 @@ class GuardTests(unittest.TestCase):
         self.assertIs(subprocess.run, _no_process)
         self.assertIs(subprocess.Popen, _no_process)
         self.assertIsInstance(raised(_no_process, ["/nonexistent/sk-x"]), AssertionError)
+
+
+def never(args, timeout):
+    """不许被调用的 runner。"""
+    raise AssertionError("这里不该起进程")
+
+
+STAGED = r"C:\s"
+STAGED_KEYS = ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")
+
+
+class StagedEnvTests(unittest.TestCase):
+    def test_staged_env_points_four_keys_at_staging_home(self):
+        env = {"PATH": "p", "KEEP": "1", "HOME": r"C:\real", "USERPROFILE": r"C:\real",
+               "LOCALAPPDATA": r"C:\real\L", "APPDATA": r"C:\real\R"}
+        before = copy.deepcopy(env)
+        got = call(self, os_windows.staged_env, STAGED, env=env)
+        self.assertIsNot(got, env)
+        self.assertEqual(env, before)
+        want = {"HOME": STAGED, "USERPROFILE": STAGED,
+                "LOCALAPPDATA": r"C:\s\AppData\Local",
+                "APPDATA": r"C:\s\AppData\Roaming"}
+        self.assertEqual({k: got.get(k) for k in want}, want)
+        self.assertEqual((got.get("PATH"), got.get("KEEP")), ("p", "1"))
+
+    def test_staged_env_drops_case_variants(self):
+        env = {"PATH": "p", "HOME": r"C:\real", "LocalAppData": r"C:\real\L2",
+               "Home": "x", "APPDATA": r"C:\real\R"}
+        got = call(self, os_windows.staged_env, STAGED, env=env)
+        keys = sorted(k for k in got if k.upper() in STAGED_KEYS)
+        self.assertEqual(keys, ["APPDATA", "HOME", "LOCALAPPDATA", "USERPROFILE"])
+        self.assertEqual(got.get("HOME"), STAGED)
+
+    def test_staged_env_none_reads_environ_without_changing_it(self):
+        with mock.patch.dict(os.environ, {"SK_MARK": "1", "LOCALAPPDATA": r"C:\old",
+                                          "HOME": r"C:\old-home"}, clear=True):
+            got = call(self, os_windows.staged_env, STAGED, env=None)
+            self.assertEqual(got.get("SK_MARK"), "1")
+            self.assertEqual(got.get("LOCALAPPDATA"), r"C:\s\AppData\Local")
+            self.assertEqual(os.environ.get("LOCALAPPDATA"), r"C:\old")
+            self.assertEqual(os.environ.get("HOME"), r"C:\old-home")
+
+    def test_staged_db_path_matches_staged_env(self):
+        self.assertEqual(call(self, os_windows.staged_db_path, STAGED),
+                         r"C:\s\AppData\Local\kiro-cli\data.sqlite3")
+        self.assertEqual(call(self, os_windows.staged_db_path, STAGED),
+                         call(self, os_windows.kiro_db_path,
+                              env=os_windows.staged_env(STAGED, env={}), home=r"C:\other"))
+
+
+KEY = "kirocli:odic:token"
+RAW = b'{"t":1} \n'
+
+
+class LoginSecretReadTests(unittest.TestCase):
+    def test_login_secret_read_table(self):
+        rows = [
+            ("upper hex", [(KEY, RAW.hex().upper())], (RAW, os_windows.OK)),
+            ("lower hex", [(KEY, RAW.hex())], (RAW, os_windows.OK)),
+            ("other key only", [("other", "00")], (b"", os_windows.NOT_FOUND)),
+            ("rows none", None, (b"", os_windows.NOT_FOUND)),
+            ("rows empty", [], (b"", os_windows.NOT_FOUND)),
+            ("bad hex", [(KEY, "xyz")], (b"", os_windows.NOT_FOUND)),
+            ("odd length hex", [(KEY, "abc")], (b"", os_windows.NOT_FOUND)),
+            ("value none", [(KEY, None)], (b"", os_windows.NOT_FOUND)),
+            ("first good then bad", [(KEY, RAW.hex()), (KEY, "zz")], (RAW, os_windows.OK)),
+            ("first bad then good", [(KEY, "zz"), (KEY, RAW.hex())],
+             (b"", os_windows.NOT_FOUND)),
+            ("one item row skipped", [(KEY,), (KEY, RAW.hex())], (RAW, os_windows.OK)),
+            ("empty value", [(KEY, "")], (b"", os_windows.NOT_FOUND)),
+            ("empty value then good", [(KEY, ""), (KEY, RAW.hex())],
+             (b"", os_windows.NOT_FOUND)),
+        ]
+        for name, kv_rows, want in rows:
+            with self.subTest(name):
+                self.assertEqual(call(self, os_windows.login_secret_read, KEY,
+                                      kv_rows=kv_rows, runner=never), want)
+
+    def test_login_secret_read_keeps_bytes_verbatim(self):
+        got = call(self, os_windows.login_secret_read, KEY,
+                   kv_rows=[(KEY, RAW.hex())], runner=never)
+        self.assertEqual(got[0], RAW)
+        self.assertTrue(got[0].endswith(b" \n"))
+
+
+class LegacyCopyWriteTests(unittest.TestCase):
+    def test_legacy_copy_write_table(self):
+        rows = [
+            ("with content", RAW, os_windows.OK),
+            ("empty raw", b"", os_windows.OK),
+        ]
+        for name, raw, want in rows:
+            with self.subTest(name):
+                self.assertEqual(call(self, os_windows.legacy_copy_write, KEY, raw,
+                                      runner=never), want)
 
 
 if __name__ == "__main__":
