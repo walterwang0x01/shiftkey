@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -381,6 +382,42 @@ class DbUriTest(unittest.TestCase):
         for platform, db_path, expected in rows:
             with self.subTest(platform):
                 self.assertEqual(call(self, self.module._db_uri, db_path, platform), expected)
+
+    def test_win32_uri_opens_real_database(self):
+        """Windows 写法的数据库地址（file:///）真能被 sqlite3.connect 打开。"""
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        subdir = os.path.join(tmpdir, "a b#\u00fc")
+        os.makedirs(subdir)
+        db_path = os.path.join(subdir, "data.sqlite3")
+        conn = sqlite3.connect(db_path)
+        conn.execute("CREATE TABLE auth_kv (key TEXT, value TEXT)")
+        conn.execute("INSERT INTO auth_kv VALUES (?, ?)", ("k1", "v1"))
+        conn.commit()
+        conn.close()
+        if os.name == "nt":
+            uri_input = db_path
+        else:
+            uri_input = db_path.lstrip("/")
+        uri = call(self, self.module._db_uri, uri_input, "win32")
+        conn2 = None
+        try:
+            conn2 = sqlite3.connect(uri, uri=True)
+            row = conn2.execute(
+                "SELECT value FROM auth_kv WHERE key = ?", ("k1",)
+            ).fetchone()
+            self.assertEqual(row, ("v1",))
+            conn2.close()
+            conn2 = None
+        except sqlite3.Error as exc:
+            self.fail("sqlite3 无法打开 file:/// URI：" + str(exc))
+        finally:
+            if conn2 is not None:
+                conn2.close()
+        self.assertTrue(uri.startswith("file:///"), uri)
+        self.assertNotIn(" ", uri)
+        self.assertNotIn("#", uri)
+        self.assertNotIn("\u00fc", uri)
 
 
 class CheckEnvironmentTest(unittest.TestCase):
