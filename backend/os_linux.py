@@ -303,3 +303,22 @@ def list_processes(runner=None):
     if not procs:
         return (FAILED, [], None)
     return (OK, procs, None)
+
+
+def replace_file(src, dst, sleep=None):
+    """替换文件：只试一次，失败就抛。"""
+    # sleep 用不到（Linux 上不需要重试），留着是为了和别的系统签名一样
+    os.replace(src, dst)
+
+
+def chmod_private(path, mode):
+    """改权限位；改不了就算了，不抛。"""
+    try:
+        os.chmod(path, mode)
+    except Exception:
+        pass
+
+
+def mode_check_applies():
+    """诊断里「检查文件权限位」在 Linux 上有意义。"""
+    return True
