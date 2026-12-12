@@ -150,6 +150,41 @@ class SqliteArgsTests(TempCase):
         self.assertIs(kwargs.get("runner"), sentinel)
 
 
+class LoginTableReadyTests(TempCase):
+    """库在不在、查得到查不到，是三种结果：有表、没有表、查不了。"""
+
+    def test_a_missing_file_is_false_not_none(self):
+        path = os.path.join(self.tmp, "not-there.sqlite3")
+        self.assertIs(kiro_db.login_table_ready(self.store._sqlite_ok, path), False)
+
+    def test_a_database_without_the_table_is_false(self):
+        path = os.path.join(self.tmp, "state-only.sqlite3")
+        subprocess.run(["sqlite3", path,
+                        "CREATE TABLE state (key TEXT PRIMARY KEY, value BLOB);"], check=True)
+        self.assertIs(kiro_db.login_table_ready(self.store._sqlite_ok, path), False)
+
+    def test_a_query_that_fails_is_none(self):
+        def broken(script, path):
+            return False, ""
+
+        self.assertIsNone(kiro_db.login_table_ready(broken, self.db))
+
+    def test_a_real_database_with_the_table_is_true(self):
+        self.assertIs(kiro_db.login_table_ready(self.store._sqlite_ok, self.db), True)
+
+
+class BackupStateRowsTests(unittest.TestCase):
+    """备份 state.tsv 的筛选：只留身份键，同键只留最后一行。"""
+
+    def test_a_repeated_key_keeps_the_last_value_in_first_position(self):
+        text = ("api.codewhisperer.profile\thex:aa\n"
+                "auth.idc.region\thex:11\n"
+                "api.codewhisperer.profile\thex:bb\n"
+                "auth.idc.region\thex:22\n")
+        self.assertEqual(kiro_db.backup_state_rows(text, account_store.STATE_KEYS),
+                         [("api.codewhisperer.profile", "bb"), ("auth.idc.region", "22")])
+
+
 PY_ONLY = "no-such-sqlite3-xyz"
 
 
