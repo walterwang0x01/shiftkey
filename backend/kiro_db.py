@@ -68,7 +68,7 @@ def _run_python(script, db_path, busy_ms):
                 pending = ""
         if pending.strip():
             out.extend(_statement_text(conn, pending))
-    except sqlite3.Error:
+    except (sqlite3.Error, sqlite3.Warning, ValueError, OSError):
         if conn is not None and conn.in_transaction:
             try:
                 conn.execute("ROLLBACK")

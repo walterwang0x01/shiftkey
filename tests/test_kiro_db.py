@@ -289,6 +289,29 @@ class TwoPathsTests(TempCase):
             self.assertEqual(sorted(read_kv(db)), ["k1"], db)
 
 
+class PythonPathFailuresTests(TempCase):
+    """Python 这条路和命令一样：失败就返回 (False, "")，不把异常抛给调用方。"""
+
+    def test_a_path_with_a_null_byte_fails_instead_of_raising(self):
+        self.assertEqual(kiro_db.run("SELECT 1;", self.db + "\0x", sqlite_bin=PY_ONLY),
+                         (False, ""))
+
+    def test_a_sqlite_warning_fails_instead_of_raising(self):
+        before = read_kv(self.db)
+        with mock.patch.object(kiro_db, "_statement_text",
+                               side_effect=sqlite3.Warning("x")):
+            self.assertEqual(
+                kiro_db.run("DELETE FROM auth_kv;", self.db, sqlite_bin=PY_ONLY), (False, ""))
+        self.assertEqual(read_kv(self.db), before)
+
+    def test_an_os_error_fails_instead_of_raising(self):
+        before = read_kv(self.db)
+        with mock.patch.object(kiro_db, "_statement_text", side_effect=OSError("x")):
+            self.assertEqual(
+                kiro_db.run("DELETE FROM auth_kv;", self.db, sqlite_bin=PY_ONLY), (False, ""))
+        self.assertEqual(read_kv(self.db), before)
+
+
 class CommandPathTests(TempCase):
     def test_ok_follows_the_exit_code_of_the_fake_runner(self):
         self.assertEqual(kiro_db.run("SELECT 1;", self.db, runner=lambda a, s: Proc(0, "x\n")),
