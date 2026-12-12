@@ -76,3 +76,44 @@ def staged_db_path(staging_home):
     """单独目录里 kiro-cli 的库文件。"""
     return posixpath.join(staging_home, "Library", "Application Support", "kiro-cli",
                           "data.sqlite3")
+
+
+SECURITY = "/usr/bin/security"
+KEY_SERVICE = "shiftkey-backup-key"
+KEY_ACCOUNT = "shiftkey"
+
+
+def backup_key_read(runner=None, env=None, home=None):
+    """读备份加密钥匙：(64 位小写十六进制或 None, 状态, 退出码或 None)。"""
+    try:
+        p = _run([SECURITY, "find-generic-password", "-s", KEY_SERVICE,
+                  "-a", KEY_ACCOUNT, "-w"], runner, 20)
+    except Exception:
+        return None, UNAVAILABLE, None
+    code = getattr(p, "returncode", None)
+    if code == 44:                      # 钥匙串里没有这条
+        return None, NOT_FOUND, 44
+    if code != 0:
+        return None, UNAVAILABLE, code
+    out = getattr(p, "stdout", b"") or b""
+    if isinstance(out, str):
+        out = out.encode("utf-8", "surrogateescape")
+    text = out.decode("ascii", "ignore").strip()
+    if not text:
+        return None, UNAVAILABLE, 0
+    return text, OK, 0
+
+
+def backup_key_write(key_hex, runner=None, env=None, home=None):
+    """把备份加密钥匙写进钥匙串：(状态, 退出码或 None)。不带 -U：已经有了就不覆盖。"""
+    try:
+        p = _run([SECURITY, "add-generic-password", "-s", KEY_SERVICE,
+                  "-a", KEY_ACCOUNT, "-w", key_hex], runner, 20)
+    except Exception:
+        return UNAVAILABLE, None
+    code = getattr(p, "returncode", None)
+    if code == 0:
+        return OK, 0
+    if code == 45:                      # 已经有了
+        return EXISTS, 45
+    return UNAVAILABLE, code
