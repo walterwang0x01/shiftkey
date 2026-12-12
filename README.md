@@ -110,7 +110,7 @@ to be installed.
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.7.0
 kirocrew app enable shiftkey
 ```
 
@@ -126,7 +126,7 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.7.0
 kirocrew app enable shiftkey
 ```
 
@@ -176,8 +176,13 @@ password and do not send it in a chat or by email; use a new password that you
 only use here.
 
 Using the same account on two Macs may sign the other one out and ask you to
-sign in again (not measured). When an account with the same name already
-exists here, Import skips it.
+sign in again (not measured). Import goes by which account a backup is, not
+just by its name: an account that is already here (same email and same company
+sign-in link) is not imported again. One with the same name but a different
+login is imported under a new name (`name-2`, `name-3`, and so on). When
+Import cannot tell which account a backup is (no email in it), it goes by name
+and skips a name that is already here. Names that are not allowed, and
+accounts that could not be written, are listed in the result.
 
 ## Data and security
 
@@ -344,7 +349,7 @@ Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.7.0
 kirocrew app enable shiftkey
 ```
 
@@ -358,7 +363,7 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.6.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.7.0
 kirocrew app enable shiftkey
 ```
 
@@ -400,8 +405,10 @@ kirocrew app enable shiftkey
 `.skex` 文件里是能直接登录的凭证，要像密码一样保管，不要发到聊天或邮件里；密码要用
 一个只用在这里的新密码。
 
-两台电脑同时用同一个账号，可能把对方挤掉、需要重新登录（没有实测）。这台已有同名
-账号时，导入会跳过它。
+两台电脑同时用同一个账号，可能把对方挤掉、需要重新登录（没有实测）。导入时看的是
+「是不是同一个号」，不只是名字：这台已经有的号（同一个邮箱加同一个公司登录地址）
+不会再导入；同名但不是同一个号的，改个名字导入（原名-2、原名-3……）；认不出是哪
+个号的（没有邮箱），仍按名字，同名跳过；名字不合规或写不进去的，会在结果里说明。
 
 ## 数据和安全
 
