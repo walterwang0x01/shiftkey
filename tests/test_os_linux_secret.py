@@ -72,8 +72,13 @@ class NotAvailable(Exception):
     """假的 SecretServiceNotAvailableException。"""
 
 
+class ItemNotFound(Exception):
+    """假的 ItemNotFoundException：默认钥匙环不存在。"""
+
+
 class FakeExceptions:
     SecretServiceNotAvailableException = NotAvailable
+    ItemNotFoundException = ItemNotFound
 
 
 class FakeItem:
@@ -118,16 +123,18 @@ class FakeSS:
     """假的 secretstorage 模块：只做被测代码用到的那几件事。"""
 
     def __init__(self, dbus_exc=None, coll_exc=None, locked=(False,),
-                 items=(), create_exc=None):
+                 items=(), create_exc=None, has_default=True):
         self.dbus_exc = dbus_exc
         self.coll_exc = coll_exc
         self.locked = list(locked)
         self.items = [FakeItem(x) for x in items]
         self.create_exc = create_exc
+        self.has_default = has_default
         self.closed = 0
         self.unlocks = 0
         self.searched = []
         self.created = []
+        self.default_calls = 0
         self.exceptions = FakeExceptions
 
     def dbus_init(self):
@@ -135,9 +142,20 @@ class FakeSS:
             raise self.dbus_exc
         return FakeConn(self)
 
-    def get_default_collection(self, conn):
+    def Collection(self, conn):
+        """拿默认钥匙环，不新建：没有就抛 ItemNotFoundException。"""
         if self.coll_exc is not None:
             raise self.coll_exc
+        if not self.has_default:
+            raise ItemNotFound("no default collection")
+        return FakeCollection(self)
+
+    def get_default_collection(self, conn):
+        # 真 secretstorage 的这个函数没有默认钥匙环时会新建一个并弹框，所以记一笔
+        self.default_calls += 1
+        if self.coll_exc is not None:
+            raise self.coll_exc
+        self.has_default = True
         return FakeCollection(self)
 
 
@@ -270,6 +288,42 @@ class BackupKeyWriteTests(unittest.TestCase):
                     self.assertEqual(calls, [("get", None)])
                 if want[0] == os_linux.NO_KEYRING:
                     self.assertNotEqual(got[0], os_linux.OK)
+
+
+class NoDefaultKeyringTests(unittest.TestCase):
+    """没有默认钥匙环时：读不建钥匙环，写才建。"""
+
+    def _fake(self, ss):
+        return mock.patch.dict(sys.modules, {"secretstorage": ss,
+                                            "secretstorage.exceptions": ss.exceptions})
+
+    def test_read_does_not_create_keyring(self):
+        ss = FakeSS(has_default=False)
+        with self._fake(ss):
+            got = call(self, os_linux.backup_key_read)
+        self.assertEqual(got, (None, os_linux.NOT_FOUND, None))
+        self.assertEqual(ss.default_calls, 0, "读的时候不许调 get_default_collection")
+        self.assertFalse(ss.has_default, "读的时候不许建出钥匙环")
+        self.assertEqual(ss.searched, [], "没有钥匙环，没有东西可搜")
+        self.assertEqual(ss.closed, 1, "conn.close() 要恰好一次")
+
+    def test_write_creates_keyring(self):
+        ss = FakeSS(has_default=False)
+        with self._fake(ss):
+            got = call(self, os_linux.backup_key_write, KEY)
+        self.assertEqual(got, (os_linux.OK, None))
+        self.assertEqual(ss.default_calls, 1, "写的时候才调 get_default_collection")
+        self.assertTrue(ss.has_default, "写的时候钥匙环建出来了")
+        self.assertEqual(ss.created,
+                         [("ShiftKey backup key", ATTRS, KEY.encode("ascii"), False)])
+
+    def test_read_secret_service_not_available_is_no_keyring(self):
+        ss = FakeSS(coll_exc=NotAvailable("x"))
+        with self._fake(ss):
+            got = call(self, os_linux.backup_key_read)
+        self.assertEqual(got, (None, os_linux.NO_KEYRING, None))
+        self.assertEqual(ss.default_calls, 0)
+        self.assertEqual(ss.closed, 1, "conn.close() 要恰好一次")
 
 
 class LoginSecretTests(unittest.TestCase):

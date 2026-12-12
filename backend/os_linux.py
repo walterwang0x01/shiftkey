@@ -106,6 +106,9 @@ def staged_db_path(staging_home):
 def _secret_service(op, value=None):
     """碰 secretstorage 的唯一入口：op 是 "get" 就读，是 "set" 就写。
 
+    读的时候不建钥匙环：用 Collection(conn) 拿默认钥匙环，没有就返回 None
+    （backup_key_read 因此是 NOT_FOUND）。写的时候才建钥匙环：用
+    get_default_collection(conn)，它没有默认钥匙环时会新建一个。
     没有 secretstorage 抛 ImportError；连不上桌面会话的 D-Bus 抛
     ConnectionError；钥匙环锁着、解不开抛 RuntimeError。
     """
@@ -113,13 +116,23 @@ def _secret_service(op, value=None):
 
     attrs = {"service": "shiftkey-backup-key", "account": "shiftkey"}
     not_available = secretstorage.exceptions.SecretServiceNotAvailableException
+    missing = secretstorage.exceptions.ItemNotFoundException
     try:
         conn = secretstorage.dbus_init()
     except not_available:
         raise ConnectionError("secret service not available")
     try:
         try:
-            collection = secretstorage.get_default_collection(conn)
+            if op == "get":
+                # 读不建：Collection() 没有默认集合时抛 ItemNotFoundException，
+                # get_default_collection() 会新建一个并弹框。
+                try:
+                    collection = secretstorage.Collection(conn)
+                except missing:
+                    return None
+            else:
+                # 写才建：没有默认钥匙环就建一个，这是要的。
+                collection = secretstorage.get_default_collection(conn)
         except not_available:
             raise ConnectionError("secret service not available")
         if collection.is_locked():
