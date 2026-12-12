@@ -20,7 +20,7 @@ import threading
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import i18n
-import keychain
+import os_select
 
 MAGIC = b"SKENC1\n"
 NONCE_BYTES = 12
@@ -51,25 +51,15 @@ def _aad(filename):
 
 def read_key_hex(runner=None):
     """读钥匙串里的备份钥匙。返回 (64 位小写十六进制或 None, 退出码)。"""
-    p = keychain._run([keychain.SECURITY, "find-generic-password",
-                       "-s", KEY_SERVICE, "-a", KEY_ACCOUNT, "-w"], runner, 20)
-    code = getattr(p, "returncode", 1)
-    if code != 0:
-        return None, code
-    out = getattr(p, "stdout", b"") or b""
-    if isinstance(out, str):
-        out = out.encode("utf-8", "surrogateescape")
-    text = out.decode("ascii", "ignore").strip()
-    return (text or None), 0
+    text, _state, code = os_select.current().backup_key_read(runner=runner)
+    return text, 1 if code is None else code
 
 
 def write_key_hex(hex_text, runner=None):
     """把钥匙写进钥匙串。不带 -U：已经有了就不覆盖。返回 (成功, 退出码)。"""
-    p = keychain._run([keychain.SECURITY, "add-generic-password",
-                       "-s", KEY_SERVICE, "-a", KEY_ACCOUNT, "-w", hex_text],
-                      runner, 20)
-    code = getattr(p, "returncode", 1)
-    return code == 0, code
+    OS = os_select.current()
+    status, code = OS.backup_key_write(hex_text, runner=runner)
+    return status == OS.OK, 1 if code is None else code
 
 
 def has_encrypted_files(accounts_dir):
