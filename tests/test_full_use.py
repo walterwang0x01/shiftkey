@@ -111,12 +111,16 @@ class Case(unittest.TestCase):
         self.slept.append(seconds)
 
     def stop(self):
-        """让轮询线程收尾：关掉开关再叫醒它。"""
+        """让轮询线程收尾：关掉开关再叫醒它，等它真的退出再走。"""
         try:
             settings.save({"auto_switch": False}, self.root)
         except Exception:
             pass
         self.gate.set()
+        for _ in range(500):
+            if not waiting_threads():
+                break
+            time.sleep(0.01)
 
     def run_rounds(self, count=3, until=None):
         """放行轮询，等它跑几轮（或者等到 until 成立）。"""
