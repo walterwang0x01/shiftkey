@@ -229,9 +229,11 @@ The same three steps work; only the places and the command differ.
    ```
 
    This needs Python 3.9 or newer; when you install it from python.org, tick
-   "Add python.exe to PATH". cryptography 48.0.1 has no ready wheel for Windows
-   on ARM, so `--only-binary=:all:` stops with an error on such a computer (not
-   tried). The script asks for a password twice and then writes
+   "Add python.exe to PATH". If Command Prompt says it cannot find `python`,
+   replace the first `python` in the command with `py -3`. cryptography 48.0.1
+   has no ready wheel for Windows on ARM, so `--only-binary=:all:` stops with
+   an error on such a computer (not tried). The script asks for a password twice
+   and then writes
    `shiftkey-<date>-<time>.skex` into `%USERPROFILE%\Downloads`.
 3. Copy the `.skex` file back to the Mac that runs ShiftKey, click "Import",
    choose the file and enter the password. Then delete the `.skex` file on both
@@ -530,7 +532,8 @@ Linux 上 `kiro-cli` 的数据目录是 `$XDG_DATA_HOME/kiro-cli`；这个变量
    ```
 
    要 3.9 以上的 Python，从 python.org 装的时候勾上 Add python.exe to PATH。
-   cryptography 48.0.1 没有 Windows ARM 的现成轮子，那样的电脑上
+   提示找不到 python 时，把命令开头的 python 换成 py -3。cryptography 48.0.1
+   没有 Windows ARM 的现成轮子，那样的电脑上
    `--only-binary=:all:` 会直接报错停下（没试过）。脚本会问两次导出密码，然后
    在 `%USERPROFILE%\Downloads` 里生成 `shiftkey-日期-时间.skex`。
 3. 把 `.skex` 文件拷回装着 ShiftKey 的那台 Mac，点「导入」，选文件，输入密码。
