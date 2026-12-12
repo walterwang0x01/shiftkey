@@ -63,3 +63,16 @@ def find_kiro_cli(env=None, home=None, which=None, isfile=None):
         if isfile(path):
             return path
     return None
+
+
+def staged_env(staging_home, env=None):
+    """给 kiro-cli login 用的环境：复制一份，把 HOME 指到单独目录（不改传进来的）。"""
+    out = dict(os.environ if env is None else env)
+    out["HOME"] = staging_home
+    return out
+
+
+def staged_db_path(staging_home):
+    """单独目录里 kiro-cli 的库文件。"""
+    return posixpath.join(staging_home, "Library", "Application Support", "kiro-cli",
+                          "data.sqlite3")
