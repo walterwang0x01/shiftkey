@@ -264,3 +264,42 @@ def close_private_window(handle, runner=None):
 def profile_select_mode():
     """Linux 上用写状态文件的办法选账号：TUI 读它。"""
     return PICK_STATE
+
+
+def list_processes(runner=None):
+    """用 pgrep -af 看 kiro-cli 的进程，返回 (kind, 进程表, code)。
+
+    进程表每项是 (pid, 程序名, [参数])；一行拆不出 pid 和程序就跳过，
+    全部跳过当作看不到（FAILED）。
+    """
+    try:
+        proc = _run(["pgrep", "-af", "kiro-cli"], runner, 5)
+    except subprocess.TimeoutExpired:
+        return (TIMEOUT, [], None)
+    except Exception:
+        return (FAILED, [], None)
+    code = getattr(proc, "returncode", None)
+    if not isinstance(code, int):
+        return (FAILED, [], None)
+    if code == 1:
+        return (OK, [], None)
+    if code != 0:
+        return (EXIT_CODE, [], code)
+    text = getattr(proc, "stdout", None)
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    elif text is None:
+        text = ""
+    else:
+        text = str(text)
+    procs = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        if not (parts[0].isascii() and parts[0].isdigit()):
+            continue
+        procs.append((int(parts[0]), posixpath.basename(parts[1]), parts[2:]))
+    if not procs:
+        return (FAILED, [], None)
+    return (OK, procs, None)
