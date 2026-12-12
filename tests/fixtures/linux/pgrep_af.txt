@@ -1,0 +1,8 @@
+9100 /home/user/.local/bin/kiro-cli chat --tui
+4242 /usr/local/bin/kiro-cli-chat acp --agent x
+777 kiro-cli
+31 /opt/tools/kiro-cli-term --pty 3
+2200 grep --color kiro-cli
+
+abc /x/kiro-cli chat
+55

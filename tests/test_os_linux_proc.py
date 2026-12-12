@@ -1,9 +1,10 @@
 """os_linux 的测试：看进程。
 
-pgrep 全是假的：不起真进程。
+pgrep 全是假的：不起真进程。样本文件是手写的假数据，不是真机抓的。
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import unittest
 
@@ -55,14 +56,25 @@ def tearDownModule():
     subprocess.Popen = _REAL_POPEN
 
 
+FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "fixtures", "linux", "pgrep_af.txt")
+
+EXPECTED = [
+    (9100, "kiro-cli", ["chat", "--tui"]),
+    (4242, "kiro-cli-chat", ["acp", "--agent", "x"]),
+    (777, "kiro-cli", []),
+    (31, "kiro-cli-term", ["--pty", "3"]),
+    (2200, "grep", ["--color", "kiro-cli"]),
+]
+
+
 class Proc:
     """假 CompletedProcess：returncode 有没有、是多少都由构造决定。"""
 
-    def __init__(self, returncode=0, stdout=""):
+    def __init__(self, returncode=0, stdout=b""):
         if returncode is not None:
             self.returncode = returncode
-        if stdout is not None:
-            self.stdout = stdout
+        self.stdout = stdout
 
 
 def runner_for(outcome, seen=None):
@@ -76,59 +88,78 @@ def runner_for(outcome, seen=None):
     return runner
 
 
-class ListProcessesTests(unittest.TestCase):
-    def test_args_and_timeout(self):
-        seen = []
-        got = call(self, os_linux.list_processes,
-                   runner=runner_for(Proc(0, "1 /usr/bin/kiro-cli chat"), seen))
-        self.assertEqual(got[0], os_linux.OK)
-        self.assertEqual(seen, [(["pgrep", "-af", "kiro-cli"], 5)])
+class FixtureTests(unittest.TestCase):
+    def test_fixture_bytes(self):
+        with open(FIXTURE, "rb") as f:
+            raw = f.read()
+        self.assertNotEqual(sorted(EXPECTED), EXPECTED)
+        got = call(self, os_linux.list_processes, runner=runner_for(Proc(0, raw)))
+        self.assertEqual(got, (os_linux.OK, EXPECTED, None))
 
-    def test_status_branches(self):
+    def test_fixture_str(self):
+        with open(FIXTURE, "rb") as f:
+            text = f.read().decode("utf-8")
+        got = call(self, os_linux.list_processes, runner=runner_for(Proc(0, text)))
+        self.assertEqual(got, (os_linux.OK, EXPECTED, None))
+
+
+class ParseTests(unittest.TestCase):
+    def test_bad_utf8_byte_is_replaced(self):
+        got = call(self, os_linux.list_processes,
+                   runner=runner_for(Proc(0, b"88 /x/kiro-cli ch\xffat\n")))
+        self.assertEqual(got, (os_linux.OK, [(88, "kiro-cli", ["ch\ufffdat"])], None))
+
+    def test_superscript_pid_is_skipped(self):
+        raw = b"\xc2\xb2 /x/kiro-cli\n12 /x/kiro-cli chat\n"
+        got = call(self, os_linux.list_processes, runner=runner_for(Proc(0, raw)))
+        self.assertEqual(got, (os_linux.OK, [(12, "kiro-cli", ["chat"])], None))
+
+    def test_path_with_space_takes_split_part(self):
+        got = call(self, os_linux.list_processes,
+                   runner=runner_for(Proc(0, "5 /opt/My Apps/kiro-cli x\n")))
+        self.assertEqual(got, (os_linux.OK, [(5, "My", ["Apps/kiro-cli", "x"])], None))
+
+
+class StatusTests(unittest.TestCase):
+    def test_status_table(self):
         rows = [
-            ("exit_code_2", Proc(2, "x"), (os_linux.EXIT_CODE, [], 2)),
-            ("exit_code_3", Proc(3, "x"), (os_linux.EXIT_CODE, [], 3)),
-            ("no_returncode", Proc(None, "1 /k/kiro-cli"), (os_linux.FAILED, [], None)),
-            ("timeout", subprocess.TimeoutExpired("pgrep", 5), (os_linux.TIMEOUT, [], None)),
-            ("oserror", OSError("x"), (os_linux.FAILED, [], None)),
-            ("rc0_empty_stdout", Proc(0, ""), (os_linux.FAILED, [], None)),
-            ("rc0_none_stdout", Proc(0, None), (os_linux.FAILED, [], None)),
-            ("rc0_junk_lines", Proc(0, "hello world\n\n789\n"), (os_linux.FAILED, [], None)),
+            ("rc1_empty", Proc(1, b""), (os_linux.OK, [], None)),
+            ("rc2", Proc(2, b""), (os_linux.EXIT_CODE, [], 2)),
+            ("rc127", Proc(127, b""), (os_linux.EXIT_CODE, [], 127)),
+            ("rc0_stdout_none", Proc(0, None), (os_linux.FAILED, [], None)),
+            ("rc0_stdout_empty", Proc(0, b""), (os_linux.FAILED, [], None)),
+            ("rc0_blank_lines", Proc(0, b"\n\n"), (os_linux.FAILED, [], None)),
+            ("rc0_junk", Proc(0, b"abc x\n55\n"), (os_linux.FAILED, [], None)),
+            ("no_returncode", Proc(None, b"1 /k/kiro-cli"), (os_linux.FAILED, [], None)),
+            ("timeout", subprocess.TimeoutExpired("x", 1), (os_linux.TIMEOUT, [], None)),
+            ("file_not_found", FileNotFoundError("x"), (os_linux.FAILED, [], None)),
+            ("runtime", RuntimeError("x"), (os_linux.FAILED, [], None)),
         ]
         for name, outcome, want in rows:
             with self.subTest(name):
                 got = call(self, os_linux.list_processes, runner=runner_for(outcome))
                 self.assertEqual(got, want)
 
-    def test_exit_code_1_is_empty_and_ignores_stdout(self):
+    def test_returncode_none_is_failed(self):
         got = call(self, os_linux.list_processes,
-                   runner=runner_for(Proc(1, "1 /usr/bin/kiro-cli chat")))
-        self.assertEqual(got, (os_linux.OK, [], None))
+                   runner=runner_for(Proc(None, b"1 /k/kiro-cli")))
+        self.assertEqual(got, (os_linux.FAILED, [], None))
 
-    def test_parses_lines(self):
-        text = ("123 /usr/bin/kiro-cli chat --flag\n"
-                "456 /opt/My Apps/kiro-cli\n"
-                "notapid /usr/bin/kiro-cli\n"
-                "789\n"
-                "\n"
-                "  1010   /usr/bin/kiro-cli    login\n")
-        got = call(self, os_linux.list_processes, runner=runner_for(Proc(0, text)))
-        self.assertEqual(got, (os_linux.OK, [
-            (123, "kiro-cli", ["chat", "--flag"]),
-            # 路径里有空格：按空白拆，程序名取拆出来那一段的 basename
-            (456, "My", ["Apps/kiro-cli"]),
-            (1010, "kiro-cli", ["login"]),
-        ], None))
+    def test_procs_empty_list_not_none(self):
+        rows = [Proc(1, b""), Proc(2, b""), Proc(0, b"")]
+        for outcome in rows:
+            with self.subTest(str(outcome.returncode)):
+                got = call(self, os_linux.list_processes, runner=runner_for(outcome))
+                self.assertEqual(got[1], [])
+                self.assertIsInstance(got[1], list)
 
-    def test_bytes_stdout_is_decoded(self):
-        got = call(self, os_linux.list_processes,
-                   runner=runner_for(Proc(0, "7 /k/kiro-cli \u4f60\u597d".encode("utf-8"))))
-        self.assertEqual(got, (os_linux.OK, [(7, "kiro-cli", ["\u4f60\u597d"])], None))
 
-    def test_unicode_pid_is_skipped(self):
-        got = call(self, os_linux.list_processes,
-                   runner=runner_for(Proc(0, "\uff11\uff12 /k/kiro-cli\n5 /k/kiro-cli")))
-        self.assertEqual(got, (os_linux.OK, [(5, "kiro-cli", [])], None))
+class ArgsTests(unittest.TestCase):
+    def test_args_and_timeout(self):
+        seen = []
+        call(self, os_linux.list_processes,
+             runner=runner_for(Proc(0, b"1 /k/kiro-cli"), seen))
+        self.assertEqual(seen, [(["pgrep", "-af", "kiro-cli"], 5)])
 
 
 if __name__ == "__main__":

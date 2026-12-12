@@ -1,4 +1,4 @@
-"""os_linux 的测试：桌面通知、无痕窗口、选账号的办法。
+"""os_linux 的测试：桌面通知、无痕窗口、选区域的办法。
 
 不起真进程，不弹真通知，不连真桌面。
 """
@@ -73,146 +73,224 @@ def which_from(mapping, calls=None):
     return which
 
 
+def only(names, calls=None):
+    """只有列出的名字找得到；路径是 /b/<名字>。"""
+    return which_from({n: "/b/" + n for n in names}, calls)
+
+
 class Proc:
     """假 CompletedProcess：returncode 有没有、是多少都由构造决定。"""
 
-    def __init__(self, returncode=0, stdout=""):
+    def __init__(self, returncode=0):
         if returncode is not None:
             self.returncode = returncode
-        self.stdout = stdout
 
 
 class NotifyTests(unittest.TestCase):
-    def test_notify_send_returns(self):
+    def test_which_missing_does_not_run(self):
+        got = call(self, os_linux.notify_send, "T", "B", runner=never, env={},
+                   which=which_from({}))
+        self.assertEqual(got, os_linux.NO_TOOL)
+
+    def test_which_called_with_program_name(self):
+        calls = []
+        call(self, os_linux.notify_send, "T", "B", runner=never, env={},
+             which=which_from({}, calls))
+        self.assertEqual(calls, ["notify-send"])
+
+    def test_args_keep_title_and_text_apart(self):
         rows = [
-            ("ok", Proc(0), os_linux.OK),
-            ("rc1", Proc(1), os_linux.FAILED),
-            ("rc2", Proc(2), os_linux.FAILED),
-            ("timeout", subprocess.TimeoutExpired("notify-send", 10), os_linux.TIMEOUT),
-            ("file_not_found", FileNotFoundError("x"), os_linux.NO_TOOL),
-            ("other", OSError("x"), os_linux.FAILED),
-            ("no_returncode", Proc(None), os_linux.FAILED),
+            ("spaces", "ShiftKey \u63d0\u9192", "a b c"),
+            ("quotes", 'say "hi"', "it's ok"),
+            ("leading_dash", "-t", "-u critical"),
         ]
-        for name, outcome, want in rows:
+        for name, title, text in rows:
             with self.subTest(name):
                 seen = []
 
-                def runner(args, timeout, _o=outcome):
+                def runner(args, timeout):
                     seen.append((list(args), timeout))
+                    return Proc(0)
+
+                got = call(self, os_linux.notify_send, title, text, runner=runner, env={},
+                           which=only(["notify-send"]))
+                self.assertEqual(got, os_linux.OK)
+                self.assertEqual(seen, [(["notify-send", title, text], 10)])
+
+    def test_returns(self):
+        rows = [
+            ("rc0", Proc(0), os_linux.OK),
+            ("rc1", Proc(1), os_linux.FAILED),
+            ("rc2", Proc(2), os_linux.FAILED),
+            ("no_returncode", Proc(None), os_linux.FAILED),
+            ("timeout", subprocess.TimeoutExpired("x", 1), os_linux.TIMEOUT),
+            ("file_not_found", FileNotFoundError("x"), os_linux.NO_TOOL),
+            ("runtime", RuntimeError("x"), os_linux.FAILED),
+        ]
+        for name, outcome, want in rows:
+            with self.subTest(name):
+                def runner(args, timeout, _o=outcome):
                     if isinstance(_o, Exception):
                         raise _o
                     return _o
 
-                got = call(self, os_linux.notify_send, "T", "B", runner=runner,
-                           env={}, which=which_from({"notify-send": "/usr/bin/notify-send"}))
+                got = call(self, os_linux.notify_send, "T", "B", runner=runner, env={},
+                           which=only(["notify-send"]))
                 self.assertEqual(got, want)
-                self.assertEqual(seen, [(["notify-send", "T", "B"], 10)])
 
-    def test_notify_send_without_tool_does_not_run(self):
-        calls = []
-        got = call(self, os_linux.notify_send, "T", "B", runner=never, env={},
-                   which=which_from({}, calls))
-        self.assertEqual(got, os_linux.NO_TOOL)
-        self.assertEqual(calls, ["notify-send"])
-
-    def test_notify_send_which_none_uses_shutil(self):
+    def test_which_none_uses_shutil_which(self):
         with mock.patch.object(os_linux.shutil, "which", return_value=None):
             got = call(self, os_linux.notify_send, "T", "B", runner=never, env={})
         self.assertEqual(got, os_linux.NO_TOOL)
 
+        seen = []
+        with mock.patch.object(os_linux.shutil, "which", return_value="/usr/bin/notify-send"):
+            got = call(self, os_linux.notify_send, "T", "B", env={},
+                       runner=lambda args, timeout: seen.append(list(args)) or Proc(0))
+        self.assertEqual(got, os_linux.OK)
+        self.assertEqual(seen, [["notify-send", "T", "B"]])
+
 
 class PrivateWindowTests(unittest.TestCase):
-    def test_no_display_and_no_wayland(self):
+    NAMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
+
+    def test_each_browser_alone(self):
+        for name in self.NAMES:
+            with self.subTest(name):
+                seen = []
+
+                def runner(args, timeout):
+                    seen.append((list(args), timeout))
+                    return "P"
+
+                got = call(self, os_linux.open_private_window, "http://x", runner=runner,
+                           env={"DISPLAY": ":0"}, which=only([name]))
+                self.assertEqual(got, (os_linux.OK, ""))
+                self.assertEqual(seen, [(["/b/" + name, "--incognito", "http://x"], 0)])
+
+    def test_first_wins_and_stops_asking(self):
+        calls = []
+        got = call(self, os_linux.open_private_window, "http://x",
+                   runner=lambda args, timeout: "P", env={"DISPLAY": ":0"},
+                   which=only(self.NAMES, calls))
+        self.assertEqual(got, (os_linux.OK, ""))
+        self.assertEqual(calls, ["google-chrome"])
+
+    def test_asks_in_order_until_found(self):
+        calls = []
+        got = call(self, os_linux.open_private_window, "http://x",
+                   runner=lambda args, timeout: "P", env={"DISPLAY": ":0"},
+                   which=only(["chromium"], calls))
+        self.assertEqual(got, (os_linux.OK, ""))
+        self.assertEqual(calls, ["google-chrome", "google-chrome-stable", "chromium"])
+
+    def test_none_found(self):
         calls = []
         got = call(self, os_linux.open_private_window, "http://x", runner=never,
-                   env={}, which=which_from({"google-chrome": "/c"}, calls))
+                   env={"DISPLAY": ":0"}, which=only([], calls))
         self.assertEqual(got, (os_linux.NO_TOOL, ""))
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, self.NAMES)
 
-    def test_empty_display_counts_as_none(self):
-        got = call(self, os_linux.open_private_window, "http://x", runner=never,
-                   env={"DISPLAY": "", "WAYLAND_DISPLAY": ""},
-                   which=which_from({"google-chrome": "/c"}))
-        self.assertEqual(got, (os_linux.NO_TOOL, ""))
-
-    def test_first_browser_wins(self):
+    def test_url_kept_as_one_item(self):
         seen = []
-
-        def runner(args, timeout):
-            seen.append((list(args), timeout))
-            return "P"
-
-        got = call(self, os_linux.open_private_window, "http://x", runner=runner,
-                   env={"DISPLAY": ":0"},
-                   which=which_from({"google-chrome": "/c/chrome", "chromium": "/c/chromium"}))
-        self.assertEqual(got, (os_linux.OK, ""))
-        self.assertEqual(seen, [(["/c/chrome", "--incognito", "http://x"], 0)])
-
-    def test_second_browser_used_when_first_missing(self):
-        seen = []
+        url = "http://x/a b?c=1&d=2';drop"
 
         def runner(args, timeout):
             seen.append(list(args))
             return "P"
 
-        got = call(self, os_linux.open_private_window, "http://x", runner=runner,
-                   env={"DISPLAY": ":0"},
-                   which=which_from({"chromium": "/c/chromium"}))
+        got = call(self, os_linux.open_private_window, url, runner=runner,
+                   env={"DISPLAY": ":0"}, which=only(["google-chrome"]))
         self.assertEqual(got, (os_linux.OK, ""))
-        self.assertEqual(seen, [["/c/chromium", "--incognito", "http://x"]])
+        self.assertEqual(seen, [["/b/google-chrome", "--incognito", url]])
 
-    def test_wayland_only_still_opens(self):
-        got = call(self, os_linux.open_private_window, "http://x",
-                   runner=lambda args, timeout: "P",
-                   env={"WAYLAND_DISPLAY": "wayland-0"},
-                   which=which_from({"chromium-browser": "/c/cb"}))
-        self.assertEqual(got, (os_linux.OK, ""))
+    def test_spawn_errors(self):
+        rows = [
+            ("file_not_found", FileNotFoundError("x"), (os_linux.NO_TOOL, "")),
+            ("runtime", RuntimeError("x"), (os_linux.FAILED, "")),
+        ]
+        for name, exc, want in rows:
+            with self.subTest(name):
+                def runner(args, timeout, _e=exc):
+                    raise _e
 
-    def test_no_browser_at_all(self):
+                got = call(self, os_linux.open_private_window, "http://x", runner=runner,
+                           env={"DISPLAY": ":0"}, which=only(["google-chrome"]))
+                self.assertEqual(got, want)
+
+    def test_handle_is_always_empty(self):
+        rows = [
+            ("ok", {"DISPLAY": ":0"}, only(["google-chrome"]), lambda a, t: "P"),
+            ("no_tool", {}, only(["google-chrome"]), never),
+            ("failed", {"DISPLAY": ":0"}, only(["google-chrome"]),
+             lambda a, t: (_ for _ in ()).throw(RuntimeError("x"))),
+        ]
+        for name, env, which, runner in rows:
+            with self.subTest(name):
+                got = call(self, os_linux.open_private_window, "http://x", runner=runner,
+                           env=env, which=which)
+                self.assertEqual(got[1], "")
+
+    def test_desktop_variables(self):
+        rows = [
+            ("display", {"DISPLAY": ":0"}, (os_linux.OK, "")),
+            ("wayland", {"WAYLAND_DISPLAY": "wayland-0"}, (os_linux.OK, "")),
+            ("none", {}, (os_linux.NO_TOOL, "")),
+            ("both_empty", {"DISPLAY": "", "WAYLAND_DISPLAY": ""}, (os_linux.NO_TOOL, "")),
+        ]
+        for name, env, want in rows:
+            with self.subTest(name):
+                calls = []
+                got = call(self, os_linux.open_private_window, "http://x",
+                           runner=lambda args, timeout: "P", env=env,
+                           which=only(["google-chrome"], calls))
+                self.assertEqual(got, want)
+                self.assertEqual(len(calls), 0 if want[0] == os_linux.NO_TOOL else 1)
+
+    def test_no_desktop_does_not_ask_which(self):
         calls = []
-        got = call(self, os_linux.open_private_window, "http://x", runner=never,
-                   env={"DISPLAY": ":0"}, which=which_from({}, calls))
+        got = call(self, os_linux.open_private_window, "http://x", runner=never, env={},
+                   which=only(["google-chrome"], calls))
         self.assertEqual(got, (os_linux.NO_TOOL, ""))
-        self.assertEqual(calls, ["google-chrome", "google-chrome-stable", "chromium",
-                                 "chromium-browser"])
+        self.assertEqual(calls, [])
 
-    def test_spawn_file_not_found(self):
-        def runner(args, timeout):
-            raise FileNotFoundError("x")
+    def test_env_none_reads_os_environ(self):
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True):
+            got = call(self, os_linux.open_private_window, "http://x",
+                       runner=lambda args, timeout: "P", which=only(["google-chrome"]))
+        self.assertEqual(got, (os_linux.OK, ""))
 
-        got = call(self, os_linux.open_private_window, "http://x", runner=runner,
-                   env={"DISPLAY": ":0"}, which=which_from({"google-chrome": "/c/chrome"}))
+    def test_env_none_and_empty_os_environ(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            got = call(self, os_linux.open_private_window, "http://x", runner=never,
+                       which=only(["google-chrome"]))
         self.assertEqual(got, (os_linux.NO_TOOL, ""))
-
-    def test_spawn_other_error(self):
-        def runner(args, timeout):
-            raise PermissionError("x")
-
-        got = call(self, os_linux.open_private_window, "http://x", runner=runner,
-                   env={"DISPLAY": ":0"}, which=which_from({"google-chrome": "/c/chrome"}))
-        self.assertEqual(got, (os_linux.FAILED, ""))
 
     def test_env_given_does_not_read_os_environ(self):
-        with mock.patch.dict(os.environ, {"DISPLAY": ":9"}, clear=True):
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True):
             got = call(self, os_linux.open_private_window, "http://x", runner=never,
-                       env={}, which=which_from({"google-chrome": "/c/chrome"}))
+                       env={}, which=only(["google-chrome"]))
         self.assertEqual(got, (os_linux.NO_TOOL, ""))
 
-    def test_env_none_uses_os_environ(self):
-        with mock.patch.dict(os.environ, {"DISPLAY": ":9"}, clear=True):
+    def test_which_none_uses_shutil_which(self):
+        with mock.patch.object(os_linux.shutil, "which", return_value="/c/chrome"):
             got = call(self, os_linux.open_private_window, "http://x",
-                       runner=lambda args, timeout: "P",
-                       which=which_from({"chromium": "/c/chromium"}))
+                       runner=lambda args, timeout: "P", env={"DISPLAY": ":0"})
         self.assertEqual(got, (os_linux.OK, ""))
 
 
 class WindowCloseTests(unittest.TestCase):
     def test_close_private_window_is_unsupported(self):
-        self.assertEqual(call(self, os_linux.close_private_window, "h", runner=never),
-                         os_linux.UNSUPPORTED)
+        for handle in ("", "123"):
+            with self.subTest(handle):
+                self.assertEqual(
+                    call(self, os_linux.close_private_window, handle, runner=never),
+                    os_linux.UNSUPPORTED)
 
     def test_profile_select_mode_is_state_write(self):
-        self.assertEqual(call(self, os_linux.profile_select_mode), os_linux.PICK_STATE)
+        got = call(self, os_linux.profile_select_mode)
+        self.assertEqual(got, os_linux.PICK_STATE)
+        self.assertNotEqual(got, os_linux.PICK_PTY)
 
 
 if __name__ == "__main__":

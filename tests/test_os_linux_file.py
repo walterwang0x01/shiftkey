@@ -59,73 +59,61 @@ def tearDownModule():
 
 
 class ReplaceFileTests(unittest.TestCase):
-    def test_calls_os_replace_with_src_and_dst(self):
-        with mock.patch.object(os_linux.os, "replace") as fake:
-            got = call(self, os_linux.replace_file, "/t/a", "/t/b")
-        self.assertIsNone(got)
-        self.assertEqual(fake.call_args, mock.call("/t/a", "/t/b"))
-
-    def test_ignores_sleep(self):
-        with mock.patch.object(os_linux.os, "replace") as fake:
-            call(self, os_linux.replace_file, "/t/a", "/t/b", sleep=lambda s: None)
-        self.assertEqual(fake.call_args, mock.call("/t/a", "/t/b"))
-
-    def test_error_propagates(self):
-        with mock.patch.object(os_linux.os, "replace", side_effect=OSError("x")):
-            exc = raised(real("replace_file"), "/t/a", "/t/b")
-        self.assertIsInstance(exc, OSError)
-
     def test_really_replaces_file(self):
         with tempfile.TemporaryDirectory(prefix="shiftkey-oslinux-") as d:
             src = os.path.join(d, "src")
             dst = os.path.join(d, "dst")
-            try:
-                with open(src, "w", encoding="utf-8") as f:
-                    f.write("new")
-                with open(dst, "w", encoding="utf-8") as f:
-                    f.write("old")
-                call(self, os_linux.replace_file, src, dst)
-                with open(dst, encoding="utf-8") as f:
-                    text = f.read()
-            except AssertionError:
-                raise
-            except Exception as e:
-                self.fail("意外异常 " + type(e).__name__)
-            self.assertEqual(text, "new")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write("new")
+            with open(dst, "w", encoding="utf-8") as f:
+                f.write("old")
+            call(self, os_linux.replace_file, src, dst)
+            self.assertTrue(os.path.exists(dst))
+            with open(dst, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "new")
             self.assertFalse(os.path.exists(src))
+
+    def test_error_propagates_and_only_once(self):
+        rows = [("busy", PermissionError("busy")), ("other", OSError("x"))]
+        for name, exc in rows:
+            with self.subTest(name):
+                slept = []
+                with mock.patch.object(os_linux.os, "replace", side_effect=exc) as fake:
+                    got = raised(real("replace_file"), "/t/a", "/t/b", sleep=slept.append)
+                self.assertIsInstance(got, type(exc))
+                self.assertEqual(fake.call_count, 1)
+                self.assertEqual(fake.call_args, mock.call("/t/a", "/t/b"))
+                self.assertEqual(slept, [])
 
 
 class ChmodTests(unittest.TestCase):
-    def test_calls_os_chmod(self):
-        with mock.patch.object(os_linux.os, "chmod") as fake:
-            got = call(self, os_linux.chmod_private, "/t/a", 0o600)
-        self.assertIsNone(got)
-        self.assertEqual(fake.call_args, mock.call("/t/a", 0o600))
-
-    def test_swallows_errors(self):
-        rows = [
-            ("permission", PermissionError("x")),
-            ("oserror", OSError("x")),
-            ("value", ValueError("x")),
-        ]
-        for name, exc in rows:
-            with self.subTest(name):
-                with mock.patch.object(os_linux.os, "chmod", side_effect=exc):
-                    self.assertIsNone(call(self, os_linux.chmod_private, "/t/a", 0o600))
-
     def test_really_changes_mode(self):
         with tempfile.TemporaryDirectory(prefix="shiftkey-oslinux-") as d:
             path = os.path.join(d, "f")
-            try:
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write("x")
-                call(self, os_linux.chmod_private, path, 0o600)
-                mode = os.stat(path).st_mode & 0o777
-            except AssertionError:
-                raise
-            except Exception as e:
-                self.fail("意外异常 " + type(e).__name__)
-            self.assertEqual(mode, 0o600)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("x")
+            call(self, os_linux.chmod_private, path, 0o600)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            call(self, os_linux.chmod_private, path, 0o644)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
+    def test_missing_path_does_not_raise(self):
+        got = call(self, os_linux.chmod_private, "/nonexistent/sk-x", 0o600)
+        self.assertIsNone(got)
+
+    def test_non_integer_mode_does_not_raise(self):
+        with tempfile.TemporaryDirectory(prefix="shiftkey-oslinux-") as d:
+            path = os.path.join(d, "f")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("x")
+            got = call(self, os_linux.chmod_private, path, "x")
+        self.assertIsNone(got)
+
+    def test_calls_os_chmod_with_mode(self):
+        with mock.patch.object(os_linux.os, "chmod") as fake:
+            got = call(self, os_linux.chmod_private, "/t/a", 0o640)
+        self.assertIsNone(got)
+        self.assertEqual(fake.call_args, mock.call("/t/a", 0o640))
 
 
 class ModeCheckTests(unittest.TestCase):
