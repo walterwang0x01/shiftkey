@@ -37,6 +37,16 @@ _REPLACE_NAP = 0.05
 # 加账号时要把这几个环境变量指到单独目录；Windows 的环境变量名不分大小写。
 _STAGED_ENV_KEYS = ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")
 
+# 取进程表的 PowerShell 命令：只取程序名以 kiro-cli 开头的进程，结果自己装进数组，
+# 没有结果时自己输出 []。整段不含双引号，也不含任何调用方给的东西。
+_PS_LIST = (
+    "$ErrorActionPreference='Stop'; "
+    "[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false); "
+    "$p=@(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'kiro-cli*' "
+    "-and $_.ProcessId -ne $PID } | Select-Object ProcessId,Name,CommandLine); "
+    "if ($p.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject $p -Compress }"
+)
+
 
 def _run(args, runner, timeout):
     """等进程结束。runner 给了就只调它，不起真进程。"""
@@ -227,15 +237,133 @@ def open_private_window(url, runner=None, env=None, which=None, isfile=None):
     return NO_TOOL, ""
 
 
+def _stdout_text(stdout):
+    """stdout 可能是 bytes、str 或 None：bytes 用 utf-8 宽松解码，去掉开头的 BOM。"""
+    if stdout is None:
+        return ""
+    if isinstance(stdout, bytes):
+        text = stdout.decode("utf-8", "replace")
+    else:
+        text = str(stdout)
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    return text
+
+
+def _split_args(text):
+    """按 CommandLineToArgvW 的规则把命令行的后半段拆成参数列表。"""
+    args = []
+    index = 0
+    size = len(text)
+    while index < size:
+        while index < size and text[index] in (" ", "\t"):
+            index += 1
+        if index >= size:
+            break
+        current = []
+        quoted = False
+        while index < size:
+            char = text[index]
+            if char == "\\":
+                count = 0
+                while index < size and text[index] == "\\":
+                    count += 1
+                    index += 1
+                if index < size and text[index] == '"':
+                    current.append("\\" * (count // 2))
+                    if count % 2:
+                        current.append('"')
+                    else:
+                        quoted = not quoted
+                    index += 1
+                else:
+                    current.append("\\" * count)
+                continue
+            if char == '"':
+                if quoted and index + 1 < size and text[index + 1] == '"':
+                    current.append('"')
+                    index += 2
+                    continue
+                quoted = not quoted
+                index += 1
+                continue
+            if char in (" ", "\t") and not quoted:
+                break
+            current.append(char)
+            index += 1
+        args.append("".join(current))
+    return args
+
+
+def _split_cmdline(text):
+    """把 Windows 命令行拆成 (程序, 参数列表)。程序那一段丢掉不放进参数里。
+
+    程序：开头是双引号就取到下一个双引号（没有结尾引号就取到行尾），否则取到第一个
+    空格或制表符；这一段里的反斜杠没有特殊意思。
+    """
+    rest = text
+    if rest.startswith('"'):
+        end = rest.find('"', 1)
+        if end < 0:
+            return rest[1:], []
+        program, rest = rest[1:end], rest[end + 1:]
+        return program, _split_args(rest)
+    cut = len(rest)
+    for position, char in enumerate(rest):
+        if char in (" ", "\t"):
+            cut = position
+            break
+    return rest[:cut], _split_args(rest[cut:])
+
+
 def list_processes(runner=None):
-    """看 kiro-cli 进程（D2 之前的占位）。"""
+    """用 PowerShell 的 Win32_Process 取 kiro-cli 进程表。"""
+    args = ["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", _PS_LIST]
     try:
-        _run(["powershell"], runner, 5)
+        proc = _run(args, runner, 5)
     except subprocess.TimeoutExpired:
         return TIMEOUT, [], None
     except Exception:
         return FAILED, [], None
-    return FAILED, [], None
+    code = getattr(proc, "returncode", None)
+    if not isinstance(code, int) or isinstance(code, bool):
+        return FAILED, [], None
+    if code != 0:
+        return EXIT_CODE, [], code
+    try:
+        data = json.loads(_stdout_text(getattr(proc, "stdout", None)))
+    except ValueError:
+        return FAILED, [], None
+    if isinstance(data, dict):
+        if set(data) == {"value", "Count"} and isinstance(data.get("value"), list):
+            items = data["value"]
+        else:
+            items = [data]
+    elif isinstance(data, list):
+        items = data
+    else:
+        return FAILED, [], None
+    procs = []
+    readable = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        pid = item.get("ProcessId")
+        name = item.get("Name")
+        if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(name, str):
+            continue
+        readable += 1
+        short = name[:-4] if name.lower().endswith(".exe") else name
+        if not short.lower().startswith("kiro-cli"):
+            continue
+        line = item.get("CommandLine")
+        argv = _split_cmdline(line)[1] if isinstance(line, str) else []
+        procs.append((pid, short, argv))
+    if procs:
+        return OK, procs, None
+    if items and not readable:
+        return FAILED, [], None
+    return OK, [], None
 
 
 def backup_key_read(runner=None, env=None, home=None):
