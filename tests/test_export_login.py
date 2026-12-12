@@ -339,10 +339,10 @@ class EncryptTest(ExportCase):
 
 
 class EnvironmentTest(ExportCase):
-    def test_not_macos(self):
-        """不是 macOS：退出码 2。"""
+    def test_unsupported_system(self):
+        """系统不支持：退出码 2。"""
         with mock.patch("sys.stderr") as err:
-            code = self.module.check_environment("linux", (3, 11, 0), True)
+            code = self.module.check_environment("freebsd", (3, 11, 0), True)
         self.assertEqual(code, self.module.NOT_MACOS)
         self.assertIn(self.msg("not_macos"),
                       "".join(call[0][0] for call in err.write.call_args_list))
