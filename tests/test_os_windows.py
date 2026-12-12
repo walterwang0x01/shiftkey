@@ -321,5 +321,145 @@ class LegacyCopyWriteTests(unittest.TestCase):
                                       runner=never), want)
 
 
+class ReplaceFileTests(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.src = os.path.join(holder.name, "a")
+        self.dst = os.path.join(holder.name, "b")
+
+    def _prepare(self):
+        for path, text in ((self.src, "new"), (self.dst, "old")):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+
+    def _fake(self, left, error):
+        """前 left 次抛 error，之后走真的 os.replace；返回 (假函数, 调用记录)。"""
+        calls = []
+        real_replace = os.replace
+
+        def fake(a, b):
+            calls.append((a, b))
+            if len(calls) <= left:
+                raise error
+            return real_replace(a, b)
+
+        return fake, calls
+
+    def _read_dst(self):
+        try:
+            with open(self.dst, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def test_first_try_succeeds(self):
+        self._prepare()
+        naps = []
+        fake, calls = self._fake(0, PermissionError("busy"))
+        with mock.patch.object(os_windows.os, "replace", fake):
+            self.assertIsNone(call(self, os_windows.replace_file, self.src, self.dst,
+                                   sleep=naps.append))
+        self.assertEqual(self._read_dst(), "new")
+        self.assertFalse(os.path.exists(self.src))
+        self.assertEqual(naps, [])
+        self.assertEqual(calls, [(self.src, self.dst)])
+
+    def test_retry_table(self):
+        rows = [
+            ("four failures then success", 4, 5, 4),
+            ("one failure then success", 1, 2, 1),
+        ]
+        for name, failures, calls_want, naps_want in rows:
+            with self.subTest(name):
+                self._prepare()
+                naps = []
+                fake, calls = self._fake(failures, PermissionError("busy"))
+                with mock.patch.object(os_windows.os, "replace", fake):
+                    self.assertIsNone(call(self, os_windows.replace_file, self.src, self.dst,
+                                           sleep=naps.append))
+                self.assertEqual(self._read_dst(), "new")
+                self.assertEqual(len(calls), calls_want)
+                self.assertEqual(naps, [0.05] * naps_want)
+
+    def test_five_failures_raise_last_permission_error(self):
+        self._prepare()
+        naps = []
+        fake, calls = self._fake(5, PermissionError("busy"))
+        with mock.patch.object(os_windows.os, "replace", fake):
+            err = raised(os_windows.replace_file, self.src, self.dst, sleep=naps.append)
+        self.assertIsInstance(err, PermissionError)
+        self.assertNotIsInstance(err, FileNotFoundError)
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(naps, [0.05] * 4)
+
+    def test_other_oserror_raised_without_retry(self):
+        rows = [
+            ("file not found", FileNotFoundError("gone")),
+            ("plain os error", OSError("x")),
+        ]
+        for name, error in rows:
+            with self.subTest(name):
+                self._prepare()
+                naps = []
+                fake, calls = self._fake(1, error)
+                with mock.patch.object(os_windows.os, "replace", fake):
+                    err = raised(os_windows.replace_file, self.src, self.dst,
+                                 sleep=naps.append)
+                self.assertIsInstance(err, type(error))
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(naps, [])
+
+    def test_sleep_none_uses_time_sleep(self):
+        self._prepare()
+        fake, _calls = self._fake(2, PermissionError("busy"))
+        with mock.patch.object(os_windows.os, "replace", fake):
+            with mock.patch.object(os_windows.time, "sleep") as nap:
+                self.assertIsNone(call(self, os_windows.replace_file, self.src, self.dst))
+        self.assertEqual(nap.call_count, 2)
+        nap.assert_has_calls([mock.call(0.05), mock.call(0.05)])
+
+
+class ChmodPrivateTests(unittest.TestCase):
+    def test_does_not_change_mode(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "f")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("x")
+            os.chmod(path, 0o644)
+            self.assertIsNone(call(self, os_windows.chmod_private, path, 0o600))
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
+    def test_missing_path_and_odd_mode_do_not_raise(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(call(self, os_windows.chmod_private,
+                                   os.path.join(d, "missing"), 0o600))
+            path = os.path.join(d, "f")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("x")
+            self.assertIsNone(call(self, os_windows.chmod_private, path, "x"))
+
+    def test_never_calls_os_chmod(self):
+        with mock.patch.object(os_windows.os, "chmod") as fake:
+            self.assertIsNone(call(self, os_windows.chmod_private, r"C:\f", 0o600))
+        fake.assert_not_called()
+
+
+class ModeAndWindowTests(unittest.TestCase):
+    def test_mode_check_applies_is_false(self):
+        self.assertIs(call(self, os_windows.mode_check_applies), False)
+
+    def test_close_private_window_table(self):
+        for name, handle in (("empty handle", ""), ("numeric handle", "123")):
+            with self.subTest(name):
+                self.assertEqual(call(self, os_windows.close_private_window, handle,
+                                      runner=never), os_windows.UNSUPPORTED)
+
+    def test_profile_select_mode_is_state_write(self):
+        got = call(self, os_windows.profile_select_mode)
+        self.assertEqual(got, os_windows.PICK_STATE)
+        self.assertNotEqual(got, os_windows.PICK_PTY)
+
+
 if __name__ == "__main__":
     unittest.main()
