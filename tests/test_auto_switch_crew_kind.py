@@ -83,8 +83,9 @@ class WaitingAndForcingTests(ZhCase):
 
     def build(self, pct):
         """建一个自动切换：当前格 a/US 用 pct%，别的格都是 10%。"""
-        self.root = tempfile.mkdtemp()
-        self.addCleanup(self._drop_root)
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        self.root = root
         self.store = FakeStore()
         self.picker = FakePicker(self.store)
         self.notes = []
@@ -106,9 +107,6 @@ class WaitingAndForcingTests(ZhCase):
             return True, "", {"used": now * 10, "limit": 1000, "percentage": now,
                               "resets": "2026-12-01", "plan": "KIRO PRO", "overage": "disabled"}
         return read
-
-    def _drop_root(self):
-        shutil.rmtree(self.root, True)
 
     def test_unseen_waits_at_96_and_forces_at_98(self):
         unseen = state(busy=True, kind="unseen")
