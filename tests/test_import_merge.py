@@ -367,6 +367,19 @@ class WriteFailureTests(MergeCase):
         with open(self.store.acct_dir("alpha"), "rb") as f:
             self.assertEqual(f.read(), b"not a dir")
 
+    def test_r6f_a_failed_rename_leaves_no_half_written_account(self):
+        # 改名导入写失败：原名进 failed，新名字的目录整个删掉，本机原来那份不动
+        self.save_local("work", EMAIL, START)
+        before = snapshot(self.root)
+        with mock.patch.object(self.store, "write_backup_raw", return_value=False):
+            result = self.run_import({"work": files_of(OTHER, START)})
+        self.assertEqual(result.get("failed"), ["work"])
+        self.assertEqual(result.get("imported"), [])
+        self.assertIsNone(result.get("renamed"))
+        self.assertFalse(os.path.exists(self.store.acct_dir("work-2")))
+        self.assertEqual(sorted(os.listdir(self.root)), ["work"])
+        self.assertEqual(snapshot(self.root), before)
+
 
 class OneFileTests(MergeCase):
     def test_r7_two_entries_with_one_account_in_one_file(self):
@@ -391,6 +404,19 @@ class OneFileTests(MergeCase):
         self.assertEqual(result["failed"], ["amy"])
         self.assertEqual(result["imported"], ["zed"])
         self.assertNotIn("already", result)
+
+    def test_r7c_a_renamed_account_is_known_for_the_next_entry(self):
+        # 改名以后要把新名字记进索引：同一个文件里同号的第二条走 already，不再写一份
+        self.save_local("work", EMAIL, START)
+        before = snapshot(self.root)
+        result = self.run_import({"work": files_of(OTHER, START),
+                                  "zz-work": files_of(OTHER, START)})
+        self.assertEqual(result.get("renamed"), [["work", "work-2"]])
+        self.assertEqual(result.get("imported"), ["work-2"])
+        self.assertEqual(result.get("already"), [["zz-work", "work-2"]])
+        self.assertIsNone(result.get("failed"))
+        self.assertFalse(os.path.exists(self.store.acct_dir("zz-work")))
+        self.assertEqual(snapshot(self.root)["work"], before["work"])
 
     def test_r8_the_result_does_not_depend_on_the_file_order(self):
         # 两个都要改名，改名清单是按处理顺序记的：不排序就会跟文件里的顺序走
