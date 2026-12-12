@@ -132,6 +132,8 @@ def backup_state_rows(text, state_keys):
     """备份 state.tsv 里身份键那几行：(键, 小写十六进制)。
 
     带 hex: 的取十六进制；老备份里的明文值取它的 UTF-8 十六进制（写回库时就是这段文字）。
+    同一个键出现两次时只留最后一行（写库时是 ON CONFLICT 覆盖，后写的赢），
+    顺序按第一次出现的位置。
     """
     rows = []
     for line in (text or "").splitlines():
@@ -147,7 +149,7 @@ def backup_state_rows(text, state_keys):
             rows.append((key, value.lower()))
         else:
             rows.append((key, value.encode("utf-8").hex()))
-    return rows
+    return list(dict(rows).items())
 
 
 def _lower_rows(rows):
@@ -173,11 +175,15 @@ def login_table_ready(run_sql, db_path):
     """库文件在、而且里面有 auth_kv 表：没有就请用户先跑一次 kiro-cli，什么也不写。
 
     run_sql 是收 (脚本, db_path)、返回 (ok, out) 的函数；只看不改，不会建出空库。
+    返回 True 有表；False 文件不在、或者查到了但没有这张表；None 是查询本身失败
+    （被锁、超时），这时说不准库是不是好的，和「库不在」不是一回事。
     """
     if not os.path.isfile(db_path):
         return False
     ok, out = run_sql(LOGIN_TABLE_SQL, db_path)
-    return bool(ok and out.strip())
+    if not ok:
+        return None
+    return bool(out.strip())
 
 
 def wrote_backup(kv_text, state_text, state_keys, rows):

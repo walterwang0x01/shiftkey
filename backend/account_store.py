@@ -863,6 +863,9 @@ class AccountStore:
 
     def _restore_and_verify(self, d, kv_text):
         """把备份写进库、再读回来核对，返回写进去了没有（脚本和筛选都不许变）。"""
+        # 备份里一行合格的登录都没有：写下去就是把库里的 auth_kv 清空，不能算切成了
+        if not kiro_db.backup_kv_rows(kv_text):
+            return False
         ok_kv = self._restore_auth_kv(d, kv_text)
         ok_state = self._restore_state(d)
         state_text = self._read_text(os.path.join(d, "state.tsv"))
@@ -880,7 +883,11 @@ class AccountStore:
                            + i18n.t("account_store.no_region_use_2"))
 
         # 库不在了、或者里面还没有登录表：写钥匙串之前就停下（原来会悄悄返回已切换）
-        if not kiro_db.login_table_ready(self._sqlite_ok, self.db_path):
+        # 查询本身失败（被锁、超时）是另一回事：库说不准是好的，别说成「找不到数据库」
+        ready = kiro_db.login_table_ready(self._sqlite_ok, self.db_path)
+        if ready is None:
+            return False, i18n.t("account_store.switch_not_applied", name=name)
+        if not ready:
             return False, i18n.t("account_store.db_missing")
 
         token = self.read_token_bytes(name)

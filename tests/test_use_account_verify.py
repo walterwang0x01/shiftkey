@@ -129,6 +129,70 @@ class MissingTableTests(VerifyCase):
         self.assertEqual(self.kc.writes, [])
 
 
+class EmptyBackupTests(VerifyCase):
+    """备份里一行合格的登录都没有：不能把库清空还说「已切换」。"""
+
+    def test_an_empty_auth_kv_backup_does_not_wipe_the_database(self):
+        self.backup()
+        path = os.path.join(self.store.acct_dir("acct"), "auth_kv.tsv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("")
+        scripts = []
+
+        def recording(args, script):
+            scripts.append(script)
+            return real_sql(args, script)
+
+        self.store.sql_runner = recording
+
+        ok, msg = self.store.use_account("acct")
+
+        self.expect_not_applied(ok, msg)
+        self.assertEqual(len(read_kv(self.db)), 3)
+        self.assertFalse([s for s in scripts if "DELETE FROM auth_kv" in s], scripts)
+
+
+class LockedDatabaseTests(VerifyCase):
+    """库文件在、可是查不了（被锁、超时）：说的是「没切成」，不是「找不到数据库」。"""
+
+    def test_a_locked_database_is_not_reported_as_missing(self):
+        self.backup()
+        self.kc.writes.clear()
+
+        def locked(args, script):
+            if "sqlite_master" in script:
+                return Proc(1, "")
+            return real_sql(args, script)
+
+        self.store.sql_runner = locked
+
+        ok, msg = self.store.use_account("acct")
+
+        self.expect_not_applied(ok, msg)
+        self.assertNotEqual(msg, DB_MISSING)
+        self.assertEqual(self.kc.writes, [])
+
+
+class RepeatedStateKeyTests(VerifyCase):
+    """备份的 state.tsv 里同一个键写了两遍：后写的那一行赢。"""
+
+    def test_the_last_row_of_a_repeated_state_key_wins(self):
+        self.backup()
+        path = os.path.join(self.store.acct_dir("acct"), "state.tsv")
+        first = "22" + "65752D63656E7472616C2D3122"
+        second = "22" + "75732D656173742D3122"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"auth.idc.region\thex:{first}\n"
+                    f"auth.idc.region\thex:{second}\n")
+        subprocess.run(["sqlite3", self.db,
+                        "UPDATE state SET value='zzz' WHERE key='auth.idc.region';"], check=True)
+
+        ok, msg = self.store.use_account("acct")
+
+        self.assertTrue(ok, msg)
+        self.assertEqual(read_state(self.db)["auth.idc.region"], second.upper())
+
+
 class CompareRulesTests(VerifyCase):
     def test_extra_state_keys_in_the_database_are_not_a_mismatch(self):
         self.backup()
