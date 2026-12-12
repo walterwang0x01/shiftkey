@@ -54,9 +54,9 @@ each Kiro region.
   region, the network, the Kiro Crew gateway, the Kiro Crew chats, the config
   directory permissions, expired backups, backup encryption, and the running
   processes.
-- A second Mac that only has `kiro-cli` can run a small standalone script to
+- A second computer that only has `kiro-cli` can run a small standalone script to
   export its login as a ShiftKey export file, then you import it here with
-  "Import" (macOS only for now).
+  "Import" (macOS, Linux and Windows).
 
 ## Kiro Crew chats
 
@@ -171,6 +171,80 @@ carry a login over with one small script instead of signing in again by hand.
    both Macs, and delete that venv on the other one
    (`rm -rf ~/shiftkey-export-venv`).
 
+### On Linux
+
+The same three steps work; only the places and the command differ.
+
+1. Get the script on that computer: copy `extras/shiftkey_export_login.py` from
+   a version that supports Linux and Windows (v1.6.0 and older only know
+   macOS). Sign in with `kiro-cli` there first, and pick a Kiro region with
+   `kiro-cli profile`. Do not use `kiro-cli` while the script runs.
+2. Run it in the folder that holds the script:
+
+   ```
+   python3 -m venv ~/shiftkey-export-venv && ~/shiftkey-export-venv/bin/pip install --only-binary=:all: cryptography==48.0.1 && ~/shiftkey-export-venv/bin/python shiftkey_export_login.py
+   ```
+
+   If you have `uv` on that computer, this also works:
+
+   ```
+   uv run --with cryptography==48.0.1 shiftkey_export_login.py
+   ```
+
+   This needs Python 3.9 or newer; check with `python3 --version` first (on 3.6
+   the script stops at line 14 with a syntax error and never reaches the
+   "Python too old" message). On Debian and Ubuntu install `python3-venv` first
+   (`sudo apt install python3 python3-venv`). The script asks for a password
+   twice and then writes `shiftkey-<date>-<time>.skex` into `~/Downloads` (into
+   `~` when there is no Downloads folder).
+3. Copy the `.skex` file back to the Mac that runs ShiftKey, click "Import",
+   choose the file and enter the password. Then delete the `.skex` file on both
+   computers, and delete that venv on the other one
+   (`rm -rf ~/shiftkey-export-venv`).
+
+On Linux the `kiro-cli` data directory is `$XDG_DATA_HOME/kiro-cli`, or
+`~/.local/share/kiro-cli` when that variable is unset, empty, or not an absolute
+path. This was not measured on a real Linux machine: the location comes from
+Kiro Crew's code notes and the `kiro-cli` documentation.
+
+### On Windows
+
+The same three steps work; only the places and the command differ.
+
+1. Get the script on that computer: copy `extras/shiftkey_export_login.py` from
+   a version that supports Linux and Windows (v1.6.0 and older only know
+   macOS). Sign in with `kiro-cli` there first, and pick a Kiro region with
+   `kiro-cli profile`. Do not use `kiro-cli` while the script runs.
+2. Run it in the folder that holds the script, in Command Prompt (`cmd`), not in
+   PowerShell:
+
+   ```
+   python -m venv "%USERPROFILE%\shiftkey-export-venv" && "%USERPROFILE%\shiftkey-export-venv\Scripts\pip" install --only-binary=:all: cryptography==48.0.1 && "%USERPROFILE%\shiftkey-export-venv\Scripts\python" shiftkey_export_login.py
+   ```
+
+   If you have `uv` on that computer, this also works:
+
+   ```
+   uv run --with cryptography==48.0.1 shiftkey_export_login.py
+   ```
+
+   This needs Python 3.9 or newer; when you install it from python.org, tick
+   "Add python.exe to PATH". cryptography 48.0.1 has no ready wheel for Windows
+   on ARM, so `--only-binary=:all:` stops with an error on such a computer (not
+   tried). The script asks for a password twice and then writes
+   `shiftkey-<date>-<time>.skex` into `%USERPROFILE%\Downloads`.
+3. Copy the `.skex` file back to the Mac that runs ShiftKey, click "Import",
+   choose the file and enter the password. Then delete the `.skex` file on both
+   computers, and delete that venv on the other one
+   (`rmdir /s /q "%USERPROFILE%\shiftkey-export-venv"`).
+
+On Windows the `kiro-cli` data directory is `%LOCALAPPDATA%\kiro-cli`, or
+`%USERPROFILE%\AppData\Local\kiro-cli` when that variable is unset or empty.
+This was not measured on a real Windows machine either: the Windows build of
+`kiro-cli` 3.10.2 has no `LOCALAPPDATA` string in it, but it does call
+`SHGetKnownFolderPath`, so changing the environment variable may not move its
+database (inference, not measured).
+
 The `.skex` file holds credentials that can sign in directly. Keep it like a
 password and do not send it in a chat or by email; use a new password that you
 only use here.
@@ -202,7 +276,7 @@ accounts that could not be written, are listed in the result.
   webhook, the webhook URL is stored there — anyone who gets it can post to
   your group. Treat it like a password.
 - The script `extras/shiftkey_export_login.py` is a standalone file: ShiftKey
-  never runs it, you only run it by hand on the other Mac.
+  never runs it, you only run it by hand on the other computer.
 - Export files are encrypted with the password you set. Do not send them to
   anyone, and do not commit them to git.
 - ShiftKey reads and writes the local database of `kiro-cli`,
@@ -305,8 +379,8 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
   多一次；提醒文字里只有账号名，不出现邮箱。
 - 一键自检：kiro-cli 命令、登录、Kiro 区域、网络、Kiro Crew 网关、Kiro Crew 对话、
   配置目录权限、过期备份、备份加密，以及正在跑的程序。
-- 另一台只装了 `kiro-cli` 的 Mac，可以用一个单独的小脚本把它的登录导出成导出文件，
-  再在这台的「导入」里导入（这一版只支持 macOS）。
+- 另一台只装了 `kiro-cli` 的电脑，可以用一个单独的小脚本把它的登录导出成导出文件，
+  再在这台的「导入」里导入（macOS、Linux、Windows 都能用）。
 
 ## Kiro Crew 对话
 
@@ -402,6 +476,72 @@ kirocrew app enable shiftkey
    以后，两台都删掉 `.skex` 文件；另一台再删掉那个 venv
    （`rm -rf ~/shiftkey-export-venv`）。
 
+### 在 Linux 上
+
+还是那三步，只是位置和命令不一样。
+
+1. 在那台电脑上拿到脚本：从带 Linux 和 Windows 支持的版本里拷
+   `extras/shiftkey_export_login.py`（v1.6.0 和更早的版本只认 macOS）。先在
+   那台用 `kiro-cli` 登录好，再用 `kiro-cli profile` 选好 Kiro 区域。运行脚本
+   时不要同时用 `kiro-cli`。
+2. 在脚本所在的文件夹里运行：
+
+   ```
+   python3 -m venv ~/shiftkey-export-venv && ~/shiftkey-export-venv/bin/pip install --only-binary=:all: cryptography==48.0.1 && ~/shiftkey-export-venv/bin/python shiftkey_export_login.py
+   ```
+
+   那台有 `uv` 的话，也可以：
+
+   ```
+   uv run --with cryptography==48.0.1 shiftkey_export_login.py
+   ```
+
+   要 3.9 以上的 Python，先用 `python3 --version` 看一下（3.6 上脚本第 14 行
+   就报语法错，到不了「Python 太旧」那一句）。Debian 和 Ubuntu 要先装
+   `python3-venv`（`sudo apt install python3 python3-venv`）。脚本会问两次导出
+   密码，然后在 `~/Downloads` 里生成 `shiftkey-日期-时间.skex`（没有这个文件夹
+   就放 `~`）。
+3. 把 `.skex` 文件拷回装着 ShiftKey 的那台 Mac，点「导入」，选文件，输入密码。
+   导完以后，两台都删掉 `.skex` 文件；那一台再删掉那个 venv
+   （`rm -rf ~/shiftkey-export-venv`）。
+
+Linux 上 `kiro-cli` 的数据目录是 `$XDG_DATA_HOME/kiro-cli`；这个变量没设、是
+空串、或者不是绝对路径时，是 `~/.local/share/kiro-cli`。这一条没在真的 Linux
+上核实：位置来自 Kiro Crew 的代码说明和 `kiro-cli` 的文档。
+
+### 在 Windows 上
+
+还是那三步，只是位置和命令不一样。
+
+1. 在那台电脑上拿到脚本：从带 Linux 和 Windows 支持的版本里拷
+   `extras/shiftkey_export_login.py`（v1.6.0 和更早的版本只认 macOS）。先在
+   那台用 `kiro-cli` 登录好，再用 `kiro-cli profile` 选好 Kiro 区域。运行脚本
+   时不要同时用 `kiro-cli`。
+2. 在脚本所在的文件夹里，用命令提示符（cmd）运行，不要用 PowerShell：
+
+   ```
+   python -m venv "%USERPROFILE%\shiftkey-export-venv" && "%USERPROFILE%\shiftkey-export-venv\Scripts\pip" install --only-binary=:all: cryptography==48.0.1 && "%USERPROFILE%\shiftkey-export-venv\Scripts\python" shiftkey_export_login.py
+   ```
+
+   那台有 `uv` 的话，也可以：
+
+   ```
+   uv run --with cryptography==48.0.1 shiftkey_export_login.py
+   ```
+
+   要 3.9 以上的 Python，从 python.org 装的时候勾上 Add python.exe to PATH。
+   cryptography 48.0.1 没有 Windows ARM 的现成轮子，那样的电脑上
+   `--only-binary=:all:` 会直接报错停下（没试过）。脚本会问两次导出密码，然后
+   在 `%USERPROFILE%\Downloads` 里生成 `shiftkey-日期-时间.skex`。
+3. 把 `.skex` 文件拷回装着 ShiftKey 的那台 Mac，点「导入」，选文件，输入密码。
+   导完以后，两台都删掉 `.skex` 文件；那一台再删掉那个 venv
+   （`rmdir /s /q "%USERPROFILE%\shiftkey-export-venv"`）。
+
+Windows 上 `kiro-cli` 的数据目录是 `%LOCALAPPDATA%\kiro-cli`；这个变量没设或者
+是空串时，是 `%USERPROFILE%\AppData\Local\kiro-cli`。这一条也没在真的 Windows
+上核实：Windows 版 `kiro-cli` 3.10.2 的程序里没有 `LOCALAPPDATA` 字样，却有
+`SHGetKnownFolderPath`，所以改环境变量未必能让它换库（推断，没实测）。
+
 `.skex` 文件里是能直接登录的凭证，要像密码一样保管，不要发到聊天或邮件里；密码要用
 一个只用在这里的新密码。
 
@@ -423,7 +563,7 @@ kirocrew app enable shiftkey
 - `~/.shiftkey/settings.json` 存的是你的偏好设置。填了飞书机器人地址时，地址就存
   在这里——谁拿到它都能往你的群里发消息，要和密码一样保管。
 - `extras/shiftkey_export_login.py` 是单独的文件，不会被 ShiftKey 运行，只在另一台
-  手动运行。
+  电脑上手动运行。
 - 导出文件用你设的密码加密。不要发给别人，也不要提交到 git。
 - ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
   `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro

@@ -578,7 +578,8 @@ class Win32CommandTest(unittest.TestCase):
 
     def test_script_has_no_invalid_escape_sequences(self):
         """脚本里没有无效转义序列：Windows 路径那几行必须写成 raw 字符串。"""
-        source = open(SCRIPT, encoding="utf-8").read()
+        with open(SCRIPT, encoding="utf-8") as handle:
+            source = handle.read()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             compile(source, SCRIPT, "exec")
@@ -593,6 +594,95 @@ class Win32CommandTest(unittest.TestCase):
         self.assertNotIn("/usr/bin/python3", text)
         self.assertIn("{version}", text)
         self.assertIn("--only-binary=:all:", text)
+
+
+class ReadmeXosTest(unittest.TestCase):
+    """README 里讲 Linux、Windows 的两小节（只读文件，不起进程）。"""
+
+    def setUp(self):
+        self.module = load_script()
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            self.text = f.read()
+
+    def english_section(self):
+        """英文那一节：从 `## Export a login on another Mac` 到 `## Data and security`。"""
+        start = self.text.index("## Export a login on another Mac")
+        return self.text[start:self.text.index("## Data and security", start)]
+
+    def chinese_section(self):
+        """中文那一节：从最后一次出现的标题到 `## 数据和安全`。"""
+        start = self.text.rindex("## 在另一台 Mac 上导出登录")
+        return self.text[start:self.text.index("## 数据和安全", start)]
+
+    def subsection(self, section, heading):
+        """切出一个小节：从标题那一行到下一个以 # 开头的行之前。"""
+        start = section.index(heading)
+        body = []
+        for line in section[start + len(heading):].splitlines(True):
+            if line.startswith("#"):
+                break
+            body.append(line)
+        return "".join(body)
+
+    def body(self, section, heading):
+        """subsection 的包装：标题不在时算失败，不算错误。"""
+        return call(self, self.subsection, section, heading)
+
+    def sections_and_headings(self):
+        """中英各一份：(小节全文, Linux 标题, Windows 标题)。"""
+        return [(call(self, self.english_section), "### On Linux", "### On Windows"),
+                (call(self, self.chinese_section), "### 在 Linux 上", "### 在 Windows 上")]
+
+    def test_headings_exist(self):
+        """四个标题都在（中英各两份）。"""
+        english = call(self, self.english_section)
+        chinese = call(self, self.chinese_section)
+        self.assertIn("## Export a login on another Mac", english)
+        self.assertIn("### On Linux", english)
+        self.assertIn("### On Windows", english)
+        self.assertIn("## 在另一台 Mac 上导出登录", chinese)
+        self.assertIn("### 在 Linux 上", chinese)
+        self.assertIn("### 在 Windows 上", chinese)
+
+    def test_subsections_name_the_command_and_the_version(self):
+        """Linux 小节有版本号和 python3 -m venv；Windows 小节有 %USERPROFILE% 和 python -m venv。"""
+        version = self.module.PINNED_CRYPTOGRAPHY
+        for section, linux_head, windows_head in self.sections_and_headings():
+            with self.subTest(linux_head):
+                linux = self.body(section, linux_head)
+                self.assertIn(version, linux)
+                self.assertIn("python3 -m venv", linux)
+                self.assertIn("--only-binary=:all:", linux)
+            with self.subTest(windows_head):
+                windows = self.body(section, windows_head)
+                self.assertIn(version, windows)
+                self.assertIn("%USERPROFILE%", windows)
+                self.assertIn("python -m venv", windows)
+                self.assertIn("--only-binary=:all:", windows)
+
+    def test_no_read_only_wording_in_the_new_subsections(self):
+        """两个新小节里没有「只读」这类说法，也没有「只有你能读」。"""
+        for section, linux_head, windows_head in self.sections_and_headings():
+            for head in (linux_head, windows_head):
+                with self.subTest(head):
+                    body = self.body(section, head)
+                    low = body.lower()
+                    self.assertNotIn("只读", body)
+                    self.assertNotIn("read-only", low)
+                    self.assertNotIn("readonly", low)
+                    self.assertNotIn("只有你能读", body)
+                    self.assertNotIn("only you can read", low)
+
+    def test_venv_commands_appear_verbatim(self):
+        """两个小节的命令和脚本里的 venv_command_linux、venv_command_win32 一字不差。"""
+        version = self.module.PINNED_CRYPTOGRAPHY
+        linux_cmd = self.module.MESSAGES["en"]["venv_command_linux"].format(version=version)
+        windows_cmd = self.module.MESSAGES["en"]["venv_command_win32"].format(version=version)
+        for section, linux_head, windows_head in self.sections_and_headings():
+            with self.subTest(linux_head):
+                self.assertIn(linux_cmd, self.body(section, linux_head))
+            with self.subTest(windows_head):
+                self.assertIn(windows_cmd, self.body(section, windows_head))
 
 
 class MainPlatformTest(unittest.TestCase):
