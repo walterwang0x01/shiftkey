@@ -76,6 +76,19 @@ class CheckedSwitchTests(TempCase):
         self.assertTrue(why)
         self.assertEqual(restore.call_count, 0)
 
+    def test_a_failed_switch_without_a_snapshot_is_not_reverted(self):
+        """没有留底、use_account 自己就失败了：原样返回它的说明，不去换回。"""
+        self.store.save_account("acct")
+        with mock.patch.object(switch_check, "take", return_value=None), \
+                mock.patch.object(self.store, "use_account", return_value=(False, "x")), \
+                mock.patch.object(switch_check, "restore",
+                                  return_value=(False, "")) as restore:
+            ok, msg, reverted = manual_switch.use_account_checked(self.store, "acct")
+        self.assertFalse(ok)
+        self.assertFalse(reverted)
+        self.assertEqual(msg, "x")
+        restore.assert_not_called()
+
 
 class RouteTests(ServerCase):
     def setUp(self):
