@@ -32,6 +32,7 @@ import keychain
 import kiro_db
 import notes
 import kiro_api
+import os_select
 import regions
 
 PROFILE_KEY = "api.codewhisperer.profile"
@@ -742,7 +743,7 @@ class AccountStore:
     @staticmethod
     def staged_db_path(home):
         """单独 HOME 里 kiro-cli 的数据库位置。"""
-        return os.path.join(home, "Library", "Application Support", "kiro-cli", "data.sqlite3")
+        return os_select.current().staged_db_path(home)
 
     def save_from_home(self, name, home, whoami_text):
         """把单独 HOME 里刚登录好的账号存成备份 <name>，不碰真实登录和钥匙串。

@@ -27,6 +27,7 @@ import time
 import urllib.parse
 
 import i18n
+import os_select
 import private_browser
 import profile_picker
 import regions
@@ -203,7 +204,7 @@ class LoginFlow:
             except Exception:
                 return False, i18n.t("login_flow.cannot_prepare_dir"), None
             try:
-                proc = self._spawn(args, env=dict(os.environ, HOME=home))
+                proc = self._spawn(args, env=os_select.current().staged_env(home))
             except Exception:
                 shutil.rmtree(home, ignore_errors=True)
                 return False, i18n.t("login_flow.cannot_start_login"), None
@@ -364,7 +365,7 @@ class LoginFlow:
     def _staged_whoami(self, session):
         try:
             who = self._run_cli(["whoami", "-f", "json"],
-                                env=dict(os.environ, HOME=session["_staging"]))
+                                env=os_select.current().staged_env(session["_staging"]))
         except Exception:
             return ""
         return getattr(who, "stdout", "") or ""

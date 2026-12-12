@@ -36,3 +36,8 @@ def load(platform=None):
             return None, "unsupported"
         raise
     return module, "ok"
+
+
+def current():
+    """后台用的系统模块：选得到就用它，选不到暂时用 Mac 的（和第一段的行为一样）。"""
+    return load()[0] or importlib.import_module("os_mac")
