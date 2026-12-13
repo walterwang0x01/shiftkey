@@ -508,4 +508,10 @@ EN = {
     "server.import_already_hint": "; to use a same-named account, delete the outdated copy here first",
     "server.import_invalid": ", {count} had names that are not allowed, not imported: ",
     "server.import_not_written": ", {count} could not be written, the half-written files were removed: ",
+    # ---- switching: no login database, or the write did not match the backup ----
+    "account_store.db_missing": ("Cannot find the kiro-cli login database, or it has no login table yet. "
+                                 "Run kiro-cli once on this computer, then switch again."),
+    "account_store.switch_not_applied": ("Backup \"{name}\" was not written into the kiro-cli database "
+                                         "(checked after writing: the login does not match the backup), "
+                                         "so nothing was switched."),
 }

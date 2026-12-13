@@ -1,0 +1,65 @@
+"""Mac 的系统模块（os-contract 阶段 A）：kiro-cli 的数据目录、库文件、程序位置。
+
+这里只有约定 4.1 的三个函数和常量；备份钥匙、通知、看进程、开浏览器、选区域、
+文件替换这些留给 B1b。模块里没有给人看的字，函数只返回路径或 None。
+"""
+from __future__ import annotations
+
+import os
+import posixpath
+import shutil
+import subprocess
+
+PLATFORM = "darwin"
+
+OK = "ok"
+NOT_FOUND = "not_found"
+UNAVAILABLE = "unavailable"
+EXISTS = "exists"
+NO_KEYRING = "no_keyring"
+NO_TOOL = "no_tool"
+FAILED = "failed"
+TIMEOUT = "timeout"
+EXIT_CODE = "exit_code"
+UNSUPPORTED = "unsupported"
+PICK_PTY = "pty"
+PICK_STATE = "state_write"
+
+
+def _run(args, runner, timeout):
+    """起一个程序并等它结束：runner 给了就交给它，没给就真起。（B1b 才会用到）"""
+    if runner is not None:
+        return runner(args, timeout)
+    return subprocess.run(args, capture_output=True, timeout=timeout)
+
+
+def kiro_data_dir(env=None, home=None):
+    """kiro-cli 在这个系统上的数据目录。env 用不上，留着是为了和别的系统一个样。"""
+    home = home if home is not None else os.path.expanduser("~")
+    return posixpath.join(home, "Library", "Application Support", "kiro-cli")
+
+
+def kiro_db_path(env=None, home=None):
+    """kiro-cli 的库文件：数据目录下的 data.sqlite3。"""
+    return posixpath.join(kiro_data_dir(env, home), "data.sqlite3")
+
+
+def _is_exec(path):
+    """是不是一个能执行的文件。"""
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def find_kiro_cli(env=None, home=None, which=None, isfile=None):
+    """找 kiro-cli：先看 PATH，再按固定的候选位置挨个看；哪里都没有返回 None。"""
+    home = home if home is not None else os.path.expanduser("~")
+    which = which if which is not None else shutil.which
+    isfile = isfile if isfile is not None else _is_exec
+    found = which("kiro-cli")
+    if found:
+        return found
+    for path in (posixpath.join(home, ".local", "bin", "kiro-cli"),
+                 "/usr/local/bin/kiro-cli",
+                 "/opt/homebrew/bin/kiro-cli"):
+        if isfile(path):
+            return path
+    return None
