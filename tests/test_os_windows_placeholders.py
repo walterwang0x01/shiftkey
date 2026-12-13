@@ -1,4 +1,4 @@
-"""os_windows 测试文件共用的进程守门检查（占位测试在 D2 已全部换掉）。"""
+"""os_windows 测试文件共用的进程守门检查（D2 之后只剩这一条）。"""
 from __future__ import annotations
 
 import subprocess
