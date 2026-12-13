@@ -24,6 +24,7 @@ import i18n
 import pool_state
 import crew_account
 import kiro_api
+import os_select
 import process_check
 import running_check
 
@@ -263,6 +264,9 @@ def check_crew_gateway(env=None, opener=None, timeout=ITEM_LIMIT):
 
 def check_permissions(root=None):
     """只读取 ~/.shiftkey 的目录与文件权限：目录 700、文件 600，不 chmod。"""
+    if not os_select.current().mode_check_applies():
+        return _item("permissions", i18n.t("dg.permissions_label"), "ok",
+                     i18n.t("dg.permissions_ok"), i18n.t("dg.no_action"))
     root = root or pool_state.ROOT
     if not os.path.isdir(root):
         return _item("permissions", i18n.t("dg.permissions_label"), "problem", i18n.t("dg.config_dir_missing"),

@@ -467,7 +467,11 @@ class LoginFlow:
         """登上了，但 kiro-cli 没选 Kiro 区域：停掉它，在伪终端里接受它的默认项，再查一次。"""
         self._stop(session)
         self._capture_output(session)
-        ok, msg, _ = self._picker.accept_default(self.cli_path, home=session["_staging"])
+        OS = os_select.current()
+        if OS.profile_select_mode() == OS.PICK_PTY:
+            ok, msg, _ = self._picker.accept_default(self.cli_path, home=session["_staging"])
+        else:
+            msg = ""
         text = self._staged_whoami(session)
         info = parse_whoami(text)
         if info["email"] and info["arn"]:
