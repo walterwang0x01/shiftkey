@@ -11,6 +11,7 @@ from _support import EU_ARN, ServerCase, TempCase, read_kv, whoami_text
 import manual_switch
 import server
 import switch_check
+from test_switch_check import FailSecondRewrite
 
 
 IDLE = {"busy": False, "reason": "", "sessions": []}
@@ -54,6 +55,26 @@ class CheckedSwitchTests(TempCase):
         self.assertTrue(reverted)
         self.assertEqual(msg.kind, switch_check.REVERTED)
         self.assertEqual(read_kv(self.db), before)
+
+    def test_a_revert_that_fails_is_named_in_the_message(self):
+        self.store.save_account("acct", whoami_text=whoami_text("other.person@example.com", EU_ARN))
+        self.mess_up_db()
+        self.store.sql_runner = FailSecondRewrite()
+        ok, msg, reverted = manual_switch.use_account_checked(self.store, "acct")
+        self.assertFalse(ok)
+        self.assertFalse(reverted)
+        self.assertEqual(msg.kind, switch_check.REVERT_FAILED)
+
+    def test_no_snapshot_means_no_restore_attempt(self):
+        self.store.save_account("acct", whoami_text=whoami_text("other.person@example.com", EU_ARN))
+        self.mess_up_db()
+        with mock.patch.object(switch_check, "take", return_value=None), \
+                mock.patch.object(switch_check, "restore", return_value=(True, "")) as restore:
+            ok, why, reverted = manual_switch.use_account_checked(self.store, "acct")
+        self.assertFalse(ok)
+        self.assertFalse(reverted)
+        self.assertTrue(why)
+        self.assertEqual(restore.call_count, 0)
 
 
 class RouteTests(ServerCase):
