@@ -152,6 +152,81 @@ def legacy_copy_write(service, raw, runner=None):
     return OK if getattr(p, "returncode", None) == 0 else FAILED
 
 
+PGREP = "/usr/bin/pgrep"
+
+# shortcut: 这个判断在 os_mac 和 process_check 各有一份，等 Linux、Windows 的口径定了再合并
+CHAT_NAMES = ("kiro-cli", "kiro-cli-chat")
+
+
+def _is_chat_program(program):
+    """行首那一段是不是终端里用的 kiro-cli 聊天程序。
+
+    要么就是 kiro-cli / kiro-cli-chat，要么是以 / 开头、以 /kiro-cli（或
+    /kiro-cli-chat）结尾的路径；路径里的空格不影响判断。
+    """
+    if program in CHAT_NAMES:
+        return True
+    if not program.startswith("/"):
+        return False
+    return any(program.endswith("/" + name) for name in CHAT_NAMES)
+
+
+def _split(line):
+    """pgrep 的一行「PID 命令行」拆成 (程序, 参数列表)。
+
+    程序是行首那一段：一路吃到第一个「空格后面紧跟 / 或 -」的地方为止，路径里
+    可以有别的空格（/Applications/Kiro CLI.app/...）；没有这种空格就吃到行尾。
+    程序后面必是空格或行尾，再往后按空白拆成参数。
+    """
+    text = str(line).strip()
+    start = text.find(" ")
+    if start < 0:
+        return "", []
+    rest = text[start + 1:]
+    end = len(rest)          # 没有空格：整行都是程序
+    for i, char in enumerate(rest):
+        if char != " ":
+            continue
+        if i + 1 < len(rest) and rest[i + 1] in ("/", "-"):
+            # 空格后面紧跟 / 或 -：程序到此为止，后面是参数
+            end = i
+            break
+        if _is_chat_program(rest[:i]):
+            # 前面这一段已经是认得的聊天程序，空格后面是参数
+            end = i
+            break
+    return rest[:end], rest[end:].split()
+
+
+def list_processes(runner=None):
+    """看进程表：(状态, [(pid, 程序, 参数)], 退出码或 None)。看不到时是空列表。"""
+    try:
+        p = _run([PGREP, "-lf", "kiro-cli"], runner, 5)
+    except subprocess.TimeoutExpired:
+        return TIMEOUT, [], None
+    except Exception:
+        return FAILED, [], None
+    code = getattr(p, "returncode", None)
+    if code == 1:                       # 一个都没有
+        return OK, [], None
+    if code != 0:
+        return EXIT_CODE, [], code
+    out = getattr(p, "stdout", b"") or b""
+    if isinstance(out, (bytes, bytearray)):
+        out = bytes(out).decode("utf-8", "replace")
+    procs = []
+    for line in str(out).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        head = line.split(None, 1)[0]
+        if not head.isdigit():          # 读不懂的行跳过，不猜
+            continue
+        name, args = _split(line)
+        procs.append((int(head), name, args))
+    return OK, procs, None
+
+
 def notify_send(title, text, runner=None, env=None, which=None):
     """弹一条系统通知：OK、FAILED 或 TIMEOUT。标题和正文都当独立参数传，不拼进脚本。"""
     try:
