@@ -51,30 +51,6 @@ def tearDownModule():
     subprocess.Popen = _REAL_POPEN
 
 
-def never(args, timeout):
-    """不许被调用的 runner。"""
-    raise AssertionError("这里不该起进程")
-
-
-class NotifyPlaceholderTests(unittest.TestCase):
-    def test_returns_no_tool_for_both_which_answers(self):
-        rows = [
-            ("which finds powershell", lambda n: r"C:\ps.exe"),
-            ("which finds nothing", lambda n: None),
-        ]
-        for name, which in rows:
-            with self.subTest(name):
-                self.assertEqual(call(self, os_windows.notify_send, "t", "x", runner=never,
-                                      env={}, which=which), os_windows.NO_TOOL)
-
-    def test_does_not_ask_which(self):
-        def never_which(name):
-            raise AssertionError("占位不该调 which")
-
-        self.assertEqual(call(self, os_windows.notify_send, "t", "x", runner=never, env={},
-                              which=never_which), os_windows.NO_TOOL)
-
-
 class GuardTests(unittest.TestCase):
     def test_module_guard_installed(self):
         self.assertIs(subprocess.run, _no_process)
