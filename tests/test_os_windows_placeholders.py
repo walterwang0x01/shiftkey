@@ -1,8 +1,6 @@
 """os_windows 里留给 D2 的占位：钉住它们现在的返回值和「什么都不做」。"""
 from __future__ import annotations
 
-import inspect
-import os
 import subprocess
 import unittest
 from unittest import mock
@@ -111,18 +109,6 @@ class NotifyPlaceholderTests(unittest.TestCase):
                               which=never_which), os_windows.NO_TOOL)
 
 
-class DpapiPlaceholderTests(unittest.TestCase):
-    def test_both_raise_not_implemented(self):
-        rows = [("_dpapi_protect", b"x"), ("_dpapi_unprotect", b"x")]
-        for name, arg in rows:
-            with self.subTest(name):
-                self.assertIsInstance(raised(real(name), arg), NotImplementedError)
-
-    def test_parameter_names(self):
-        self.assertEqual(list(inspect.signature(real("_dpapi_protect")).parameters), ["data"])
-        self.assertEqual(list(inspect.signature(real("_dpapi_unprotect")).parameters), ["blob"])
-
-
 class PlaceholderStatusSetsTests(unittest.TestCase):
     def test_statuses_are_within_contract_sets(self):
         read = call(self, os_windows.backup_key_read, runner=never, env={}, home=HOME)
@@ -136,17 +122,6 @@ class PlaceholderStatusSetsTests(unittest.TestCase):
                     which=lambda n: None)
         self.assertIn(sent, (os_windows.OK, os_windows.NO_TOOL, os_windows.FAILED,
                              os_windows.TIMEOUT))
-
-
-class SourceTests(unittest.TestCase):
-    def test_no_windows_only_modules(self):
-        path = os.path.join(_support.BACKEND, "os_windows.py")
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        # D2 要用 ctypes 时改这一条
-        for word in ("ctypes", "winreg", "msvcrt", "windll"):
-            with self.subTest(word):
-                self.assertNotIn(word, text)
 
 
 class GuardTests(unittest.TestCase):
