@@ -37,6 +37,9 @@ _REPLACE_NAP = 0.05
 # 加账号时要把这几个环境变量指到单独目录；Windows 的环境变量名不分大小写。
 _STAGED_ENV_KEYS = ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")
 
+# CRYPTPROTECT_UI_FORBIDDEN：加密解密时不许弹界面。
+_DPAPI_UI_FORBIDDEN = 0x1
+
 # 取进程表的 PowerShell 命令：只取程序名以 kiro-cli 开头的进程，结果自己装进数组，
 # 没有结果时自己输出 []。整段不含双引号，也不含任何调用方给的东西。
 _PS_LIST = (
@@ -381,11 +384,39 @@ def notify_send(title, text, runner=None, env=None, which=None):
     return NO_TOOL
 
 
+def _dpapi_call(ct, protect, data):
+    """调 crypt32 的 CryptProtectData 或 CryptUnprotectData。
+
+    ct 是 ctypes 模块，由调用方在函数里 import 后传进来，这个帮手自己不 import。
+    """
+    try:
+        crypt32 = ct.windll.crypt32
+        kernel32 = ct.windll.kernel32
+    except AttributeError:
+        raise OSError("DPAPI unavailable") from None
+
+    class _Blob(ct.Structure):
+        _fields_ = [("cbData", ct.c_ulong), ("pbData", ct.POINTER(ct.c_ubyte))]
+
+    buf = (ct.c_ubyte * len(data)).from_buffer_copy(data)
+    src = _Blob(len(data), ct.cast(buf, ct.POINTER(ct.c_ubyte)))
+    out = _Blob()
+    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    if not fn(ct.byref(src), None, None, None, None, _DPAPI_UI_FORBIDDEN, ct.byref(out)):
+        raise OSError("DPAPI call failed")
+    try:
+        return ct.string_at(out.pbData, out.cbData)
+    finally:
+        kernel32.LocalFree(out.pbData)
+
+
 def _dpapi_protect(data):
-    """用 DPAPI 加密（D2 之前的占位）。"""
-    raise NotImplementedError("D2")
+    """用当前用户的 DPAPI 加密一段字节。失败抛 OSError，异常文字里不带数据。"""
+    import ctypes
+    return _dpapi_call(ctypes, True, data)
 
 
 def _dpapi_unprotect(blob):
-    """用 DPAPI 解密（D2 之前的占位）。"""
-    raise NotImplementedError("D2")
+    """用当前用户的 DPAPI 解密一段字节。失败抛 OSError，异常文字里不带数据。"""
+    import ctypes
+    return _dpapi_call(ctypes, False, blob)
