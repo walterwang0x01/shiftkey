@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import ntpath
 import os
@@ -437,9 +438,67 @@ def backup_key_write(key_hex, runner=None, env=None, home=None):
     return OK, None
 
 
+# 弹 Toast 用 PowerShell 自己的 AppUserModelID（没在真机核实）。
+_NOTIFY_AUMID = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+# 脚本的固定部分：不含双引号，标题和正文只以 base64 出现在后面拼的两段里。
+_PS_TOAST_HEAD = (
+    "$ErrorActionPreference='Stop'; "
+    "[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+    "ContentType=WindowsRuntime]; "
+    "[void][Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, "
+    "ContentType=WindowsRuntime]; "
+    "[void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
+    "ContentType=WindowsRuntime]; "
+)
+_PS_TOAST_TAIL = (
+    "$d=New-Object Windows.Data.Xml.Dom.XmlDocument; "
+    "$d.LoadXml('<toast><visual><binding template=''ToastGeneric''><text/><text/></binding>"
+    "</visual></toast>'); "
+    "$n=$d.GetElementsByTagName('text'); "
+    "[void]$n.Item(0).AppendChild($d.CreateTextNode($t)); "
+    "[void]$n.Item(1).AppendChild($d.CreateTextNode($x)); "
+    "$s=[Windows.UI.Notifications.ToastNotification]::new($d); "
+    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('"
+    + _NOTIFY_AUMID + "').Show($s)"
+)
+_PS_DECODE = "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%s'))"
+
+
+def _b64(text):
+    """把文字转成 base64（UTF-8；编不了的字符换成问号）。"""
+    return base64.b64encode(text.encode("utf-8", "replace")).decode("ascii")
+
+
+def _toast_script(title, text):
+    """拼出弹 Toast 的 PowerShell 脚本；标题和正文只以 base64 出现。"""
+    return (_PS_TOAST_HEAD + "$t=" + _PS_DECODE % _b64(title) + "; $x="
+            + _PS_DECODE % _b64(text) + "; " + _PS_TOAST_TAIL)
+
+
 def notify_send(title, text, runner=None, env=None, which=None):
-    """弹系统通知（D2 之前的占位：Windows 上还没做）。"""
-    return NO_TOOL
+    """用 PowerShell 弹一条 Toast 通知，返回状态码。
+
+    env 用不到（脚本不读环境变量），留着是为了和别的系统签名一样。失败只返回状态。
+    """
+    find = shutil.which if which is None else which
+    ps = find("powershell")
+    if not ps:
+        return NO_TOOL
+    try:
+        script = _toast_script(title, text)
+        args = [ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]
+        res = _run(args, runner, 10)
+    except subprocess.TimeoutExpired:
+        return TIMEOUT
+    except FileNotFoundError:
+        return NO_TOOL
+    except Exception:
+        return FAILED
+    code = getattr(res, "returncode", None)
+    if isinstance(code, int) and not isinstance(code, bool) and code == 0:
+        return OK
+    return FAILED
 
 
 def _dpapi_call(ct, protect, data):
