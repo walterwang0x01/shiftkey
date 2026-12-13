@@ -369,14 +369,72 @@ def list_processes(runner=None):
     return OK, [], None
 
 
+def _key_path(home=None):
+    """备份钥匙文件的路径：<home>\\.shiftkey\\backup-key.dpapi。"""
+    return ntpath.join(_home(home), ".shiftkey", "backup-key.dpapi")
+
+
 def backup_key_read(runner=None, env=None, home=None):
-    """读备份钥匙（D2 之前的占位：Windows 上还没做）。"""
-    return None, UNSUPPORTED, None
+    """读 DPAPI 保护的备份钥匙，返回 (64 位小写十六进制或 None, 状态, None)。
+
+    runner、env 用不到，留着是为了和别的系统签名一样；这里不起进程、不碰钥匙串。
+    """
+    path = _key_path(home)
+    try:
+        with open(path, "rb") as f:
+            blob = f.read()
+    except FileNotFoundError:
+        return None, NOT_FOUND, None
+    except Exception:
+        return None, UNAVAILABLE, None
+    try:
+        raw = _dpapi_unprotect(blob)
+    except Exception:
+        return None, UNAVAILABLE, None
+    try:
+        text = raw.decode("ascii")
+    except Exception:
+        return None, UNAVAILABLE, None
+    if len(text) != 64 or any(char not in "0123456789abcdef" for char in text):
+        return None, UNAVAILABLE, None
+    return text, OK, None
 
 
 def backup_key_write(key_hex, runner=None, env=None, home=None):
-    """写备份钥匙（D2 之前的占位：Windows 上还没做）。"""
-    return UNSUPPORTED, None
+    """用 DPAPI 加密后写进 <home>\\.shiftkey\\backup-key.dpapi，已经有就不覆盖。
+
+    runner、env 用不到，留着是为了和别的系统签名一样；这里不起进程、不碰钥匙串。
+    先加密再建目录：加密失败时什么都不留下。
+    """
+    path = _key_path(home)
+    try:
+        blob = _dpapi_protect(key_hex.encode("ascii"))
+    except Exception:
+        return UNAVAILABLE, None
+    try:
+        os.makedirs(ntpath.dirname(path), exist_ok=True)
+    except Exception:
+        return UNAVAILABLE, None
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                     0o600)
+    except FileExistsError:
+        return (EXISTS, None) if os.path.isfile(path) else (UNAVAILABLE, None)
+    except Exception:
+        return UNAVAILABLE, None
+    try:
+        try:
+            if os.write(fd, blob) != len(blob):
+                raise OSError("short write")
+        finally:
+            os.close(fd)
+    except Exception:
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+        return UNAVAILABLE, None
+    return OK, None
 
 
 def notify_send(title, text, runner=None, env=None, which=None):

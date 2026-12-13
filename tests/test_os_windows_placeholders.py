@@ -1,9 +1,8 @@
-"""os_windows 里留给 D2 的占位：钉住它们现在的返回值和「什么都不做」。"""
+"""os_windows 测试文件共用的进程守门检查（占位测试在 D2 已全部换掉）。"""
 from __future__ import annotations
 
 import subprocess
 import unittest
-from unittest import mock
 
 import _support  # noqa: F401  把 backend 加进 sys.path，并装好守门
 import os_windows
@@ -52,42 +51,9 @@ def tearDownModule():
     subprocess.Popen = _REAL_POPEN
 
 
-HOME = r"C:\Users\u"
-KEY_HEX = "ab" * 32
-
-
 def never(args, timeout):
     """不许被调用的 runner。"""
     raise AssertionError("这里不该起进程")
-
-
-def no_dpapi():
-    """把两个 DPAPI 占位换成「一调就失败」的假函数。"""
-    return (mock.patch.object(os_windows, "_dpapi_protect", side_effect=AssertionError),
-            mock.patch.object(os_windows, "_dpapi_unprotect", side_effect=AssertionError))
-
-
-class BackupKeyPlaceholderTests(unittest.TestCase):
-    def test_read_returns_unsupported_and_touches_nothing(self):
-        protect, unprotect = no_dpapi()
-        with protect, unprotect, \
-                mock.patch.object(os_windows.os, "makedirs") as makedirs, \
-                mock.patch("builtins.open") as opened:
-            got = call(self, os_windows.backup_key_read, runner=never, env={}, home=HOME)
-            self.assertEqual(got, (None, os_windows.UNSUPPORTED, None))
-            makedirs.assert_not_called()
-            opened.assert_not_called()
-
-    def test_write_returns_unsupported_and_touches_nothing(self):
-        protect, unprotect = no_dpapi()
-        with protect, unprotect, \
-                mock.patch.object(os_windows.os, "makedirs") as makedirs, \
-                mock.patch("builtins.open") as opened:
-            got = call(self, os_windows.backup_key_write, KEY_HEX, runner=never, env={},
-                       home=HOME)
-            self.assertEqual(got, (os_windows.UNSUPPORTED, None))
-            makedirs.assert_not_called()
-            opened.assert_not_called()
 
 
 class NotifyPlaceholderTests(unittest.TestCase):
@@ -107,21 +73,6 @@ class NotifyPlaceholderTests(unittest.TestCase):
 
         self.assertEqual(call(self, os_windows.notify_send, "t", "x", runner=never, env={},
                               which=never_which), os_windows.NO_TOOL)
-
-
-class PlaceholderStatusSetsTests(unittest.TestCase):
-    def test_statuses_are_within_contract_sets(self):
-        read = call(self, os_windows.backup_key_read, runner=never, env={}, home=HOME)
-        self.assertIn(read[1], (os_windows.OK, os_windows.NOT_FOUND, os_windows.UNAVAILABLE,
-                                os_windows.NO_KEYRING, os_windows.UNSUPPORTED))
-        wrote = call(self, os_windows.backup_key_write, KEY_HEX, runner=never, env={},
-                     home=HOME)
-        self.assertIn(wrote[0], (os_windows.OK, os_windows.EXISTS, os_windows.UNAVAILABLE,
-                                 os_windows.NO_KEYRING, os_windows.UNSUPPORTED))
-        sent = call(self, os_windows.notify_send, "t", "x", runner=never, env={},
-                    which=lambda n: None)
-        self.assertIn(sent, (os_windows.OK, os_windows.NO_TOOL, os_windows.FAILED,
-                             os_windows.TIMEOUT))
 
 
 class GuardTests(unittest.TestCase):
