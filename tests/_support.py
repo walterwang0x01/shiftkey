@@ -112,6 +112,7 @@ def _forbidden_notify(text):
 
 # 模块级替换：PoolState 在构造时才取 pool_state.notify，所以这里换掉就生效。
 # 之前 notifier=notify 是默认参数，定义时就绑死了，只换模块里的名字挡不住。
+_REAL_POOL_NOTIFY = pool_state.notify
 pool_state.notify = _forbidden_notify
 
 # 测试里不连真的 Kiro Crew 网关：清掉网关地址后，默认的推送会立刻失败，
