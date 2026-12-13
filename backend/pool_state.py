@@ -15,13 +15,13 @@ import datetime
 import json
 import math
 import os
-import subprocess
 import tempfile
 import threading
 import time
 
 import full_use
 import notify_push
+import os_select
 import settings
 import state_file
 import switch_check
@@ -298,9 +298,7 @@ def alert_text(name, arn, level, reading):
 def notify(text):
     """尽量弹一条系统通知，弹不出来就算了。"""
     try:
-        subprocess.run(["osascript", "-e", "on run argv", "-e",
-                        'display notification (item 1 of argv) with title "ShiftKey"',
-                        "-e", "end run", text], capture_output=True, timeout=10)
+        os_select.current().notify_send("ShiftKey", text)
     except Exception:
         pass
 

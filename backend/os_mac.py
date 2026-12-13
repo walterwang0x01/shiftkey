@@ -150,3 +150,16 @@ def legacy_copy_write(service, raw, runner=None):
     except Exception:
         return FAILED
     return OK if getattr(p, "returncode", None) == 0 else FAILED
+
+
+def notify_send(title, text, runner=None, env=None, which=None):
+    """弹一条系统通知：OK、FAILED 或 TIMEOUT。标题和正文都当独立参数传，不拼进脚本。"""
+    try:
+        p = _run(["osascript", "-e", "on run argv", "-e",
+                  "display notification (item 1 of argv) with title (item 2 of argv)",
+                  "-e", "end run", text, title], runner, 10)
+    except subprocess.TimeoutExpired:
+        return TIMEOUT
+    except Exception:
+        return FAILED
+    return OK if getattr(p, "returncode", None) == 0 else FAILED
