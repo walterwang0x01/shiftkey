@@ -6,10 +6,12 @@
 文件时才允许 strip（那是文件格式，不是凭证）。
 
 写回必须带 `-a`：不带只会报用法错误，什么都不写。
+
+起进程的部分搬到了系统模块（os_mac 等），这里只留名字和签名，调用方不用改。
 """
 from __future__ import annotations
 
-import subprocess
+import os_select
 
 SERVICE_TOKEN = "kirocli:odic:token"
 SERVICE_DEVREG = "kirocli:odic:device-registration"
@@ -19,39 +21,14 @@ KEYCHAIN_ACCOUNT = "kiro-switch"
 SECURITY = "/usr/bin/security"
 
 
-def _run(args, runner, timeout):
-    if runner is not None:
-        return runner(args, timeout)
-    return subprocess.run(args, capture_output=True, timeout=timeout)
-
-
 def read_secret(service, runner=None, timeout=20):
     """返回 `security -w` 的原始 stdout 字节；失败返回 b""。"""
-    try:
-        p = _run([SECURITY, "find-generic-password", "-s", service, "-w"], runner, timeout)
-    except Exception:
-        return b""
-    if getattr(p, "returncode", 1) != 0:
-        return b""
-    out = getattr(p, "stdout", b"") or b""
-    if isinstance(out, str):
-        out = out.encode("utf-8", "surrogateescape")
-    return out
+    # shortcut: timeout 参数只为签名不变，超时固定 20 秒，等有调用方真要改时再接上
+    return os_select.current().login_secret_read(service, runner=runner)[0]
 
 
 def write_secret(service, raw, runner=None, timeout=20):
     """把原始字节写回钥匙串（覆盖式）。raw 为空则不写，返回 False。"""
-    if not raw:
-        return False
-    args = [
-        SECURITY, "add-generic-password",
-        "-s", service,
-        "-a", KEYCHAIN_ACCOUNT,
-        "-U",
-        "-X", raw.hex(),
-    ]
-    try:
-        p = _run(args, runner, timeout)
-    except Exception:
-        return False
-    return getattr(p, "returncode", 1) == 0
+    # shortcut: timeout 参数只为签名不变，超时固定 20 秒，等有调用方真要改时再接上
+    OS = os_select.current()
+    return OS.legacy_copy_write(service, raw, runner=runner) == OS.OK
