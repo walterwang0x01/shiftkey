@@ -16,6 +16,7 @@ from _support import Proc, ROOT
 
 import auto_switch
 import i18n
+import os_mac
 import pool_state
 import process_check
 import settings
@@ -129,7 +130,7 @@ class SplitTests(unittest.TestCase):
     """程序带空格的路径也要认得出：/Applications/Kiro CLI.app/... 这种。"""
 
     def chat(self, line):
-        return process_check._is_chat(*process_check._split(line))
+        return process_check._is_chat(*os_mac._split(line))
 
     def test_path_with_spaces_counts(self):
         self.assertTrue(self.chat("4242 /Applications/Kiro CLI.app/Contents/MacOS/kiro-cli chat"))
@@ -167,9 +168,9 @@ class ProcessGuardTests(unittest.TestCase):
         Leak("test_calls_real_pgrep").run(result)
         self.assertFalse(result.wasSuccessful())
         self.assertEqual(len(result.errors), 1)
-        self.assertIn("真的 /usr/bin/pgrep", result.errors[0][1])
+        self.assertIn(_support._KIND_TEXT["os"], result.errors[0][1])
         # 收尾已清空，不串到别的用例
-        self.assertEqual(_support.FORBIDDEN_PROCESS_CALLS, [])
+        self.assertEqual(_support.FORBIDDEN_OS_CALLS, [])
 
 
 class StaticTests(unittest.TestCase):

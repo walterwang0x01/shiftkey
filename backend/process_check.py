@@ -4,17 +4,13 @@ Kiro Crew 给 App 的后台套了沙箱。带 setuid 的进程表命令在沙箱
 permitted；/usr/bin/pgrep 能跑，看得到 Kiro Crew 起的 kiro-cli acp。所以这里只看
 pgrep：看得见、看不见都如实说，不拿「看不见」当成「终端里有人在用」。
 
-真正起 subprocess 的只有 _run 一个函数；测试一律传 runner，不会走到它。
+起 pgrep 的事在系统模块里（os_mac 的 list_processes）；测试一律传 runner，不会真起进程。
 """
 from __future__ import annotations
 
-import subprocess
-
 import i18n
+import os_select
 
-PGREP = "/usr/bin/pgrep"
-PATTERN = "kiro-cli"
-TIMEOUT = 5.0
 # 终端里的 kiro-cli 聊天（Kiro Crew 自己起的 kiro-cli acp 不算）
 CHAT_NAMES = ("kiro-cli", "kiro-cli-chat")
 
@@ -26,11 +22,11 @@ KIND_FAILED = "failed"
 
 
 class Scan:
-    """一次 pgrep 的结果：看得到时带命令行，看不到时带原因种类和退出码。"""
+    """一次 pgrep 的结果：看得到时带 (进程号, 程序, 参数)，看不到时带原因种类和退出码。"""
 
-    def __init__(self, kind, lines=None, code=None):
+    def __init__(self, kind, procs=None, code=None):
         self.kind = kind
-        self.lines = list(lines or [])
+        self.procs = list(procs or [])
         self.code = code
 
     @property
@@ -39,27 +35,10 @@ class Scan:
         return self.kind == KIND_OK
 
 
-def _run(args, timeout=TIMEOUT):
-    """真正起 pgrep 的唯一一处；测试一律传 runner，不会走到这里。"""
-    return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-
-
 def scan(runner=None):
     """跑一次 pgrep -lf kiro-cli：退出码 0 有、1 一个都没有、别的都算看不到。"""
-    run = runner or _run
-    try:
-        proc = run([PGREP, "-lf", PATTERN], TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return Scan(KIND_TIMEOUT)
-    except Exception:
-        return Scan(KIND_FAILED)
-    code = getattr(proc, "returncode", None)
-    if code == 0:
-        text = getattr(proc, "stdout", "") or ""
-        return Scan(KIND_OK, [line for line in str(text).splitlines() if line.strip()])
-    if code == 1:
-        return Scan(KIND_OK)
-    return Scan(KIND_EXIT_CODE, code=code)
+    status, procs, code = os_select.current().list_processes(runner=runner)
+    return Scan(status, procs, code)
 
 
 def why(result):
@@ -71,33 +50,6 @@ def why(result):
     if result.kind == KIND_FAILED:
         return i18n.t("process_check.failed")
     return ""
-
-
-def _split(line):
-    """pgrep 的一行「PID 命令行」拆成 (程序, 参数列表)。
-
-    程序是行首那一段：一路吃到第一个「空格后面紧跟 / 或 -」的地方为止，路径里
-    可以有别的空格（/Applications/Kiro CLI.app/...）；没有这种空格就吃到行尾。
-    程序后面必是空格或行尾，再往后按空白拆成参数。
-    """
-    text = str(line).strip()
-    start = text.find(" ")
-    if start < 0:
-        return "", []
-    rest = text[start + 1:]
-    end = len(rest)          # 没有空格：整行都是程序
-    for i, char in enumerate(rest):
-        if char != " ":
-            continue
-        if i + 1 < len(rest) and rest[i + 1] in ("/", "-"):
-            # 空格后面紧跟 / 或 -：程序到此为止，后面是参数
-            end = i
-            break
-        if _is_chat_program(rest[:i]):
-            # 前面这一段已经是认得的聊天程序，空格后面是参数
-            end = i
-            break
-    return rest[:end], rest[end:].split()
 
 
 def _is_chat_program(program):
@@ -128,8 +80,7 @@ def chat_running(result):
     """终端里有没有 kiro-cli 聊天：True 有、False 没有、None 看不到。"""
     if not result.seen:
         return None
-    for line in result.lines:
-        name, args = _split(line)
+    for _pid, name, args in result.procs:
         if _is_chat(name, args):
             return True
     return False
@@ -140,8 +91,7 @@ def counts(result):
     if not result.seen:
         return None
     acp = terminal = 0
-    for line in result.lines:
-        name, args = _split(line)
+    for _pid, name, args in result.procs:
         if not _is_chat_program(name):
             continue
         if args and args[0] == "acp":

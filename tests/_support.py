@@ -133,17 +133,9 @@ keychain.SECURITY = os.path.join(PROCESS_TMP_HOME, "no-such-security")
 #    异常，没关系——TestCase.run 的包装会在测试收尾时查到这笔记录，把那个测试记成失败。
 
 
-# c) process_check 的守门：真跑 pgrep 的 _run 换成「记一笔再抛错」。scan() 会吞掉
-#    这个异常（当成看不到），所以照 keychain 的办法由 TestCase.run 收尾时查记录。
-#    没传 runner 就调 scan() 的测试，会被记成那个测试的失败，不会真去跑 pgrep。
-def _guarded_process_run(args, timeout):
-    summary = " ".join(str(a) for a in args)
-    FORBIDDEN_PROCESS_CALLS.append(summary)
-    _record("process", summary)
-    raise AssertionError("测试里调到了真的 /usr/bin/pgrep：" + summary)
-
-
-process_check._run = _guarded_process_run
+# c) 真的起 pgrep 由系统模块守门管（process_check 现在只是转给 os_mac）：没传 runner
+#    就记一笔 `os_mac: pgrep` 再抛错。scan() 会把这个异常当成看不到，所以照 keychain
+#    的办法由 TestCase.run 收尾时查记录。
 
 
 # d) 系统模块（os_mac、以后的 os_linux / os_windows）的守门：会起进程的 _run、_spawn
