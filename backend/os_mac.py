@@ -117,3 +117,36 @@ def backup_key_write(key_hex, runner=None, env=None, home=None):
     if code == 45:                      # 已经有了
         return EXISTS, 45
     return UNAVAILABLE, code
+
+
+# 钥匙串里旧副本的账户标签，沿用旧值 kiro-switch（改了标签，写回时会多出一条同服务名的记录）
+LEGACY_ACCOUNT = "kiro-switch"
+
+
+def login_secret_read(service, kv_rows=None, runner=None):
+    """读一条登录令牌的原始字节：(raw bytes, 状态)。不 strip；kv_rows 用不上。"""
+    try:
+        p = _run([SECURITY, "find-generic-password", "-s", service, "-w"], runner, 20)
+    except Exception:
+        return b"", UNAVAILABLE
+    code = getattr(p, "returncode", None)
+    if code == 0:
+        out = getattr(p, "stdout", b"") or b""
+        if isinstance(out, str):
+            out = out.encode("utf-8", "surrogateescape")
+        return out, OK
+    if code == 44:
+        return b"", NOT_FOUND
+    return b"", UNAVAILABLE
+
+
+def legacy_copy_write(service, raw, runner=None):
+    """把原始字节写回钥匙串里的旧副本：OK 或 FAILED。raw 为空不写。"""
+    if not raw:
+        return FAILED
+    try:
+        p = _run([SECURITY, "add-generic-password", "-s", service,
+                  "-a", LEGACY_ACCOUNT, "-U", "-X", raw.hex()], runner, 20)
+    except Exception:
+        return FAILED
+    return OK if getattr(p, "returncode", None) == 0 else FAILED

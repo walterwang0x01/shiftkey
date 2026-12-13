@@ -127,35 +127,9 @@ for _name in ("KIROCREW_GATEWAY_ORIGIN", "KIROCREW_GATEWAY_ORIGIN_PROOF"):
 keychain.SECURITY = os.path.join(PROCESS_TMP_HOME, "no-such-security")
 
 
-def _summarize_security_args(args):
-    """守门记录只留子命令和 -s 服务名：-w / -X 后面的钥匙值不落进日志。"""
-    parts = []
-    i = 0
-    while i < len(args):
-        if args[i] in ("-w", "-X"):
-            i += 2
-            continue
-        parts.append(args[i])
-        i += 1
-    return " ".join(parts)
-
-
-# b) _run 换成守门版：runner 为 None = 代码想跑真的 security，记一笔再抛错。
-#    keychain.read_secret / write_secret 会吞掉这个异常，没关系——下面的
-#    TestCase.run 包装会在测试收尾时查到这笔记录，把那个测试记成失败。
-_real_keychain_run = keychain._run
-
-
-def _guarded_keychain_run(args, runner, timeout):
-    if runner is None:
-        summary = _summarize_security_args(args)
-        FORBIDDEN_SECURITY_CALLS.append(summary)
-        _record("security", summary)
-        raise AssertionError("测试里调到了真的 /usr/bin/security：" + summary)
-    return _real_keychain_run(args, runner, timeout)
-
-
-keychain._run = _guarded_keychain_run
+# b) 真的起 security 由下面的系统模块守门管（keychain 现在只是转给 os_mac）：没传
+#    runner 就记一笔 `os_mac: security` 再抛错。read_secret / write_secret 会吞掉这个
+#    异常，没关系——TestCase.run 的包装会在测试收尾时查到这笔记录，把那个测试记成失败。
 
 
 # c) process_check 的守门：真跑 pgrep 的 _run 换成「记一笔再抛错」。scan() 会吞掉

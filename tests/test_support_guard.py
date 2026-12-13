@@ -67,8 +67,8 @@ class GuardTests(unittest.TestCase):
         output = run.stdout + run.stderr
         self.assertEqual(run.returncode, 1, output)
         self.assertIn("FAILED", output)
-        self.assertIn("真的 /usr/bin/security", output)
-        self.assertIn("find-generic-password", output)
+        self.assertIn(_support._KIND_TEXT["os"], output)
+        self.assertIn("os_mac: security", output)
 
 
 LATE_AFTER_RUN_SCRIPT = """
@@ -131,12 +131,12 @@ class LateRecordTests(unittest.TestCase):
         Late("test_starts_a_thread_that_records_after_it_returns").run(first)
         self.assertFalse(first.wasSuccessful())
         self.assertEqual(len(first.errors), 1)
-        self.assertIn("真的 /usr/bin/security", first.errors[0][1])
+        self.assertIn(_support._KIND_TEXT["os"], first.errors[0][1])
         # 下一笔不受影响：那一笔记在起它的测试头上，已经随它结束了
         second = unittest.TestResult()
         Next("test_unaffected").run(second)
         self.assertTrue(second.wasSuccessful())
-        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
+        self.assertEqual(_support.FORBIDDEN_OS_CALLS, [])
 
     def test_a_record_after_its_test_ends_fails_the_next_one(self):
         import keychain
@@ -168,7 +168,7 @@ class LateRecordTests(unittest.TestCase):
         self.assertIn("结束以后才记到", second.errors[0][1])
         self.assertIn("test_starts_a_thread_that_waits_for_the_next_test",
                       second.errors[0][1])
-        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
+        self.assertEqual(_support.FORBIDDEN_OS_CALLS, [])
 
     def test_a_thread_started_inside_a_thread_belongs_to_the_outer_test(self):
         import keychain
@@ -205,7 +205,7 @@ class LateRecordTests(unittest.TestCase):
         self.assertFalse(second.wasSuccessful())
         self.assertIn("结束以后才记到", second.errors[0][1])
         self.assertIn("test_starts_an_outer_thread", second.errors[0][1])
-        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
+        self.assertEqual(_support.FORBIDDEN_OS_CALLS, [])
 
 
 class DataPathGuardTests(_support.TempCase):
@@ -238,10 +238,8 @@ class DataPathGuardTests(_support.TempCase):
         # AssertionError 返回空串），调用记录兜底。
         import keychain
         self.assertEqual(keychain.read_secret(keychain.SERVICE_TOKEN), b"")
-        self.assertEqual(
-            _support.FORBIDDEN_SECURITY_CALLS,
-            [f"{keychain.SECURITY} find-generic-password -s {keychain.SERVICE_TOKEN}"])
-        _support.FORBIDDEN_SECURITY_CALLS.clear()   # 故意触发的这条不让 TestCase.run 再报
+        self.assertEqual(_support.FORBIDDEN_OS_CALLS, ["os_mac: security"])
+        _support.FORBIDDEN_OS_CALLS.clear()   # 故意触发的这条不让 TestCase.run 再报
 
 
 class ProcessGuardTests(unittest.TestCase):
@@ -298,10 +296,10 @@ class ProcessGuardTests(unittest.TestCase):
         Swallower("test_calls_real_security").run(result)
         self.assertFalse(result.wasSuccessful())
         self.assertEqual(len(result.errors), 1)
-        self.assertIn("真的 /usr/bin/security", result.errors[0][1])
-        self.assertIn("find-generic-password", result.errors[0][1])
+        self.assertIn(_support._KIND_TEXT["os"], result.errors[0][1])
+        self.assertIn("os_mac: security", result.errors[0][1])
         # 收尾已清空，不串到别的用例
-        self.assertEqual(_support.FORBIDDEN_SECURITY_CALLS, [])
+        self.assertEqual(_support.FORBIDDEN_OS_CALLS, [])
         self.assertEqual(_support.FORBIDDEN_NOTIFY_CALLS, [])
 
     def test_every_test_module_imports_support(self):
