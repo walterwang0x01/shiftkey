@@ -238,3 +238,65 @@ def notify_send(title, text, runner=None, env=None, which=None):
     except Exception:
         return FAILED
     return OK if getattr(p, "returncode", None) == 0 else FAILED
+
+
+OSASCRIPT = "/usr/bin/osascript"
+
+# 新开一个无痕窗口打开网址，返回窗口号。开出来的不是无痕窗口就关掉并报错。
+OPEN_SCRIPT = """\
+on run argv
+    set theUrl to item 1 of argv
+    tell application "Google Chrome"
+        set w to make new window with properties {mode:"incognito"}
+        if mode of w is not "incognito" then
+            close w
+            error "shiftkey: not incognito"
+        end if
+        set URL of active tab of w to theUrl
+        activate
+        return id of w
+    end tell
+end run
+"""
+
+# 只关我们开的那个无痕窗口；Chrome 没开着就什么都不做（不会为了关窗口把它启动起来）
+CLOSE_SCRIPT = """\
+on run argv
+    set wid to (item 1 of argv) as integer
+    if application "Google Chrome" is running then
+        tell application "Google Chrome"
+            repeat with w in (every window whose id is wid)
+                if mode of w is "incognito" then close w
+            end repeat
+        end tell
+    end if
+end run
+"""
+
+
+def open_private_window(url, runner=None, env=None, which=None, isfile=None):
+    """开一个无痕窗口打开网址：(状态, 窗口号)。窗口号拿不到时是空串。"""
+    try:
+        p = _run([OSASCRIPT, "-e", OPEN_SCRIPT, url], runner, 90)
+    except subprocess.TimeoutExpired:
+        return TIMEOUT, ""
+    except Exception:
+        return FAILED, ""
+    if getattr(p, "returncode", None) != 0:
+        return FAILED, ""
+    out = getattr(p, "stdout", "") or ""
+    if isinstance(out, (bytes, bytearray)):
+        out = bytes(out).decode("utf-8", "ignore")
+    text = str(out).strip()
+    return OK, text if text.isdigit() else ""
+
+
+def close_private_window(handle, runner=None):
+    """关掉开出来的无痕窗口：OK 或 FAILED。handle 不是纯数字就不起进程。"""
+    if not str(handle).isdigit():
+        return FAILED
+    try:
+        p = _run([OSASCRIPT, "-e", CLOSE_SCRIPT, handle], runner, 15)
+    except Exception:
+        return FAILED
+    return OK if getattr(p, "returncode", None) == 0 else FAILED

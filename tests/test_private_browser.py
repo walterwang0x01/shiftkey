@@ -10,6 +10,7 @@ from unittest import mock
 import _support  # noqa: F401  先把 backend 放进 sys.path，再导入 backend 模块
 
 import login_settings
+import os_mac
 import private_browser
 
 from _support import ServerCase
@@ -101,8 +102,8 @@ class OpenPrivateTests(unittest.TestCase):
         self.assertTrue(ok, msg)
         self.assertEqual(window, 1234567)
         self.assertIn("无痕窗口", msg)
-        self.assertEqual(self.calls, [["/usr/bin/osascript", "-e", private_browser.OPEN_SCRIPT, DEVICE_URL]])
-        self.assertIn('make new window with properties {mode:"incognito"}', private_browser.OPEN_SCRIPT)
+        self.assertEqual(self.calls, [["/usr/bin/osascript", "-e", os_mac.OPEN_SCRIPT, DEVICE_URL]])
+        self.assertIn('make new window with properties {mode:"incognito"}', os_mac.OPEN_SCRIPT)
 
     def test_url_is_an_argument_never_part_of_the_script(self):
         self.open(url=DEVICE_URL + "&x=%22%20end%20tell")
@@ -111,7 +112,7 @@ class OpenPrivateTests(unittest.TestCase):
         self.assertEqual(self.calls[0][3], DEVICE_URL + "&x=%22%20end%20tell")
 
     def test_a_window_that_is_not_incognito_is_closed_by_the_script(self):
-        script = private_browser.OPEN_SCRIPT
+        script = os_mac.OPEN_SCRIPT
         self.assertLess(script.index('if mode of w is not "incognito"'), script.index("set URL of"),
                         "不是无痕窗口时，要在打开网址之前就关掉")
         self.reply = _support.Proc(1, "", "execution error: shiftkey: not incognito (-2700)")
@@ -168,13 +169,13 @@ class ClosePrivateTests(unittest.TestCase):
 
     def test_closes_only_that_incognito_window(self):
         self.assertTrue(private_browser.close_private(1234567, runner=self.runner))
-        self.assertEqual(self.calls, [["/usr/bin/osascript", "-e", private_browser.CLOSE_SCRIPT, "1234567"]])
-        script = private_browser.CLOSE_SCRIPT
+        self.assertEqual(self.calls, [["/usr/bin/osascript", "-e", os_mac.CLOSE_SCRIPT, "1234567"]])
+        script = os_mac.CLOSE_SCRIPT
         self.assertIn("every window whose id is wid", script)
         self.assertIn('if mode of w is "incognito" then close w', script, "只关无痕窗口")
 
     def test_never_starts_chrome_just_to_close_a_window(self):
-        script = private_browser.CLOSE_SCRIPT
+        script = os_mac.CLOSE_SCRIPT
         self.assertLess(script.index('if application "Google Chrome" is running'),
                         script.index('tell application "Google Chrome"'))
 
