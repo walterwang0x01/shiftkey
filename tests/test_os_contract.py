@@ -64,7 +64,7 @@ PRIVATE = {
 HELPERS = {"_run": ["args", "runner", "timeout"], "_spawn": ["args", "runner"]}
 NEEDS_SPAWN = {"os_mac": False, "os_linux": True, "os_windows": True}
 # 提交进 main 的版本只允许 os_mac 缺 PHASE_B（B1b 做完就改成 ALL）。
-REQUIRED = {"os_mac": PHASE_A, "os_linux": ALL, "os_windows": ALL}
+REQUIRED = {"os_mac": ALL, "os_linux": ALL, "os_windows": ALL}
 
 CJK = re.compile("[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
 BANNED_TOP = {"fcntl", "msvcrt", "termios", "pty", "winreg", "ctypes", "secretstorage",
