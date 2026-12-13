@@ -465,4 +465,7 @@ ZH = {
     "server.import_already_hint": "；同名的要换新的，先删掉这台那份过期的",
     "server.import_invalid": "，{count} 个名字不合规，没导入：",
     "server.import_not_written": "，{count} 个没写进去，已经删掉写了一半的文件：",
+    # ---- 切换：库不在、写完核对不上 ----
+    "account_store.db_missing": "找不到 kiro-cli 的登录数据库，或者里面还没有登录表。请先在这台电脑上运行一次 kiro-cli，再来切换。",
+    "account_store.switch_not_applied": "备份「{name}」没有写进 kiro-cli 的数据库（写完核对，登录和备份不一样），没有切换。",
 }

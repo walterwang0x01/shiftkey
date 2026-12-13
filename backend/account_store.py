@@ -29,6 +29,7 @@ import backup_crypto   # use_account 里的钥匙状态判断还要用
 import backup_files
 import i18n
 import keychain
+import kiro_db
 import notes
 import kiro_api
 import regions
@@ -45,8 +46,9 @@ STATE_KEYS = [
 # 账号名白名单：挡命令注入和路径穿越；"." 和 ".." 会指到别处，单独挡掉。
 # 点开头的内部临时名（.relogin-…）不受影响。
 NAME_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,40}$")
-_HEX_RE = re.compile(r"^[0-9a-fA-F]*$")
-_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,120}$")
+# 这两个正则和转义搬进了 kiro_db.py，这里留着原来的名字（文件里别处还在用）。
+_HEX_RE = kiro_db.HEX_RE
+_KEY_RE = kiro_db.KEY_RE
 _UIN_RE = re.compile(r"arn:aws:[a-z-]+:[a-z0-9-]+:(\d{12}):")
 _ARN_REGION_RE = re.compile(r"^arn:aws:codewhisperer:([a-z0-9-]+):\d{12}:profile/[A-Za-z0-9]+$")
 
@@ -143,8 +145,7 @@ def parse_whoami(text):
     return out
 
 
-def _sql_quote(text):
-    return text.replace("'", "''")
+_sql_quote = kiro_db.sql_quote
 
 
 def _replace_file(path, text):
@@ -199,17 +200,19 @@ class AccountStore:
         except Exception:
             return ""
 
+    def _sqlite_ok(self, script, db_path=None):
+        """整段脚本一次执行，返回 (ok, out)：写库没写成这次看得见，不用再猜。"""
+        return kiro_db.run(script, db_path or self.db_path, runner=self.sql_runner,
+                           sqlite_bin=self.sqlite_bin, timeout=self.timeout)
+
     def _sqlite(self, script, db_path=None):
         """整段脚本一次执行，调用方自己写 BEGIN/COMMIT。失败返回空串。
 
         db_path 不给就是真实的 kiro-cli 数据库；add 模式读单独 HOME 里的那份。
+        要分得出「没有结果」和「失败了」的调用方用 _sqlite_ok。
         """
-        try:
-            p = self._run([self.sqlite_bin, "-bail", db_path or self.db_path],
-                          inp=script, runner=self.sql_runner)
-        except Exception:
-            return ""
-        return p.stdout or ""
+        _ok, out = self._sqlite_ok(script, db_path)
+        return out
 
     # ---------- 路径 ----------
     def acct_dir(self, name):
@@ -647,23 +650,7 @@ class AccountStore:
 
     def _db_rows(self, db_path=None):
         """读 auth_kv 全部行和 state 里的身份键，返回 ([(key, hex)], [(key, hex)])。"""
-        kv = []
-        for line in self._sqlite("SELECT key, hex(value) FROM auth_kv;", db_path).splitlines():
-            if "|" not in line:
-                continue
-            k, v = line.split("|", 1)
-            if _KEY_RE.match(k) and _HEX_RE.match(v or ""):
-                kv.append((k, v))
-        st = []
-        script = ("SELECT key, hex(value) FROM state WHERE key IN ("
-                  + ",".join(f"'{_sql_quote(k)}'" for k in STATE_KEYS) + ");")
-        for line in self._sqlite(script, db_path).splitlines():
-            if "|" not in line:
-                continue
-            k, v = line.split("|", 1)
-            if _KEY_RE.match(k) and _HEX_RE.match(v or ""):
-                st.append((k, v))
-        return kv, st
+        return kiro_db.read_login_rows(self._sqlite, STATE_KEYS, db_path)
 
     def _write_rows(self, d, kv, st):
         """auth_kv.tsv 走加密读写；state.tsv 已确认无令牌，保持明文。
@@ -835,10 +822,7 @@ class AccountStore:
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
-    def _restore_auth_kv(self, d):
-        text, state = self._read_backup_file(d, "auth_kv.tsv")
-        if text is None or state:
-            return False     # 解不开：不写数据库，调用方在上面已经报错了
+    def _restore_auth_kv(self, d, text):
         lines = text.splitlines()
         stmts = ["BEGIN IMMEDIATE;", "DELETE FROM auth_kv;"]
         for line in lines:
@@ -852,7 +836,7 @@ class AccountStore:
                 f"INSERT INTO auth_kv(key,value) VALUES('{_sql_quote(k)}', CAST(x'{v}' AS TEXT));"
             )
         stmts.append("COMMIT;")
-        self._sqlite("\n".join(stmts))
+        return self._sqlite_ok("\n".join(stmts))[0]
 
     def _restore_state(self, d):
         lines = self._read_text(os.path.join(d, "state.tsv")).splitlines()
@@ -875,7 +859,15 @@ class AccountStore:
                 f"ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
             )
         stmts.append("COMMIT;")
-        self._sqlite("\n".join(stmts))
+        return self._sqlite_ok("\n".join(stmts))[0]
+
+    def _restore_and_verify(self, d, kv_text):
+        """把备份写进库、再读回来核对，返回写进去了没有（脚本和筛选都不许变）。"""
+        ok_kv = self._restore_auth_kv(d, kv_text)
+        ok_state = self._restore_state(d)
+        state_text = self._read_text(os.path.join(d, "state.tsv"))
+        return bool(ok_kv and ok_state
+                    and kiro_db.wrote_backup(kv_text, state_text, STATE_KEYS, self._db_rows()))
 
     def use_account(self, name):
         """把备份整套写回。返回 (ok, msg)。"""
@@ -886,6 +878,10 @@ class AccountStore:
         if not profile["arn"]:
             return False, (i18n.t("account_store.no_region_use_1", name=name)
                            + i18n.t("account_store.no_region_use_2"))
+
+        # 库不在了、或者里面还没有登录表：写钥匙串之前就停下（原来会悄悄返回已切换）
+        if not kiro_db.login_table_ready(self._sqlite_ok, self.db_path):
+            return False, i18n.t("account_store.db_missing")
 
         token = self.read_token_bytes(name)
         if token is None:
@@ -904,8 +900,12 @@ class AccountStore:
         if devreg:
             keychain.write_secret(keychain.SERVICE_DEVREG, devreg, self.keychain_runner)
 
-        self._restore_auth_kv(d)
-        self._restore_state(d)
+        # 备份的登录表解不开时不能往下写：否则会先把库里的行删光再「核对成功」
+        kv_text, kv_state = self._read_backup_file(d, "auth_kv.tsv")
+        if kv_text is None or kv_state:
+            return False, i18n.t("account_store.switch_not_applied", name=name)
+        if not self._restore_and_verify(d, kv_text):
+            return False, i18n.t("account_store.switch_not_applied", name=name)
 
         info = parse_whoami(self._read_text(os.path.join(d, "whoami.json")))
         try:
