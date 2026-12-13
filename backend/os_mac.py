@@ -300,3 +300,26 @@ def close_private_window(handle, runner=None):
     except Exception:
         return FAILED
     return OK if getattr(p, "returncode", None) == 0 else FAILED
+
+
+def profile_select_mode():
+    """选区域用哪种办法：Mac 在伪终端里接受 kiro-cli 的默认项。"""
+    return PICK_PTY
+
+
+def replace_file(src, dst, sleep=None):
+    """把 src 换到 dst：只试一次，失败直接抛（Mac 上没人占着文件，重试没用）。"""
+    os.replace(src, dst)
+
+
+def chmod_private(path, mode):
+    """把权限改成 mode；改不了就算了，永不抛。"""
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def mode_check_applies():
+    """诊断里「检查文件权限位」这件事在这个系统上有没有意义。"""
+    return True

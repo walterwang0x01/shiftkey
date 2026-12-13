@@ -12,6 +12,7 @@ from unittest import mock
 import _support  # noqa: F401  把 backend 加进 sys.path，并装好守门
 
 import account_store
+import i18n
 import login_flow
 import os_mac
 import os_select
@@ -98,6 +99,39 @@ class LoginEnvTests(FlowCase):
 
         self.assertEqual(self.spawn_envs[0], marker)
         self.assertEqual(self.cli_calls[-1][1], marker, "单独 HOME 里的 whoami 也要这个 env")
+
+
+class RegionPickTests(FlowCase):
+    """选区域：Mac 在伪终端里接受默认项；别的系统不调 picker，走已有的失败路径。"""
+
+    def start(self):
+        ok, msg, session = self.flow.start(mode="add", region="us-east-1", start_url=START_URL)
+        self.assertTrue(ok, msg)
+        return self.flow._sessions[session["id"]]      # 里面那份才带 _proc
+
+    def test_the_mac_accepts_the_default_in_a_pty(self):
+        session = self.start()
+        self.picker.result = (False, "no tty", None)      # 不真去写那个库，只看有没有被叫
+
+        self.flow._pick_default_region(session)
+
+        self.assertEqual(len(self.picker.calls), 1)
+
+    def test_a_state_write_system_never_calls_the_picker(self):
+        session = self.start()
+        self.picker.result = (False, "no tty", None)      # 万一被叫到也不去写那个库
+        fake = mock.Mock()
+        fake.PICK_PTY = "pty"
+        fake.profile_select_mode.return_value = "state_write"
+        fake.staged_env = os_mac.staged_env
+
+        with mock.patch.object(login_flow.os_select, "current", return_value=fake):
+            self.flow._pick_default_region(session)
+
+        self.assertEqual(self.picker.calls, [])
+        self.assertEqual(session["status"], "failed")
+        self.assertTrue(session["message"].startswith(
+            i18n.t("login_flow.region_pick_failed", msg=i18n.t("login_flow.cli_did_not_pick"))))
 
 
 if __name__ == "__main__":

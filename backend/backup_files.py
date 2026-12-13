@@ -12,6 +12,7 @@ import os
 import tempfile
 
 import backup_crypto
+import os_select
 
 # 这三个文件里是登录令牌或等价的登录材料，落盘时加密；
 # state.tsv（STATE_KEYS 已确认无令牌）和 whoami.json 不含令牌，保持明文。
@@ -98,8 +99,9 @@ def _write_backup_file(store, d, filename, text):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(raw)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        OS = os_select.current()
+        OS.chmod_private(tmp, 0o600)
+        OS.replace_file(tmp, path)
     except OSError:
         try:
             os.unlink(tmp)
@@ -190,13 +192,14 @@ def migrate_backups_to_encrypted(store):
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as f:
                     f.write(blob)
-                os.chmod(tmp, 0o600)
+                OS = os_select.current()
+                OS.chmod_private(tmp, 0o600)
                 with open(tmp, "rb") as f:
                     check = f.read()
                 decrypted = backup_crypto.decrypt(check, filename, key)
                 if decrypted != raw:
                     raise backup_crypto.DecryptError("verify")
-                os.replace(tmp, path)
+                OS.replace_file(tmp, path)
                 out.append((name, filename, True, ""))
             except Exception:
                 try:

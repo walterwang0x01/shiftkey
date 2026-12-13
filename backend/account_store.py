@@ -151,12 +151,13 @@ _sql_quote = kiro_db.sql_quote
 
 def _replace_file(path, text):
     """整个文件换成 text：先写临时文件再改名，写到一半断了也不会留下半个文件。权限 0600。"""
+    OS = os_select.current()
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".kf-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        OS.chmod_private(tmp, 0o600)
+        OS.replace_file(tmp, path)
     except OSError:
         try:
             os.unlink(tmp)
@@ -168,7 +169,7 @@ def _replace_file(path, text):
 def ensure_private_dir(path):
     """建好目录并确保只有自己能进：已经存在的目录也会改成 0700。"""
     os.makedirs(path, mode=0o700, exist_ok=True)
-    os.chmod(path, 0o700)
+    os_select.current().chmod_private(path, 0o700)
 
 
 class AccountStore:
@@ -583,10 +584,7 @@ class AccountStore:
 
         d = self.acct_dir(name)
         os.makedirs(d, exist_ok=True)
-        try:
-            os.chmod(d, 0o700)
-        except Exception:
-            pass
+        os_select.current().chmod_private(d, 0o700)
 
         # 钥匙拿不到、目标文件又是加密的时候，写下去会把密文换成明文（备份就
         # 再也解不开了）：先探一下，绝不把已有的加密备份降级成明文
@@ -765,10 +763,7 @@ class AccountStore:
 
         d = self.acct_dir(name)
         os.makedirs(d, exist_ok=True)
-        try:
-            os.chmod(d, 0o700)
-        except Exception:
-            pass
+        os_select.current().chmod_private(d, 0o700)
         self._write_hex(d, "token.hex", bytes.fromhex(token))
         self._write_hex(d, "devreg.hex",
                         bytes.fromhex(values.get(keychain.SERVICE_DEVREG, "")))
