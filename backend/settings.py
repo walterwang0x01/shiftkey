@@ -34,7 +34,8 @@ def _path(root=None):
 
 def defaults():
     """返回所有设置项的默认值。"""
-    return {"auto_switch": False, "threshold": 95, "order": [], "skip": [],
+    return {"auto_switch": False, "threshold": 95, "manual_switch_gate": False,
+            "order": [], "skip": [],
             "full_use": [], "pick": "order",
             "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh",
@@ -80,6 +81,7 @@ def _is_feishu(value):
 _VALIDATORS = {
     "auto_switch": _is_bool,
     "threshold": _is_threshold,
+    "manual_switch_gate": _is_bool,
     "order": _is_key_list,
     "skip": _is_key_list,
     "full_use": _is_key_list,
@@ -127,6 +129,7 @@ def validate(updates):
     import i18n
     rules = (
         ("threshold", _is_threshold, i18n.t("settings.threshold_range")),
+        ("manual_switch_gate", _is_bool, i18n.t("settings.manual_switch_gate_rule")),
         ("order", _is_key_list, i18n.t("settings.order_rule")),
         ("skip", _is_key_list, i18n.t("settings.skip_rule")),
         ("full_use", _is_key_list, i18n.t("settings.full_use_rule")),

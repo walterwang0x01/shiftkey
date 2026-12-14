@@ -5,10 +5,28 @@
 from __future__ import annotations
 
 import account_store
+import auto_switch
 import i18n
 import profile_picker
 import regions
 import switch_check
+
+
+def gate_msg(read_current, cfg):
+    """手动切换的门禁：读一次现在这格的用量，低于切换线就返回挡下的说明。
+
+    read_current 是 pool_credits 里那个读当前格额度的函数（server 传进来）；读数
+    解析复用 auto_switch 的 _percentage / _fmt_pct。读不到用量（或读数里没有百分比）
+    不拦，返回空串。开关关着时调用方根本不该调这里。
+    """
+    ok, _why, reading = read_current()
+    pct = auto_switch._percentage(reading) if ok else None
+    if pct is None:
+        return ""
+    line = cfg["threshold"]
+    if pct >= line:
+        return ""
+    return i18n.t("route.manual_switch_gate", pct=auto_switch._fmt_pct(pct), line=line)
 
 
 def login_taken(store, name):

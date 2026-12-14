@@ -8,6 +8,7 @@ import _support  # noqa: F401
 from _support import ServerCase
 
 import server
+import settings
 
 
 IDLE = {"busy": False, "reason": "", "sessions": []}
@@ -68,6 +69,66 @@ class UseTests(ServerCase):
         self.patch_running(IDLE)
         status, body = self.post("/api/use", {"name": "../x"})
         self.assertEqual(status, 400)
+
+
+class ManualGateTests(ServerCase):
+    """manual_switch_gate：开着且现在这号低于切换线才拦；关着、读不到、已到线都不拦。"""
+
+    def setUp(self):
+        super().setUp()
+        self.store.save_account("acct")
+        self.patch_running(IDLE)
+
+    def patch_running(self, value):
+        patcher = mock.patch.object(server, "RUNNING_CHECK", return_value=value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def gate_on(self):
+        settings.save({"manual_switch_gate": True})
+
+    def patch_reading(self, result):
+        patcher = mock.patch.object(self.pool, "read_current", return_value=result)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_gate_off_does_not_read_or_block(self):
+        # 默认关着：一步都不多走，连用量都不读
+        self.patch_reading(AssertionError("关着时不该读用量"))
+        status, body = self.post("/api/use", {"name": "acct"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+
+    def test_gate_on_below_threshold_is_blocked_with_text(self):
+        self.gate_on()
+        self.patch_reading((True, "", {"percentage": 40.5}))
+        spy = mock.patch.object(self.store, "use_account", wraps=self.store.use_account)
+        spy.start()
+        self.addCleanup(spy.stop)
+        status, body = self.post("/api/use", {"name": "acct"})
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"], body)
+        self.assertIn("40.5", body["msg"])
+        self.assertIn("95", body["msg"])
+        self.assertEqual(body["notice"], "")
+        self.store.use_account.assert_not_called()
+
+    def test_gate_on_unreadable_reading_does_not_block(self):
+        self.gate_on()
+        for result in ((False, "读不到额度", None), (True, "", {"percentage": None}),
+                       (True, "", None)):
+            with self.subTest(result=result):
+                self.patch_reading(result)
+                status, body = self.post("/api/use", {"name": "acct"})
+                self.assertEqual(status, 200)
+                self.assertTrue(body["ok"], body)
+
+    def test_gate_on_at_threshold_lets_it_switch(self):
+        self.gate_on()
+        self.patch_reading((True, "", {"percentage": 95}))
+        status, body = self.post("/api/use", {"name": "acct"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
 
 
 class RunningEndpointTests(ServerCase):

@@ -16,7 +16,7 @@ import { PickMode } from "./pick.mjs";
 import { OrderList } from "./order-list.mjs";
 import { NoteModal } from "./note.mjs";
 import { CurveModal } from "./curve.mjs";
-import { ToolBar, PinPanel, pinnedOf } from "./tools.mjs";
+import { ToolBar, PinPanel, pinnedOf } from "./tools.mjs"; import { ManualSwitchGate } from "./manual-gate.mjs";
 
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
@@ -371,7 +371,7 @@ function Page() {
             h(Btn, { solid: !(poolView && poolView.enabled), disabled: !poolView,
               onClick: toggleAuto, "data-testid": "auto-switch-toggle" },
               poolView && poolView.enabled ? t("p047") : t("p048")))),
-        h("div", { className: "kf-fine" }, autoRuleText()),
+        h("div", { className: "kf-fine" }, autoRuleText()), h(ManualSwitchGate, { cfg, save: saveSettings }),
         h("div", { className: "kf-fine" }, t("p049")),
         h("div", { className: "kf-fine" }, t("auto_switch.force_risk")),
         h(PickMode, { pick: (cfg && cfg.pick) || "order",

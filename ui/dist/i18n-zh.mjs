@@ -399,4 +399,8 @@ export const ZH = {
   "curve.note": "从 ShiftKey 开始记录那天起才有数。这是 ShiftKey 看到的读数，不是账单。空着的日子是那天没读到。",
   "curve.empty": "这段时间还没有记录",
   "import.hint": "已经有的号不会再导一遍。同名但不是同一个号的，会改个名字导入。",
+  // 手动切换的门禁：低于切换线时，手动切换也会被挡住
+  "manual_gate.label": "低于切换线时不手动切",
+  "manual_gate.note": "勾上后，现在这个号的用量低于切换线时，手动切换也会被挡住。",
+  "manual_gate.saved": "已保存",
 };
