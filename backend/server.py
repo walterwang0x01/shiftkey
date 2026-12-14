@@ -157,6 +157,7 @@ def settings_view():
             "pick": cfg.get("pick", "order"),
             "update_check": cfg["update_check"],
             "language": cfg["language"], "ui_lang": cfg["ui_lang"],
+            "pinned_tools": list(cfg["pinned_tools"]),
             "feishu": {"set": bool(webhook),
                        "tail": webhook[-4:] if webhook else "",
                        "signed": bool(feishu.get("secret"))}}

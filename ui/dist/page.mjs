@@ -16,6 +16,7 @@ import { PickMode } from "./pick.mjs";
 import { OrderList } from "./order-list.mjs";
 import { NoteModal } from "./note.mjs";
 import { CurveModal } from "./curve.mjs";
+import { ToolBar, PinPanel, pinnedOf } from "./tools.mjs";
 
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
@@ -37,6 +38,7 @@ function Page() {
   const [toast, setToast] = useState(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);   // 按钮行「更多」：只管折叠显示，不碰后端
   const [filter, setFilter] = useState("all");
   const [working, setWorking] = useState(false);   // 一次切换正在进行：只有这时按钮才变灰
@@ -251,6 +253,30 @@ function Page() {
   const feishuSet = !!(cfg && cfg.feishu && cfg.feishu.set);
   const toggleUpdateCheck = () => saveSettings(
     { update_check: !((cfg && cfg.update_check) || false) }, t("p017"));
+  const pinned = pinnedOf(cfg);
+  const toggleMore = () => {   // 收起「更多」时，只带着收起里面那些工具的面板
+    if (moreOpen) {
+      if (!pinned.includes("auto")) setAutoOpen(false);
+      if (!pinned.includes("alerts")) setAlertsOpen(false);
+      setPinOpen(false);
+    }
+    setMoreOpen(!moreOpen);
+  };
+  const toolButtons = {
+    save: h(Btn, { key: "save", onClick: () => act("/save", {}) }, t("p039")),
+    import: h(Btn, { key: "import", quiet: true, onClick: () => setModal({ type: "import" }) }, t("p041")),
+    export: h(Btn, { key: "export", quiet: true, onClick: () => setModal({ type: "export" }) }, t("p042")),
+    regions: h(Btn, { key: "regions", quiet: true, disabled: !data.current_email, onClick: openRegions }, t("p040")),
+    "usage-export": h(Btn, { key: "usage-export", quiet: true, onClick: () => setModal({ type: "usage-export" }),
+      "data-testid": "usage-export-open" }, t("usage_export.open")),
+    diagnose: h(Btn, { key: "diagnose", quiet: true, onClick: () => setModal({ type: "diagnose" }),
+      "data-testid": "diagnose-open" }, t("p043")),
+    auto: h(Btn, { key: "auto", quiet: true, onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-toggle",
+      "aria-expanded": autoOpen }, t("xp05", { state: poolView && poolView.enabled ? t("xp14") : t("xp15") })
+      + (autoOpen ? t("xp16") : t("xp17"))),
+    alerts: h(Btn, { key: "alerts", quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
+      "aria-expanded": alertsOpen }, t("xp06") + (alertsOpen ? t("xp16") : t("xp17"))),
+  };
   const hasUpdate = !!(updateInfo && updateInfo.newer && updateInfo.latest);
   const updateCommands = hasUpdate
     ? ["kirocrew app disable shiftkey",
@@ -330,22 +356,10 @@ function Page() {
       h(AccountTable, { accounts, listed, slots, busy: switching, onSwitch: requestSwitch,
         menu, setMenu, onAction, filter, setFilter,
         poolView, today, poolBusy, onRefresh: refreshPool }),
-      h("div", { className: "kf-toolbar", "data-testid": "tools" },
-        h(Btn, { onClick: () => act("/save", {}) }, t("p039")),
-        h(Btn, { quiet: true, onClick: () => setModal({ type: "import" }) }, t("p041")),
-        h(Btn, { quiet: true, onClick: () => setModal({ type: "export" }) }, t("p042")),
-        h(Btn, { quiet: true, onClick: () => setMoreOpen(!moreOpen), "data-testid": "more-toggle",
-          "aria-expanded": moreOpen }, t("tools.more") + (moreOpen ? t("xp16") : t("xp17")))),
-      moreOpen ? h("div", { className: "kf-toolbar kf-more", "data-testid": "more-tools" },
-        h(Btn, { quiet: true, disabled: !data.current_email, onClick: openRegions }, t("p040")),
-        h(Btn, { quiet: true, onClick: () => setModal({ type: "usage-export" }),
-          "data-testid": "usage-export-open" }, t("usage_export.open")),
-        h(Btn, { quiet: true, onClick: () => setModal({ type: "diagnose" }), "data-testid": "diagnose-open" }, t("p043")),
-        h(Btn, { quiet: true, onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-toggle",
-          "aria-expanded": autoOpen }, t("xp05", { state: poolView && poolView.enabled ? t("xp14") : t("xp15") })
-          + (autoOpen ? t("xp16") : t("xp17"))),
-        h(Btn, { quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
-          "aria-expanded": alertsOpen }, t("xp06") + (alertsOpen ? t("xp16") : t("xp17")))) : null,
+      h(ToolBar, { pinned, tools: toolButtons, moreOpen, onMore: toggleMore,
+        extra: h(Btn, { quiet: true, onClick: () => setPinOpen(!pinOpen), "data-testid": "pin-open" },
+          t("tools.customize")) }),
+      pinOpen ? h(PinPanel, { pinned, save: saveSettings }) : null,
       autoOpen ? h("section", { className: "kf-card kf-auto", "data-testid": "auto-card" },
         h("div", { className: "kf-auto-head" },
           h("div", { className: "kf-card-label" }, t("p044"),
@@ -412,6 +426,9 @@ function Page() {
             h("option", { value: "auto" }, t("settings.language_auto")),
             h("option", { value: "zh" }, t("settings.language_zh")),
             h("option", { value: "en" }, "English"))),
+        h("div", { className: "kf-fine", style: { marginTop: "8px" } },
+          h(Btn, { quiet: true, onClick: () => setPinOpen(!pinOpen), "data-testid": "pin-open-settings" },
+            t("tools.customize"))),
         poolView && poolView.log && poolView.log.length
           ? h("div", { className: "kf-autolog", "data-testid": "alerts-log" },
               poolView.log.slice(0, 5).map((e, i) => h("div", { key: i, className: "kf-fine" }, fmtSeen(e.at) + "  " + e.text)))

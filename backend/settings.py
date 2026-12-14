@@ -18,6 +18,9 @@ ROOT = os.path.expanduser("~/.shiftkey")
 # 格子键：邮箱|arn:aws:...（邮箱不含竖线和空白，arn 以 arn:aws: 开头）
 KEY_RE = re.compile(r"^[^|\s]+\|arn:aws:\S+$")
 
+# 账号页按钮行里能自定义的工具 id（顺序同页面）；默认前 3 个常驻，其余收进「更多」
+TOOL_IDS = ("save", "import", "export", "regions", "usage-export", "diagnose", "auto", "alerts")
+
 MAX_KEYS = 200
 MAX_KEY_LEN = 300
 
@@ -34,7 +37,8 @@ def defaults():
     return {"auto_switch": False, "threshold": 95, "order": [], "skip": [],
             "full_use": [], "pick": "order",
             "feishu": {}, "update_check": True,
-            "language": "auto", "ui_lang": "zh"}
+            "language": "auto", "ui_lang": "zh",
+            "pinned_tools": list(TOOL_IDS[:3])}
 
 
 def _is_pick(value):
@@ -60,6 +64,11 @@ def _is_key_list(value):
                     for x in value))
 
 
+def _is_pinned_tools(value):
+    """pinned_tools：列表，元素是已知工具 id；重复的读出来时去重；空列表合法（全部收进「更多」）。"""
+    return isinstance(value, list) and all(isinstance(x, str) and x in TOOL_IDS for x in value)
+
+
 def _is_feishu(value):
     """feishu：dict，键只有 webhook / secret，值是字符串。webhook 可空（还没设）。"""
     if not isinstance(value, dict) or not set(value) <= {"webhook", "secret"}:
@@ -79,6 +88,7 @@ _VALIDATORS = {
     "update_check": _is_bool,
     "language": lambda v: isinstance(v, str) and v in ("auto", "zh", "en"),
     "ui_lang": _is_lang,
+    "pinned_tools": _is_pinned_tools,
 }
 
 
@@ -95,6 +105,7 @@ def load(root=None):
     for key, check in _VALIDATORS.items():
         if key in data and check(data[key]):
             out[key] = data[key]
+    out["pinned_tools"] = list(dict.fromkeys(out["pinned_tools"]))
     return out
 
 
@@ -123,6 +134,7 @@ def validate(updates):
         ("update_check", _is_bool, i18n.t("settings.update_check_rule")),
         ("language", _VALIDATORS["language"], i18n.t("settings.language_rule")),
         ("ui_lang", _is_lang, i18n.t("settings.ui_lang_rule")),
+        ("pinned_tools", _is_pinned_tools, i18n.t("settings.pinned_tools_rule")),
     )
     out = {}
     for key, check, msg in rules:
@@ -131,4 +143,6 @@ def validate(updates):
         if not check(updates[key]):
             return {}, msg
         out[key] = updates[key]
+    if "pinned_tools" in out:
+        out["pinned_tools"] = list(dict.fromkeys(out["pinned_tools"]))
     return out, ""

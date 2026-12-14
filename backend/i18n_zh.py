@@ -43,6 +43,7 @@ ZH = {
     "settings.update_check_rule": "update_check 要是 true 或 false",
     "settings.language_rule": "language 要是 auto、zh 或 en",
     "settings.ui_lang_rule": "ui_lang 要是 zh 或 en",
+    "settings.pinned_tools_rule": "pinned_tools 要是已知工具 id 组成的列表",
     "usage_export.bad_range": "range 要是 this_month、last_month 或 last_30_days",
     "usage_export.failed": "导出失败",
     "usage_export.open": "导出用量",

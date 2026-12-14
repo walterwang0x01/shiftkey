@@ -57,3 +57,29 @@ test("按钮行：默认只露 备份当前/导入/导出，更多展开后其�
     gone(q(app, "more-tools"), "再点一次收起");
   } finally { await app.unmount(); }
 });
+
+test("更多收起：提醒面板跟着收，不留在下面", async () => {
+  const app = await mountPage(base);
+  try {
+    await click(q(app, "more-toggle"));
+    gone(q(app, "alerts-card"), "展开更多本身不开面板");
+    await click(q(app, "alerts-toggle"));
+    assert.ok(q(app, "alerts-card"), "提醒面板开了");
+    await click(q(app, "more-toggle"));
+    gone(q(app, "more-tools"));
+    gone(q(app, "alerts-card"), "收起更多后提醒面板也不在了");
+    await click(q(app, "more-toggle"));
+    assert.equal(q(app, "alerts-toggle").getAttribute("aria-expanded"), "false", "再展开时面板是关的");
+  } finally { await app.unmount(); }
+});
+
+test("更多收起：自动切换面板也跟着收", async () => {
+  const app = await mountPage(base);
+  try {
+    await click(q(app, "more-toggle"));
+    await click(q(app, "auto-toggle"));
+    assert.ok(q(app, "auto-card"));
+    await click(q(app, "more-toggle"));
+    gone(q(app, "auto-card"), "收起更多后自动切换面板也不在了");
+  } finally { await app.unmount(); }
+});

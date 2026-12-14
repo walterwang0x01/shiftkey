@@ -334,6 +334,10 @@ export const ZH = {
   "xp18": "ShiftKey 版本 {current}",
   // 用量导出
   "tools.more": "更多",
+  "tools.customize": "自定义…",
+  "tools.customize_title": "自定义显示",
+  "tools.customize_hint": "勾上的按钮常驻显示，没勾的收进「更多」。",
+  "tools.pin_auto": "自动切换",
   "usage_export.open": "导出用量",
   "usage_export.range_this_month": "本月",
   "usage_export.range_last_month": "上个月",

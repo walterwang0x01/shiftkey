@@ -20,7 +20,8 @@ class DefaultsTests(unittest.TestCase):
         self.assertEqual(settings.defaults(), {
             "auto_switch": False, "threshold": 95, "order": [], "skip": [],
             "full_use": [], "pick": "order", "feishu": {}, "update_check": True,
-            "language": "auto", "ui_lang": "zh"})
+            "language": "auto", "ui_lang": "zh",
+            "pinned_tools": ["save", "import", "export"]})
 
     def test_missing_file(self):
         root = tempfile.mkdtemp()
@@ -44,7 +45,27 @@ class LoadValidationTests(unittest.TestCase):
         self.assertEqual(settings.load(self.root),
                          {"auto_switch": True, "threshold": 95, "order": [US_KEY],
                           "skip": [], "full_use": [], "pick": "order", "feishu": {},
-                          "update_check": True, "language": "auto", "ui_lang": "zh"})
+                          "update_check": True, "language": "auto", "ui_lang": "zh",
+                          "pinned_tools": ["save", "import", "export"]})
+
+    def test_pinned_tools(self):
+        self.assertEqual(settings.load(self.root)["pinned_tools"], ["save", "import", "export"])
+        self.write({"pinned_tools": ["diagnose", "save", "diagnose"]})
+        self.assertEqual(settings.load(self.root)["pinned_tools"], ["diagnose", "save"])
+        self.write({"pinned_tools": []})
+        self.assertEqual(settings.load(self.root)["pinned_tools"], [])
+        for bad in ("save", ["nope"], [1], None, {"save": 1}, ["save", None]):
+            self.write({"pinned_tools": bad})
+            self.assertEqual(settings.load(self.root)["pinned_tools"], ["save", "import", "export"], bad)
+
+    def test_validate_pinned_tools(self):
+        ok, err = settings.validate({"pinned_tools": ["alerts", "alerts", "save"]})
+        self.assertEqual((ok, err), ({"pinned_tools": ["alerts", "save"]}, ""))
+        self.assertEqual(settings.validate({"pinned_tools": []})[0], {"pinned_tools": []})
+        for bad in ("save", ["x"], [3], None):
+            ok, err = settings.validate({"pinned_tools": bad})
+            self.assertEqual(ok, {})
+            self.assertIn("pinned_tools", err)
 
     def test_threshold_bounds(self):
         for bad in (5, 100, 0, -1, 9, "95", 95.5, True, None, [95]):
