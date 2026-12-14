@@ -427,8 +427,9 @@ class ChmodPrivateTests(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write("x")
             os.chmod(path, 0o644)
+            before = os.stat(path).st_mode & 0o777
             self.assertIsNone(call(self, os_windows.chmod_private, path, 0o600))
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+            self.assertEqual(os.stat(path).st_mode & 0o777, before)
 
     def test_missing_path_and_odd_mode_do_not_raise(self):
         with tempfile.TemporaryDirectory() as d:
