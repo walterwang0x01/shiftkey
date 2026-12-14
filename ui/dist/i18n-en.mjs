@@ -346,6 +346,7 @@ export const EN = {
   "xp15": "Off",
   "xp16": " ▾",
   "xp17": " ▸",
+  "xp18": "ShiftKey v{current}",
   // usage export
   "usage_export.open": "Export usage",
   "usage_export.range_this_month": "This month",
