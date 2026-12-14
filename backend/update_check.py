@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 import account_store
+import feishu
 import i18n
 import settings
 
@@ -22,6 +23,7 @@ INTERVAL = 24 * 3600
 FIRST_DELAY = 60
 MIN_GAP = 60          # 手动检查的间隔：一分钟内最多查一次
 TIMEOUT = 10
+RELEASE_URL = "https://github.com/walterwang0x01/shiftkey/releases/tag/"
 URL = "https://api.github.com/repos/walterwang0x01/shiftkey/tags?per_page=100"
 TAG_RE = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 MAX_BODY = 1_000_000  # 回包上限：超过就当出错，不给解析
@@ -47,7 +49,7 @@ def _path(root=None):
 
 def load(root=None):
     """读上次检查的结果。文件不在、坏了、字段不对，都当没查过。"""
-    out = {"checked_at": 0, "latest": "", "error": ""}
+    out = {"checked_at": 0, "latest": "", "error": "", "notified": ""}
     try:
         with open(_path(root), encoding="utf-8") as f:
             data = json.load(f)
@@ -61,6 +63,8 @@ def load(root=None):
         out["latest"] = data["latest"]
     if isinstance(data.get("error"), str):
         out["error"] = data["error"]
+    if isinstance(data.get("notified"), str):
+        out["notified"] = data["notified"]
     return out
 
 
@@ -149,12 +153,36 @@ def check(root=None, version=None, opener=None, clock=time.time, min_gap=MIN_GAP
             and now - data["checked_at"] < min_gap:
         return view(root, current)
     latest, error = fetch(current, opener)
-    data = {"checked_at": now, "latest": latest, "error": error}
+    notified = data["notified"]
+    data = {"checked_at": now, "latest": latest, "error": error, "notified": notified}
+    if latest and not error and is_newer(latest, current) and latest != notified:
+        if _notify(root, latest):
+            data["notified"] = latest
     try:
         save(data, root)
     except OSError:
         pass
     return view(root, current)
+
+
+def _notify(root, latest):
+    """有新版本时发一条飞书消息（复用提醒区的机器人地址）。发出去了返回 True。
+
+    没填地址就不发；发送失败只返回 False（不记 notified，下次查到再试），
+    任何错都不往外抛，版本检查本身不受影响。
+    只在比当前安装版本新、且和上次已通知的版本不同时才会走到这里：
+    装机时已经是最新版不会推。"""
+    try:
+        cfg = settings.load(root).get("feishu") or {}
+        webhook = cfg.get("webhook") or ""
+        if not webhook:
+            return False
+        text = i18n.t("update_check.feishu_text", version=latest,
+                      url=RELEASE_URL + latest)
+        ok, _why = feishu.send(text, webhook, cfg.get("secret") or None)
+        return bool(ok)
+    except Exception:
+        return False
 
 
 def view(root=None, version=None):

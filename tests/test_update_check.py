@@ -317,3 +317,62 @@ class EndpointTests(_support.ServerCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotifyTests(unittest.TestCase):
+    """新版本推飞书：send 全部 mock，不连网。"""
+
+    open_with = CheckTests.open_with
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.now = 1000
+        self.calls = 0
+        settings.save({"feishu": {"webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/abcdef123456", "secret": ""}},
+                      self.root)
+
+    def run_check(self, now=None, version="1.0.2", tag="v1.1.0"):
+        return update_check.check(self.root, version, self.open_with([{"name": tag}]),
+                                  clock=lambda: now or self.now, min_gap=0)
+
+    def test_new_version_is_sent_once(self):
+        with mock.patch.object(update_check.feishu, "send", return_value=(True, "")) as send:
+            self.run_check()
+            self.assertEqual(send.call_count, 1)
+            self.assertIn("v1.1.0", send.call_args[0][0])
+            self.run_check(now=self.now + 100)
+            self.assertEqual(send.call_count, 1)          # 同一版本不重复
+        with open(os.path.join(self.root, "update.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["notified"], "v1.1.0")
+        with mock.patch.object(update_check.feishu, "send", return_value=(True, "")) as send:
+            self.run_check(now=self.now + 200, tag="v1.2.0")
+            self.assertEqual(send.call_count, 1)          # 更新的版本再推一次
+
+    def test_failed_send_is_retried_next_time(self):
+        with mock.patch.object(update_check.feishu, "send", return_value=(False, "x")) as send:
+            self.run_check()
+            self.run_check(now=self.now + 100)
+            self.assertEqual(send.call_count, 2)
+        self.assertEqual(update_check.load(self.root)["notified"], "")
+        with mock.patch.object(update_check.feishu, "send", side_effect=OSError("boom")):
+            result = self.run_check(now=self.now + 200)   # 抛错也不影响检查
+        self.assertEqual(result["latest"], "v1.1.0")
+
+    def test_no_webhook_means_no_send(self):
+        settings.save({"feishu": {}}, self.root)
+        with mock.patch.object(update_check.feishu, "send") as send:
+            result = self.run_check()
+        send.assert_not_called()
+        self.assertEqual(result["latest"], "v1.1.0")
+
+    def test_disabled_does_not_send(self):
+        settings.save({"update_check": False}, self.root)
+        with mock.patch.object(update_check.feishu, "send") as send:
+            self.run_check()
+        send.assert_not_called()
+
+    def test_already_latest_does_not_send(self):
+        with mock.patch.object(update_check.feishu, "send") as send:
+            self.run_check(version="1.1.0")
+        send.assert_not_called()
