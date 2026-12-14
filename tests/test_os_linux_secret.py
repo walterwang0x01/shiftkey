@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import sys
 import unittest
@@ -294,8 +295,14 @@ class NoDefaultKeyringTests(unittest.TestCase):
     """没有默认钥匙环时：读不建钥匙环，写才建。"""
 
     def _fake(self, ss):
-        return mock.patch.dict(sys.modules, {"secretstorage": ss,
-                                            "secretstorage.exceptions": ss.exceptions})
+        # main 的守门把 _secret_service 换成会抛错的版本；这里要走真函数体，
+        # 所以换回原函数，外部只有被假掉的 secretstorage。
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.dict(
+            sys.modules, {"secretstorage": ss, "secretstorage.exceptions": ss.exceptions}))
+        stack.enter_context(mock.patch.object(
+            os_linux, "_secret_service", real("_secret_service")))
+        return stack
 
     def test_read_does_not_create_keyring(self):
         ss = FakeSS(has_default=False)
