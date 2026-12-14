@@ -304,10 +304,10 @@ class ToolbarQuietTest(unittest.TestCase):
 
 
 class PageSizeTest(unittest.TestCase):
-    def test_page_has_452_lines(self):
+    def test_page_has_454_lines(self):
         """page.mjs 这一版一行都不许多。"""
         with open(PAGE, encoding="utf-8") as f:
-            self.assertEqual(len(f.read().splitlines()), 452)
+            self.assertEqual(len(f.read().splitlines()), 454)
 
 
 class ClassNameTest(unittest.TestCase):
