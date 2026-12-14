@@ -320,7 +320,8 @@ class WriteTests(unittest.TestCase):
         self.assertTrue(flags & os.O_CREAT)
         self.assertTrue(flags & os.O_EXCL)
         self.assertEqual(mode, 0o600)
-        self.assertFalse(flags & 0x8000)
+        if not hasattr(os, "O_BINARY"):
+            self.assertFalse(flags & 0x8000)
 
     def test_open_flags_include_binary(self):
         calls = []
