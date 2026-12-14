@@ -1,6 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mountPage, byText, click, choose, tick, seq, gone, txt } from "./harness.mjs";
+import { mountPage, byText, click, choose, tick, seq, gone, txt, openMore } from "./harness.mjs";
 import { LIST, POOL } from "./fixtures.mjs";
 
 const CURVE = { ok: true, days: ["2026-12-12", "2026-12-13"], series: [
@@ -22,6 +22,7 @@ test("用量导出成功：选上个月，请求带 range，显示行数和路�
     "POST /usage-export": { ok: true, rows: 12, path: "/Users/me/Downloads/usage.csv" },
   });
   try {
+    await openMore(app);
     await click(app.container.querySelector('[data-testid="usage-export-open"]'));
     await choose(app.container.querySelector('[data-testid="usage-export-range"]'), "last_month");
     await click(byText(app.container.querySelector(".kf-modal"), "button", "导出"));
@@ -38,6 +39,7 @@ test("用量导出失败：显示后端的错误文字", async () => {
     "POST /usage-export": { ok: false, msg: "导出失败" },
   });
   try {
+    await openMore(app);
     await click(app.container.querySelector('[data-testid="usage-export-open"]'));
     await click(byText(app.container.querySelector(".kf-modal"), "button", "导出"));
     assert.equal(txt(app.container.querySelector(".kf-modal .kf-err")), "导出失败");

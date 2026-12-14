@@ -227,8 +227,8 @@ CLASSNAME_RE = re.compile(r'className:\s*"([^"]*)"')
 # main 上 ui/dist 里 className 的字符串字面量（拼出来的只收字面量前缀）。
 CLASS_NAMES = {
     "kf", "kf-account", "kf-account-actions", "kf-account-details", "kf-account-name",
-    "kf-account-row", "kf-actions", "kf-auto-head", "kf-autolog", "kf-badge", "kf-bar",
-    "kf-bar-fill", "kf-big", "kf-btn", "kf-card kf-alerts", "kf-card kf-auto", "kf-card kf-next",
+    "kf-account-row", "kf-actions", "kf-auto-head", "kf-autolog", "kf-badge",
+    "kf-big", "kf-btn", "kf-card kf-alerts", "kf-card kf-auto", "kf-card kf-next",
     "kf-card kf-now", "kf-card kf-update", "kf-card-label", "kf-cards kf-overview",
     "kf-cell-current", "kf-cell-left", "kf-cell-switch", "kf-cell-text", "kf-code", "kf-count",
     "kf-credit-over", "kf-crew-credits", "kf-crew-main", "kf-cur", "kf-detail-error",
@@ -238,13 +238,15 @@ CLASS_NAMES = {
     "kf-fine kf-pick", "kf-foot", "kf-head", "kf-hint", "kf-input", "kf-input kf-search",
     "kf-line", "kf-linecard kf-crew-line", "kf-link", "kf-mail", "kf-mask", "kf-menu", "kf-mi",
     "kf-mi danger", "kf-mini-bar", "kf-modal", "kf-mono", "kf-name", "kf-name-button",
-    "kf-next-empty", "kf-next-line", "kf-order-handle", "kf-order-list", "kf-order-name",
+    "kf-next-empty", "kf-order-handle", "kf-order-list", "kf-order-name",
     "kf-order-row", "kf-order-skip", "kf-pick-label", "kf-pick-option", "kf-pick-text", "kf-pill",
     "kf-pill bad", "kf-pill good", "kf-pill warn", "kf-pills", "kf-pool-line", "kf-raw",
     "kf-region", "kf-reminder bad", "kf-reminder warn", "kf-reminder-note", "kf-reminders",
     "kf-rowend", "kf-rowstart", "kf-sec-title", "kf-select", "kf-sub", "kf-table",
     "kf-table-head", "kf-table-heading", "kf-table-heading-left", "kf-table-note",
     "kf-table-section", "kf-tag", "kf-title", "kf-toast", "kf-toolbar", "kf-update-cmds",
+    "kf-ring", "kf-ring-svg", "kf-ring-track", "kf-ring-fill", "kf-ring-center", "kf-pct",
+    "kf-dash", "kf-dash-side", "kf-toolbar kf-more",
     "kf-updateline", "kf-url", "kf-wait", "kf-warn", "kf-pill ", "kf-reminder ",
 }
 
@@ -291,23 +293,23 @@ class StyleTest(unittest.TestCase):
 
 class ToolbarQuietTest(unittest.TestCase):
     def test_only_the_first_button_is_main(self):
-        """这排 8 个按钮里只有一个主按钮，是第 1 个（下标 0）「备份当前」。"""
+        """这排 9 个按钮（含「更多」）里只有一个主按钮，是第 1 个（下标 0）「备份当前」。"""
         buttons = []
         for chunk in BTN_RE.split(toolbar_block())[1:]:
             head = chunk[:chunk.index("}")]
             hit = T_KEY_RE.search(chunk)
             buttons.append((hit.group(1) if hit else "", "quiet: true" in head))
-        self.assertEqual(len(buttons), 8)
-        self.assertEqual([key for key, _quiet in buttons[:2]], ["p039", "p040"])
+        self.assertEqual(len(buttons), 9)
+        self.assertEqual([key for key, _quiet in buttons[:2]], ["p039", "p041"])
         self.assertEqual([key for key, quiet in buttons if not quiet], ["p039"])
-        self.assertEqual([quiet for _key, quiet in buttons[1:]], [True] * 7)
+        self.assertEqual([quiet for _key, quiet in buttons[1:]], [True] * 8)
 
 
 class PageSizeTest(unittest.TestCase):
-    def test_page_has_454_lines(self):
+    def test_page_has_458_lines(self):
         """page.mjs 这一版一行都不许多。"""
         with open(PAGE, encoding="utf-8") as f:
-            self.assertEqual(len(f.read().splitlines()), 454)
+            self.assertEqual(len(f.read().splitlines()), 458)
 
 
 class ClassNameTest(unittest.TestCase):

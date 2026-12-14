@@ -37,6 +37,7 @@ function Page() {
   const [toast, setToast] = useState(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);   // 按钮行「更多」：只管折叠显示，不碰后端
   const [filter, setFilter] = useState("all");
   const [working, setWorking] = useState(false);   // 一次切换正在进行：只有这时按钮才变灰
   const [langTick, setLangTick] = useState(0);   // 只用来在 lang 变化时触发重渲染
@@ -331,9 +332,12 @@ function Page() {
         poolView, today, poolBusy, onRefresh: refreshPool }),
       h("div", { className: "kf-toolbar", "data-testid": "tools" },
         h(Btn, { onClick: () => act("/save", {}) }, t("p039")),
-        h(Btn, { quiet: true, disabled: !data.current_email, onClick: openRegions }, t("p040")),
         h(Btn, { quiet: true, onClick: () => setModal({ type: "import" }) }, t("p041")),
         h(Btn, { quiet: true, onClick: () => setModal({ type: "export" }) }, t("p042")),
+        h(Btn, { quiet: true, onClick: () => setMoreOpen(!moreOpen), "data-testid": "more-toggle",
+          "aria-expanded": moreOpen }, t("tools.more") + (moreOpen ? t("xp16") : t("xp17")))),
+      moreOpen ? h("div", { className: "kf-toolbar kf-more", "data-testid": "more-tools" },
+        h(Btn, { quiet: true, disabled: !data.current_email, onClick: openRegions }, t("p040")),
         h(Btn, { quiet: true, onClick: () => setModal({ type: "usage-export" }),
           "data-testid": "usage-export-open" }, t("usage_export.open")),
         h(Btn, { quiet: true, onClick: () => setModal({ type: "diagnose" }), "data-testid": "diagnose-open" }, t("p043")),
@@ -341,7 +345,7 @@ function Page() {
           "aria-expanded": autoOpen }, t("xp05", { state: poolView && poolView.enabled ? t("xp14") : t("xp15") })
           + (autoOpen ? t("xp16") : t("xp17"))),
         h(Btn, { quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
-          "aria-expanded": alertsOpen }, t("xp06") + (alertsOpen ? t("xp16") : t("xp17")))),
+          "aria-expanded": alertsOpen }, t("xp06") + (alertsOpen ? t("xp16") : t("xp17")))) : null,
       autoOpen ? h("section", { className: "kf-card kf-auto", "data-testid": "auto-card" },
         h("div", { className: "kf-auto-head" },
           h("div", { className: "kf-card-label" }, t("p044"),

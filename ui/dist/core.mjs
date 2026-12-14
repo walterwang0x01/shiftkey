@@ -281,7 +281,26 @@ button.kf-grid-cell[disabled]{opacity:.45;cursor:not-allowed}
 .kf-detail-title .kf-badge{margin-left:8px;font-weight:400}
 .kf-detail-region .kf-fine{margin-top:2px}
 .kf-detail-error{margin-top:3px;color:var(--danger)}
+/* ---- 仪表盘风：环形额度、卡片强调、按钮行折叠 ---- */
+.kf-now,.kf-next{border-top:3px solid var(--accent);box-shadow:var(--shadow-md)}
+.kf-now.level-near,.kf-next.level-near{border-top-color:var(--warn)}
+.kf-now.level-full,.kf-now.level-over,.kf-next.level-full,.kf-next.level-over{border-top-color:var(--danger)}
+.kf-dash{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px;margin-top:16px}
+.kf-dash-side{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.kf-dash-side .kf-fine{margin-top:0}
+.kf-pct{font-size:20px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.kf-ring{position:relative;flex:none;width:128px;height:128px}
+.kf-ring-svg{display:block;width:100%;height:100%}
+.kf-ring-track{stroke:var(--bg-hover)}
+.kf-ring-fill{stroke:var(--accent)}
+.kf-ring-center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center}
+.kf-ring .kf-big{margin-top:0;line-height:1.2}
+.kf-ring .kf-big small{display:block;margin-left:0;font-size:11px}
+.kf-now.level-near .kf-ring-fill,.kf-next.level-near .kf-ring-fill{stroke:var(--warn)}
+.kf-now.level-full .kf-ring-fill,.kf-now.level-over .kf-ring-fill,.kf-next.level-full .kf-ring-fill,.kf-next.level-over .kf-ring-fill{stroke:var(--danger)}
+.kf-more{margin:0 0 16px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--card);box-shadow:var(--shadow-sm)}
 @media (max-width:759px){
+  .kf-dash{flex-direction:column;align-items:flex-start}
   .kf-overview{grid-template-columns:minmax(0,1fr)}
   .kf-crew-main{min-width:200px}
   .kf-table-heading{flex-wrap:wrap}

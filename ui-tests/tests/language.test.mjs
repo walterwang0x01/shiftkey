@@ -2,7 +2,7 @@
 // 并用 POST /settings { ui_lang } 告诉后台。现有别的测试都只走中文。
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mountPage, flush, choose, click, gone, txt } from "./harness.mjs";
+import { mountPage, flush, choose, click, gone, txt, openMore } from "./harness.mjs";
 import { SETTINGS } from "./fixtures-settings.mjs";
 
 const q = (app, id) => app.container.querySelector(`[data-testid="${id}"]`);
@@ -40,6 +40,7 @@ test("lang=en 且设置是 auto：页面是英文，并发 ui_lang:en 告诉后�
     assert.equal(title(app), "Accounts");
     assert.equal(txt(q(app, "login-new")), "+ Log in a new account");
     assert.deepEqual(posts(app).map((c) => c.body), [{ ui_lang: "en" }]);
+    await openMore(app);
     assert.match(txt(q(app, "auto-toggle")), /^Auto switch: /);
   } finally { await app.unmount(); }
 });
@@ -83,6 +84,7 @@ test("切换语言成功：下拉选 English，发 language:en，整页变英文
       : { ok: true }),
   });
   try {
+    await openMore(app);
     await click(q(app, "alerts-toggle"));
     assert.equal(q(app, "language-select").value, "auto");
     await choose(q(app, "language-select"), "en");
@@ -99,6 +101,7 @@ test("切换语言失败：后端没保存，页面语言不变，提示条显�
     "POST /settings": { ok: false, msg: "没保存成" },
   });
   try {
+    await openMore(app);
     await click(q(app, "alerts-toggle"));
     await choose(q(app, "language-select"), "en");
     await flush();
@@ -117,6 +120,7 @@ test("英文页的错误路径：自检出错、搜不到账号时显示英文�
   });
   try {
     assert.match(txt(q(app, "accounts-table")), /No accounts yet\./);
+    await openMore(app);
     await click(q(app, "diagnose-open"));
     assert.equal(txt(app.container.querySelector(".kf-modal h3")), "Self-check");
     assert.equal(txt(app.container.querySelector(".kf-modal .kf-err")), "The self-check returned no result");

@@ -2,7 +2,7 @@
 // 接口（读 ui/dist/page.mjs）：POST /auto-switch, POST /auto-switch/check, POST /settings
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mountPage, click, tick, gone, txt } from "./harness.mjs";
+import { mountPage, click, tick, gone, txt, openMore } from "./harness.mjs";
 import { LIST, POOL } from "./fixtures.mjs";
 import { SETTINGS } from "./fixtures-settings.mjs";
 
@@ -11,6 +11,7 @@ const q = (app, id) => app.container.querySelector(`[data-testid="${id}"]`);
 const posts = (app, path) => app.calls.filter((c) => c.method === "POST" && c.path === path);
 
 async function openAuto(app) {
+  await openMore(app);
   await click(q(app, "auto-toggle"));
   assert.ok(q(app, "auto-card"), "自动切换卡应展开");
 }
@@ -22,6 +23,7 @@ test("展开：规则文字用后台给的切换线和强切线，状态标签�
   const app = await mountPage(base({ ...POOL, threshold: 90, force_line: 97, status: "off" }));
   try {
     gone(q(app, "auto-card"), "默认不展开");
+    await openMore(app);
     assert.match(txt(q(app, "auto-toggle")), /^自动切换：关 ▸/);
     await openAuto(app);
     const card = txt(q(app, "auto-card"));
@@ -55,6 +57,7 @@ test("打开成功：请求带 enabled:true，按钮变「关掉」，提示条�
     assert.deepEqual(posts(app, "/auto-switch")[0].body, { enabled: true });
     assert.equal(txt(app.container.querySelector(".kf-toast")), "已打开自动切换");
     assert.equal(txt(q(app, "auto-switch-toggle")), "关掉");
+    await openMore(app);
     assert.match(txt(q(app, "auto-toggle")), /^自动切换：开/);
     assert.match(txt(q(app, "auto-card")), /额度够用/);
   } finally { await app.unmount(); }

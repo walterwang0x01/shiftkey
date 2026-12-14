@@ -2,7 +2,7 @@
 // 接口：POST /settings/feishu, /settings/feishu/test, /settings/feishu/clear, POST /settings
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mountPage, click, type, gone, txt } from "./harness.mjs";
+import { mountPage, click, type, gone, txt, openMore } from "./harness.mjs";
 import { SETTINGS } from "./fixtures-settings.mjs";
 
 const HOOK = "https://open.feishu.cn/open-apis/bot/v2/hook/abcd1234efgh";
@@ -12,6 +12,7 @@ const posts = (app, path) => app.calls.filter((c) => c.method === "POST" && c.pa
 const toast = (app) => txt(app.container.querySelector(".kf-toast"));
 
 async function openAlerts(app) {
+  await openMore(app);
   await click(q(app, "alerts-toggle"));
   assert.ok(q(app, "alerts-card"), "提醒卡应展开");
 }

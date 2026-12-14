@@ -69,6 +69,23 @@ function ReminderLines(props) {
   return items.length ? h("div", { className: "kf-reminders", "data-testid": "reminders" }, items) : null;
 }
 
+const RING_R = 46;
+const RING_LEN = 2 * Math.PI * RING_R;
+
+// 环形进度：只画外观，数字由调用方放在 children 里（环中间）。
+function Ring(props) {
+  const { percentage, label, children } = props;
+  const pct = Math.min(100, Math.max(0, percentage));
+  return h("div", { className: "kf-ring", role: "progressbar", "data-testid": props["data-testid"], "aria-label": label,
+      "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.min(100, Math.round(percentage)) },
+    h("svg", { className: "kf-ring-svg", viewBox: "0 0 112 112", "aria-hidden": "true" },
+      h("circle", { className: "kf-ring-track", cx: 56, cy: 56, r: RING_R, fill: "none", strokeWidth: 10 }),
+      h("circle", { className: "kf-ring-fill", cx: 56, cy: 56, r: RING_R, fill: "none", strokeWidth: 10,
+        strokeLinecap: "round", strokeDasharray: RING_LEN, strokeDashoffset: RING_LEN * (1 - pct / 100),
+        transform: "rotate(-90 56 56)" })),
+    h("div", { className: "kf-ring-center" }, children));
+}
+
 function CurrentCard(props) {
   const { data, credits, currentSlot, crew } = props;
   const old = currentSlot && currentSlot.reading;
@@ -93,13 +110,12 @@ function CurrentCard(props) {
       h("span", { className: "kf-badge" }, region),
       plan ? h("span", { className: "kf-badge" }, plan) : null),
     has
-      ? h("div", null,
-          h("div", { className: "kf-big", "data-testid": "current-remaining" },
-            t("c084"), fmtN(remainingOf(c)), h("small", null, " / " + fmtN(c.limit))),
-          h("div", { className: "kf-bar", role: "progressbar", "aria-label": t("xc11", { pct: fmtPct(percentage) }),
-              "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.min(100, Math.round(percentage)) },
-            h("div", { className: "kf-bar-fill",
-              style: { width: Math.min(100, Math.max(0, percentage)) + "%" } })),
+      ? h("div", { className: "kf-dash" },
+          h(Ring, { percentage, label: t("xc11", { pct: fmtPct(percentage) }) },
+            h("div", { className: "kf-big", "data-testid": "current-remaining" },
+              h("small", null, t("c084")), fmtN(remainingOf(c)), h("small", null, " / " + fmtN(c.limit)))),
+          h("div", { className: "kf-dash-side" },
+            h("div", { className: "kf-pct" }, fmtPct(percentage)),
           h("div", { className: "kf-fine", "data-testid": "current-meta" }, readingSummary(c, over)),
           forecast ? h("div", { className: "kf-fine", "data-testid": "current-prediction" }, forecast) : null,
           stale
@@ -110,7 +126,7 @@ function CurrentCard(props) {
             t("c085"),
             h("a", { className: "kf-link",
               href: crew.settings_route || "/settings/agent?highlight=agent.kiro-sign-in" },
-              t("c086"))) : null)
+              t("c086"))) : null))
       : h("div", { className: "kf-big" }, "—",
           h("small", null, (credits && credits.reason) || t("c087"))));
 }
@@ -128,18 +144,17 @@ function NextCard(props) {
       next ? h("span", { className: "kf-badge" }, next.name) : null,
       next ? h("span", { className: "kf-badge" }, regionShort(next)) : null),
     next
-      ? h("div", null,
-          h("div", { className: "kf-next-line" },
+      ? h("div", { className: "kf-dash" },
+          r ? h(Ring, { percentage, label: t("xc11", { pct: fmtPct(percentage) }), "data-testid": "next-bar" },
             h("div", { className: "kf-big", "data-testid": "next-remaining" },
-              t("c089"), fmtN(remainingOf(r)), h("small", null, " / " + (r ? fmtN(r.limit) : "—"))),
-            h(Btn, { disabled: busy, onClick: () => onSwitch(next), "data-testid": "next-switch" }, t("c090"))),
-          r ? h("div", { className: "kf-bar", role: "progressbar", "data-testid": "next-bar",
-              "aria-label": t("xc11", { pct: fmtPct(percentage) }),
-              "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.min(100, Math.round(percentage)) },
-            h("div", { className: "kf-bar-fill",
-              style: { width: Math.min(100, Math.max(0, percentage)) + "%" } })) : null,
-          readingSummary(r) ? h("div", { className: "kf-fine", "data-testid": "next-meta" },
-            readingSummary(r)) : null)
+              h("small", null, t("c089")), fmtN(remainingOf(r)), h("small", null, " / " + fmtN(r.limit))))
+            : h("div", { className: "kf-big", "data-testid": "next-remaining" },
+              t("c089"), fmtN(remainingOf(r)), h("small", null, " / —")),
+          h("div", { className: "kf-dash-side" },
+            r ? h("div", { className: "kf-pct" }, fmtPct(percentage)) : null,
+            readingSummary(r) ? h("div", { className: "kf-fine", "data-testid": "next-meta" },
+              readingSummary(r)) : null,
+            h(Btn, { disabled: busy, onClick: () => onSwitch(next), "data-testid": "next-switch" }, t("c090"))))
       : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, t("c091")),
     h("div", { className: "kf-fine" }, enabled
       ? t("xc14", { line })
@@ -213,4 +228,4 @@ function PoolLine(props) {
       poolBusy ? t("c101") : t("c102")));
 }
 
-export { ReminderLines, CurrentCard, NextCard, CrewLine, PoolLine, poolCounts };
+export { ReminderLines, Ring, CurrentCard, NextCard, CrewLine, PoolLine, poolCounts };

@@ -165,6 +165,13 @@ const fireLangChange = (newLang) => {
   FakeMO.instances[FakeMO.instances.length - 1].cb([], FakeMO.instances[FakeMO.instances.length - 1]);
 };
 
+async function openMore(tree) {
+  const toggle = byTestId(tree, "more-toggle");
+  if (!toggle || toggle.props["aria-expanded"]) return tree;
+  toggle.props.onClick();
+  return settle();
+}
+
 switch (process.argv[2]) {
   case "source": {
     // 页面源码里不许再直接写中文（core.mjs 的 CSS 注释是唯一例外）
@@ -196,6 +203,7 @@ switch (process.argv[2]) {
   case "alerts": {
     useEnglishSettings();
     let tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "alerts-toggle").props.onClick();
     tree = await settle();
     assert.ok(byTestId(tree, "alerts-card"), "提醒卡展开了");
@@ -210,6 +218,7 @@ switch (process.argv[2]) {
   case "auto": {
     useEnglishSettings();
     let tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "auto-toggle").props.onClick();
     tree = await settle();
     assert.ok(byTestId(tree, "auto-card"), "自动切换卡展开了");
@@ -228,6 +237,7 @@ switch (process.argv[2]) {
     useEnglishSettings();
     setReply("/pool", Object.assign({}, replies["/pool"], { threshold: 90 }));
     let tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "auto-toggle").props.onClick();
     tree = await settle();
     assert.ok(byTestId(tree, "auto-card"), "自动切换卡展开了");
@@ -247,6 +257,7 @@ switch (process.argv[2]) {
   case "diagnose": {
     useEnglishSettings();
     let tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "diagnose-open").props.onClick();
     tree = await settle();
     assert.ok(find(tree, (n) => n.props && n.props["data-testid"] === "diagnose-item").length === 1,
@@ -256,6 +267,7 @@ switch (process.argv[2]) {
     setReply("/diagnose", { ok: false, msg: "no result" });
     contexts.clear();
     tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "diagnose-open").props.onClick();
     tree = await settle();
     assertEnglish(tree, "自检弹窗（没有结果）");
@@ -264,6 +276,7 @@ switch (process.argv[2]) {
   case "usage-export": {
     useEnglishSettings();
     let tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "usage-export-open").props.onClick();
     tree = await settle();
     assert.ok(byTestId(tree, "usage-export-range"), "导出用量弹窗打开了");
@@ -349,6 +362,7 @@ switch (process.argv[2]) {
       { key: "backup3", status: "problem", label: "Backup encryption", detail: "The keychain could not be read right now (exit code 51)", advice: "Run the self-check again later." },
     ], total_seconds: 1.2 });
     let tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "diagnose-open").props.onClick();
     tree = await settle();
     const pills = find(tree, (n) => n.type === "span" && String(n.props.className || "").startsWith("kf-pill "))
@@ -362,6 +376,7 @@ switch (process.argv[2]) {
   case "pick": {
     useEnglishSettings();
     let tree = await settle();
+    tree = await openMore(tree);
     byTestId(tree, "auto-toggle").props.onClick();
     tree = await settle();
     assert.ok(byTestId(tree, "pick-mode"), "挑格方式出现");

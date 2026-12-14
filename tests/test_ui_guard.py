@@ -30,7 +30,7 @@ STATIC_TEST_IDS = {
     "diagnose-item", "diagnose-open", "drift-reminder", "expired-more", "expired-reminder",
     "feishu-block", "feishu-clear", "feishu-form", "feishu-save", "feishu-secret",
     "feishu-state", "feishu-test", "feishu-webhook", "language-row", "language-select",
-    "login-company-link-clear", "login-company-link-input", "login-expired", "login-new",
+    "login-company-link-clear", "login-company-link-input", "login-expired", "login-new", "more-tools", "more-toggle",
     "next-bar", "next-card", "next-empty", "next-meta", "next-remaining", "next-switch",
     "note-cancel", "note-clear", "note-input", "note-mi", "note-save", "order-drag-hint",
     "order-full-hint", "order-list", "order-next", "order-now", "order-reset",
@@ -63,10 +63,12 @@ ROUTES = {
     "/use-slot": 1,
 }
 
-# 表格下面那排按钮从左到右 8 个（第 1 个是下标 0）。
-TOOLBAR_KEYS = ["p039", "p040", "p041", "p042", "usage_export.open", "p043",
+# 表格下面那排按钮从左到右 9 个（第 1 个是下标 0）：前 3 个加「更多」直接显示，
+# 其余 5 个收进「更多」展开的那一行，一个不少。
+TOOLBAR_KEYS = ["p039", "p041", "p042", "tools.more", "p040", "usage_export.open", "p043",
                 "xp05", "xp06"]
-TOOLBAR_TEST_IDS = ["usage-export-open", "diagnose-open", "auto-toggle", "alerts-toggle"]
+TOOLBAR_TEST_IDS = ["more-toggle", "more-tools", "usage-export-open", "diagnose-open",
+                    "auto-toggle", "alerts-toggle"]
 
 TESTID_RE = re.compile(r'"data-testid":\s*"([^"]*)"\s*(\+)?')
 PICK_OPTION_RE = re.compile(r'option\(\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*"([^"]+)"\s*\)')
@@ -160,7 +162,7 @@ class ToolbarTest(unittest.TestCase):
         return block[block.find("},") + 2:end]
 
     def test_button_order_and_labels_are_pinned(self):
-        """8 个按钮的顺序、第一个 t(...) 的键、带 test id 的那几个的顺序。"""
+        """9 个按钮的顺序、第一个 t(...) 的键、带 test id 的那几个的顺序。"""
         block = self.toolbar()
         keys = []
         for chunk in BTN_RE.split(block)[1:]:

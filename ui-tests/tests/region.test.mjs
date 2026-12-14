@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mountPage, byText, click, gone, txt } from "./harness.mjs";
+import { mountPage, byText, click, gone, txt, openMore } from "./harness.mjs";
 import { LIST, POOL } from "./fixtures.mjs";
 
 const US = "arn:aws:codewhisperer:us-east-1:111111111111:profile/ALICE";
@@ -12,6 +12,7 @@ const PROFILES = { ok: true, profiles: [
 const base = { "GET /list": LIST, "GET /pool": POOL, "GET /profiles": PROFILES };
 
 async function openRegion(app) {
+  await openMore(app);
   await click(byText(app.container, "button", "切换区域"));
   const modal = app.container.querySelector(".kf-modal");
   assert.ok(modal, "区域弹窗应出现");

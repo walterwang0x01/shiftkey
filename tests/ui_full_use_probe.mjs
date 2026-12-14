@@ -152,8 +152,16 @@ function assertEnglish(tree, label) {
 const posts = (path) => calls.filter((c) => c.method === "POST" && c.path === path);
 const postsWith = (field) => posts("/settings").filter((c) => c.body && field in c.body);
 
+async function openMore(tree) {
+  const toggle = byTestId(tree, "more-toggle");
+  if (!toggle || toggle.props["aria-expanded"]) return tree;
+  toggle.props.onClick();
+  return settle();
+}
+
 async function openAuto() {
   let tree = await settle();
+  tree = await openMore(tree);
   byTestId(tree, "auto-toggle").props.onClick();
   tree = await settle();
   assert.ok(byTestId(tree, "auto-card"), "自动切换卡展开了");
