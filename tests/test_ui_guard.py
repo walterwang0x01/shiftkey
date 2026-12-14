@@ -19,7 +19,8 @@ DIST = os.path.join(os.path.dirname(HERE), "ui", "dist")
 STATIC_TEST_IDS = {
     "account-details", "account-expand", "account-filters", "account-menu",
     "account-name", "account-note", "account-row", "account-search", "accounts-table",
-    "alerts-card", "alerts-log", "alerts-toggle", "auto-card", "auto-check",
+    "alerts-card", "alerts-log", "alerts-toggle", "app-version", "auto-card",
+    "auto-check",
     "auto-reminder", "auto-result", "auto-slot", "auto-slot-error", "auto-switch-toggle",
     "auto-toggle", "backup-locked", "crew-account-card", "crew-account-credits",
     "crew-account-email", "crew-account-mismatch", "crew-account-settings-link",
