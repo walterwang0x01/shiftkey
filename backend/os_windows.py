@@ -482,7 +482,7 @@ def notify_send(title, text, runner=None, env=None, which=None):
     env 用不到（脚本不读环境变量），留着是为了和别的系统签名一样。失败只返回状态。
     """
     find = shutil.which if which is None else which
-    ps = find("powershell")
+    ps = find("powershell") or find("pwsh")
     if not ps:
         return NO_TOOL
     try:
