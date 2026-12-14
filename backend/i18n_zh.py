@@ -410,6 +410,7 @@ ZH = {
     "update_check.too_big": "GitHub 回包太大",
     "update_check.unreadable": "GitHub 回包看不懂",
     "update_check.no_release": "还没有发布过任何版本",
+    "update_check.feishu_text": "ShiftKey 有新版本：{version}\n{url}",
     # ---- notify_push：Kiro Crew 推送 ----
     "notify_push.no_gateway": "没有网关地址或应用密钥",
     "notify_push.bad_proof": "网关地址校验不通过",
