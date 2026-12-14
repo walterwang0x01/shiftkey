@@ -414,7 +414,9 @@ function Page() {
           : null) : null,
       h("div", { className: "kf-foot" },
         h("div", null, t("p066")),
-        h("div", null, t("p067"), h("code", null, "~/.shiftkey/accounts/"), t("p068")))),
+        h("div", null, t("p067"), h("code", null, "~/.shiftkey/accounts/"), t("p068")),
+        updateInfo && updateInfo.current
+          ? h("div", { "data-testid": "app-version" }, t("xp18", { current: updateInfo.current })) : null)),
 
     toast ? h("div", { className: "kf-toast" }, toast.text) : null,
     modal && modal.type === "login"

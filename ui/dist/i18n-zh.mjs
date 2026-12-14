@@ -331,6 +331,7 @@ export const ZH = {
   "xp15": "关",
   "xp16": " ▾",
   "xp17": " ▸",
+  "xp18": "ShiftKey 版本 {current}",
   // 用量导出
   "usage_export.open": "导出用量",
   "usage_export.range_this_month": "本月",
