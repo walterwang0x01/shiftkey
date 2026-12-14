@@ -13,7 +13,7 @@ const React = {
 globalThis.window = { __kirocrew_modules: { react: React } };
 
 const dist = new URL("../ui/dist/", import.meta.url);
-const { poolCounts, NextCard, PoolLine } = await import(new URL("cards.mjs", dist));
+const { poolCounts, NextCard, PoolLine, Ring } = await import(new URL("cards.mjs", dist));
 const { SlotCell } = await import(new URL("table.mjs", dist));
 const { h } = await import(new URL("core.mjs", dist));
 const { fmtN, poolReady, isNoKiro, predictionText } = await import(new URL("format.mjs", dist));
@@ -133,13 +133,26 @@ switch (process.argv[2]) {
     assert.ok(hasClass(card, "level-near"));
     const bar = find(card, "next-bar");
     assert.ok(bar);
-    assert.equal(bar.children[0].props.style.width, "98%");
+    assert.equal(Ring(bar.props).props["aria-valuenow"], 98);
+    const fillOf = (node) => {
+      const ring = Ring(node.props);
+      const walk = (n) => {
+        if (!n || typeof n !== "object") return null;
+        if (Array.isArray(n)) { for (const x of n) { const f = walk(x); if (f) return f; } return null; }
+        if (n.props && n.props.className === "kf-ring-fill") return n;
+        return walk(n.children);
+      };
+      return walk(ring);
+    };
+    const len = 2 * Math.PI * 46;
+    assert.ok(Math.abs(fillOf(bar).props.strokeDashoffset - len * 0.02) < 1e-6, "已用 98%：环填 98%");
     // 没读数：没有进度条；没有下一格：也没有
     assert.equal(find(NextCard({ next: { ...slot("", 0, false), name: "x" }, busy: false, onSwitch() {} }), "next-bar"), null);
     assert.equal(find(NextCard({ next: null, busy: false, onSwitch() {} }), "next-bar"), null);
     // 边界：超过 100 画满
     const big = NextCard({ next: { ...slot("over"), name: "x", reading: reading(130) }, busy: false, onSwitch() {} });
-    assert.equal(find(big, "next-bar").children[0].props.style.width, "100%");
+    assert.equal(Ring(find(big, "next-bar").props).props["aria-valuenow"], 100);
+    assert.equal(fillOf(find(big, "next-bar")).props.strokeDashoffset, 0);
     break;
   }
 

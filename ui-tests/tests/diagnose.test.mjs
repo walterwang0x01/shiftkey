@@ -1,7 +1,7 @@
 // 自检弹窗：打开时读一次 GET /diagnose，每项显示状态、说明和建议。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mountPage, click, gone, txt } from "./harness.mjs";
+import { mountPage, click, gone, txt, openMore } from "./harness.mjs";
 
 const q = (app, id) => app.container.querySelector(`[data-testid="${id}"]`);
 const modalOf = (app) => app.container.querySelector(".kf-modal");
@@ -20,6 +20,7 @@ const REPORT = {
 test("自检成功：三项各显示对应状态标签、说明、建议，并显示用时", async () => {
   const app = await mountPage({ "GET /diagnose": REPORT });
   try {
+    await openMore(app);
     await click(q(app, "diagnose-open"));
     const modal = modalOf(app);
     assert.ok(modal, "自检弹窗应出现");
@@ -43,6 +44,7 @@ test("自检成功：三项各显示对应状态标签、说明、建议，并�
 test("自检出错：后端回错误文字，弹窗显示它，不显示检查项和图例", async () => {
   const app = await mountPage({ "GET /diagnose": { ok: false, msg: "自检没有返回结果" } });
   try {
+    await openMore(app);
     await click(q(app, "diagnose-open"));
     assert.equal(txt(modalOf(app).querySelector(".kf-err")), "自检没有返回结果");
     gone(modalOf(app).querySelector('[data-testid="diagnose-item"]'));
@@ -53,6 +55,7 @@ test("自检出错：后端回错误文字，弹窗显示它，不显示检查�
 test("自检没有检查项：显示「没有拿到检查项」", async () => {
   const app = await mountPage({ "GET /diagnose": { items: [], total_seconds: 0 } });
   try {
+    await openMore(app);
     await click(q(app, "diagnose-open"));
     assert.equal(txt(modalOf(app).querySelector(".kf-warn")), "没有拿到检查项");
   } finally { await app.unmount(); }
@@ -62,6 +65,7 @@ test("自检里的未知状态按「有问题」显示；点关闭收起弹窗",
   const app = await mountPage({ "GET /diagnose": { items: [
     { key: "x", label: "某项", status: "weird", detail: "不认识", advice: "再试" }] } });
   try {
+    await openMore(app);
     await click(q(app, "diagnose-open"));
     const pill = modalOf(app).querySelector('[data-testid="diagnose-item"] .kf-pill');
     assert.equal(txt(pill), "有问题");

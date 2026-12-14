@@ -333,6 +333,7 @@ export const ZH = {
   "xp17": " ▸",
   "xp18": "ShiftKey 版本 {current}",
   // 用量导出
+  "tools.more": "更多",
   "usage_export.open": "导出用量",
   "usage_export.range_this_month": "本月",
   "usage_export.range_last_month": "上个月",

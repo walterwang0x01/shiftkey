@@ -103,6 +103,12 @@ export async function click(el) {
   await flush();
 }
 
+// 按钮行的「更多」：展开一次（已展开就不动），好点到收进去的按钮。
+export async function openMore(app) {
+  const toggle = app.container.querySelector('[data-testid="more-toggle"]');
+  if (toggle && toggle.getAttribute("aria-expanded") !== "true") await click(toggle);
+}
+
 // React 受控输入框：必须走原生 value setter 再发 input 事件。
 export async function type(el, value) {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
