@@ -1,0 +1,16 @@
+{
+  "name": "shiftkey-ui-tests",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic UI tests for ShiftKey ui/dist (no build, no network at test time).",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test --test-reporter=spec \"tests/*.test.mjs\""
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}
