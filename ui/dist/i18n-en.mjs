@@ -349,6 +349,10 @@ export const EN = {
   "xp18": "ShiftKey v{current}",
   // usage export
   "tools.more": "More",
+  "tools.customize": "Customize…",
+  "tools.customize_title": "Customize buttons",
+  "tools.customize_hint": "Ticked buttons stay on the button row. The rest go under More.",
+  "tools.pin_auto": "Auto switch",
   "usage_export.open": "Export usage",
   "usage_export.range_this_month": "This month",
   "usage_export.range_last_month": "Last month",

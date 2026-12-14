@@ -229,7 +229,7 @@ CLASS_NAMES = {
     "kf", "kf-account", "kf-account-actions", "kf-account-details", "kf-account-name",
     "kf-account-row", "kf-actions", "kf-auto-head", "kf-autolog", "kf-badge",
     "kf-big", "kf-btn", "kf-card kf-alerts", "kf-card kf-auto", "kf-card kf-next",
-    "kf-card kf-now", "kf-card kf-update", "kf-card-label", "kf-cards kf-overview",
+    "kf-card", "kf-card kf-now", "kf-card kf-update", "kf-card-label", "kf-cards kf-overview",
     "kf-cell-current", "kf-cell-left", "kf-cell-switch", "kf-cell-text", "kf-code", "kf-count",
     "kf-credit-over", "kf-crew-credits", "kf-crew-main", "kf-cur", "kf-detail-error",
     "kf-detail-identity", "kf-detail-region", "kf-detail-title", "kf-diag-advice",
@@ -255,9 +255,9 @@ def toolbar_block():
     """page.mjs 里 tools 那一块（表格下面那排按钮）的源码。"""
     with open(PAGE, encoding="utf-8") as f:
         page = f.read()
-    start = page.index('"data-testid": "tools"')
+    start = page.index("const toolButtons = {")
     block = page[start:]
-    return block[block.index("},") + 2:block.index('autoOpen ? h("section"')]
+    return block[:block.index("\n  };\n")]
 
 
 class StyleTest(unittest.TestCase):
@@ -293,23 +293,23 @@ class StyleTest(unittest.TestCase):
 
 class ToolbarQuietTest(unittest.TestCase):
     def test_only_the_first_button_is_main(self):
-        """这排 9 个按钮（含「更多」）里只有一个主按钮，是第 1 个（下标 0）「备份当前」。"""
+        """这 8 个工具按钮里只有一个主按钮，是第 1 个（下标 0）「备份当前」。"""
         buttons = []
         for chunk in BTN_RE.split(toolbar_block())[1:]:
             head = chunk[:chunk.index("}")]
             hit = T_KEY_RE.search(chunk)
             buttons.append((hit.group(1) if hit else "", "quiet: true" in head))
-        self.assertEqual(len(buttons), 9)
+        self.assertEqual(len(buttons), 8)
         self.assertEqual([key for key, _quiet in buttons[:2]], ["p039", "p041"])
         self.assertEqual([key for key, quiet in buttons if not quiet], ["p039"])
-        self.assertEqual([quiet for _key, quiet in buttons[1:]], [True] * 8)
+        self.assertEqual([quiet for _key, quiet in buttons[1:]], [True] * 7)
 
 
 class PageSizeTest(unittest.TestCase):
-    def test_page_has_458_lines(self):
-        """page.mjs 这一版一行都不许多。"""
+    def test_page_has_475_lines(self):
+        """page.mjs 现在的行数（加「按钮显示可自定义」后）。"""
         with open(PAGE, encoding="utf-8") as f:
-            self.assertEqual(len(f.read().splitlines()), 458)
+            self.assertEqual(len(f.read().splitlines()), 475)
 
 
 class ClassNameTest(unittest.TestCase):

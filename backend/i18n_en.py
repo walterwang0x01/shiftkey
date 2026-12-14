@@ -46,6 +46,7 @@ EN = {
     "settings.update_check_rule": "update_check must be true or false",
     "settings.language_rule": "language must be auto, zh or en",
     "settings.ui_lang_rule": "ui_lang must be zh or en",
+    "settings.pinned_tools_rule": "pinned_tools must be a list of known tool ids",
     "usage_export.bad_range": "range must be this_month, last_month or last_30_days",
     "usage_export.failed": "Export failed",
     "usage_export.open": "Export usage",

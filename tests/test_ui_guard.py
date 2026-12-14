@@ -39,14 +39,15 @@ STATIC_TEST_IDS = {
     "relogin-row", "reminders", "running-reminder", "slot-current", "slot-prediction",
     "slot-switch", "slot-usage-24h", "tools", "update-card", "update-check",
     "update-check-toggle", "update-commands", "update-copy", "update-details",
+    "pin-open", "pin-open-settings", "pin-panel",
     "update-line", "update-link", "usage-export-open", "usage-export-path",
     "usage-export-range",
 }
 
-# 前缀加一个变量拼出来的 9 个（后缀运行时才有）。
+# 前缀加一个变量拼出来的 10 个（后缀运行时才有）。
 SUFFIX_TEST_IDS = {
     "detail-", "filter-", "order-down-", "order-full-", "order-handle-", "order-row-",
-    "order-skip-", "order-up-", "relogin-reminder-",
+    "order-skip-", "order-up-", "pin-", "relogin-reminder-",
 }
 
 # main 上 ui/dist 里以 / 开头的字符串字面量和出现次数，按源码原样数。
@@ -63,12 +64,10 @@ ROUTES = {
     "/use-slot": 1,
 }
 
-# 表格下面那排按钮从左到右 9 个（第 1 个是下标 0）：前 3 个加「更多」直接显示，
-# 其余 5 个收进「更多」展开的那一行，一个不少。
-TOOLBAR_KEYS = ["p039", "p041", "p042", "tools.more", "p040", "usage_export.open", "p043",
-                "xp05", "xp06"]
-TOOLBAR_TEST_IDS = ["more-toggle", "more-tools", "usage-export-open", "diagnose-open",
-                    "auto-toggle", "alerts-toggle"]
+# 按钮行能放的 8 个工具（page.mjs 的 toolButtons，顺序固定）。哪些常驻、哪些收进「更多」
+# 由设置 pinned_tools 决定，渲染在 tools.mjs。
+TOOLBAR_KEYS = ["p039", "p041", "p042", "p040", "usage_export.open", "p043", "xp05", "xp06"]
+TOOLBAR_TEST_IDS = ["usage-export-open", "diagnose-open", "auto-toggle", "alerts-toggle"]
 
 TESTID_RE = re.compile(r'"data-testid":\s*"([^"]*)"\s*(\+)?')
 PICK_OPTION_RE = re.compile(r'option\(\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*"([^"]+)"\s*\)')
@@ -155,11 +154,10 @@ class ToolbarTest(unittest.TestCase):
     def toolbar(self):
         """tools 那一块（表格下面那排按钮）的源码。"""
         page = read("page.mjs")
-        start = page.find('"data-testid": "tools"')
-        self.assertGreaterEqual(start, 0, "tools 那一块找得到")
+        start = page.find("const toolButtons = {")
+        self.assertGreaterEqual(start, 0, "toolButtons 那一块找得到")
         block = page[start:]
-        end = block.find('autoOpen ? h("section"')
-        return block[block.find("},") + 2:end]
+        return block[:block.find("\n  };\n")]
 
     def test_button_order_and_labels_are_pinned(self):
         """9 个按钮的顺序、第一个 t(...) 的键、带 test id 的那几个的顺序。"""
