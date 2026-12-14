@@ -106,6 +106,30 @@ class WhichTests(unittest.TestCase):
 
         got = call(self, os_windows.notify_send, "t", "x", runner=never, env={}, which=which)
         self.assertEqual(got, os_windows.NO_TOOL)
+        self.assertEqual(asked, ["powershell", "pwsh"])
+
+    def test_pwsh_used_when_powershell_missing(self):
+        calls = []
+
+        def runner(args, timeout):
+            calls.append(list(args))
+            return Res(0)
+
+        got = call(self, os_windows.notify_send, "t", "x", runner=runner, env={},
+                   which=lambda name: r"C:\pwsh.exe" if name == "pwsh" else None)
+        self.assertEqual(got, os_windows.OK)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], r"C:\pwsh.exe")
+
+    def test_powershell_wins_over_pwsh(self):
+        asked = []
+
+        def which(name):
+            asked.append(name)
+            return PS
+
+        got = call(self, os_windows.notify_send, "t", "x", runner=ok_runner, env={}, which=which)
+        self.assertEqual(got, os_windows.OK)
         self.assertEqual(asked, ["powershell"])
 
     def test_which_none_uses_shutil_which(self):
@@ -122,6 +146,8 @@ class WhichTests(unittest.TestCase):
             self.assertEqual(call(self, os_windows.notify_send, "t", "x", runner=runner, env={}),
                              os_windows.OK)
         self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], PS)
+        self.assertEqual(calls[0][1:5], ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
 
 
 class ArgsTests(unittest.TestCase):
