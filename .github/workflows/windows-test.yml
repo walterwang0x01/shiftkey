@@ -1,0 +1,19 @@
+name: windows-test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+
+jobs:
+  os-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run the os_windows tests
+        run: python -m unittest discover -s tests -p "test_os_windows*.py" -v
