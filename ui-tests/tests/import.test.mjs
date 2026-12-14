@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mountPage, byText, click, type, pickFile } from "./harness.mjs";
+import { mountPage, byText, click, type, pickFile, gone } from "./harness.mjs";
 
 async function openImport(app) {
   await click(byText(app.container, "button", "导入"));
@@ -52,7 +52,7 @@ test("导入失败：后端回密码错，弹窗留着并显示错误文字", as
     const err = app.container.querySelector(".kf-modal .kf-err");
     assert.ok(err, "应显示错误区");
     assert.equal(err.textContent, "密码不对，或者文件被改过");
-    assert.equal(byText(app.container, "button", "好"), undefined, "失败时不出现完成按钮");
+    gone(byText(app.container, "button", "好"), "失败时不出现完成按钮");
     assert.ok(app.container.querySelector(".kf-modal input[type=password]"), "弹窗仍在，可重试");
   } finally {
     await app.unmount();
