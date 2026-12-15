@@ -148,6 +148,8 @@ function AccountRow(props) {
       h(SlotCell, { account, region: "us", slot: slotFor(slots, account.name, "us"), busy, onSwitch, dim: hidden }),
       h(SlotCell, { account, region: "eu", slot: slotFor(slots, account.name, "eu"), busy, onSwitch, dim: hidden }),
       h("div", { className: "kf-account-actions" },
+        hidden ? h(Btn, { quiet: true, onClick: () => onAction("hide", account),
+          "data-testid": "unhide-row" }, t("hidden.unhide")) : null,
         account.login_expired && account.can_relogin && !account.current
           ? h(Btn, { quiet: true, onClick: () => onAction("relogin", account),
               "data-testid": "relogin-row" }, t("t125")) : null,
@@ -188,6 +190,7 @@ function AccountTable(props) {
   const [showHidden, setShowHidden] = useState(false);
   const [expanded, setExpanded] = useState(null);
   const hiddenCount = accounts.filter((a) => hidden.includes(a.name)).length;
+  const hiddenAttn = accounts.filter((a) => hidden.includes(a.name) && attention(a, slots)).length;
   const shown = showHidden ? accounts : accounts.filter((a) => !hidden.includes(a.name));
   const counts = {
     all: shown.length,
@@ -212,7 +215,9 @@ function AccountTable(props) {
             h(Btn, { key: key, quiet: filter !== key, onClick: () => setFilter(key),
               "data-testid": "filter-" + key }, label + " " + counts[key])),
           hiddenCount ? h(Btn, { quiet: !showHidden, onClick: () => setShowHidden(!showHidden),
-            "data-testid": "show-hidden" }, t("hidden.show", { count: hiddenCount })) : null)
+            "data-testid": "show-hidden" }, t("hidden.show", { count: hiddenCount }),
+            hiddenAttn ? h("span", { className: "kf-pill bad", "data-testid": "hidden-attention",
+              style: { marginLeft: 6 } }, t("hidden.attention", { count: hiddenAttn })) : null) : null)
       : null,
     h("div", { className: "kf-table-heading" },
       h("div", { className: "kf-table-heading-left" },
