@@ -565,5 +565,6 @@ EN = {
     "cli.file_exists": "The file already exists and will not be overwritten: {path}",
     "cli.watch_line": "[{time}] {status}: {detail}",
     "cli.watch_off": "[{time}] Auto switch is off: watching only, nothing will be switched. Turn it on in settings first",
+    "cli.watch_linux_only": "watch only runs on Linux. On Mac/Windows, use the auto switch in the app",
     "cli.watch_stopped": "stopped",
 }

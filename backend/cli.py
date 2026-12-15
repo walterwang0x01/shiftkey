@@ -298,8 +298,14 @@ def watch_once(out, was_off=False):
     return False
 
 
+def _is_linux():
+    return sys.platform.startswith("linux")
+
+
 def cmd_watch(out, stop=None, interval=auto_switch.INTERVAL):
     """前台常驻：每隔一阵查一次额度，开关打开时到线就切。Ctrl+C 或 SIGTERM 退出。"""
+    if not _is_linux():
+        return False, i18n.t("cli.watch_linux_only")
     if stop is None:
         stop = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
