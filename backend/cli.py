@@ -237,6 +237,7 @@ def _passphrase(confirm=False):
 
 def cmd_export(path, names):
     """把备份导出成加密的 .skex 文件；不覆盖已有文件。"""
+    path = os.path.expanduser(path)
     unknown = [n for n in names if not store().exists(n)]
     if unknown:
         return False, i18n.t("cli.no_such_account", names=", ".join(unknown))
