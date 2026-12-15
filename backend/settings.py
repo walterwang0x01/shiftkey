@@ -25,7 +25,7 @@ MAX_KEYS = 200
 MAX_KEY_LEN = 300
 
 # 写文件加锁，避免两个线程同时写丢更新
-_lock = threading.Lock()
+_lock = threading.RLock()   # follow_account 持锁时还要调 save
 
 
 def _path(root=None):
@@ -140,6 +140,23 @@ def save(updates, root=None):
         account_store.ensure_private_dir(root or ROOT)
         account_store._replace_file(_path(root), json.dumps(data, ensure_ascii=False))
         return data
+
+
+def follow_account(old, new=None, root=None):
+    """备份改名或删除成功后，让 hidden 跟上：改名换成新名，删除（new 为空）就去掉旧名。
+
+    hidden 按账号名存；不跟的话改名会让账号重新出现，旧名还会留成孤项。
+    命令行和网页都调这一个函数。order / skip / full_use 按邮箱加 arn 存，不用管。"""
+    with _lock:
+        hidden = load(root)["hidden"]
+        if old not in hidden:
+            return
+        rest = []
+        for n in hidden:
+            n = new if n == old else n
+            if n and n not in rest:
+                rest.append(n)
+        save({"hidden": rest}, root)
 
 
 def validate(updates):
