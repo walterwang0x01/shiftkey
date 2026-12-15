@@ -526,7 +526,7 @@ EN = {
     "cli.ok_line": "OK: {msg}",
     "cli.failed": "FAILED: {why}",
     "cli.crashed": "something went wrong: {why}",
-    "cli.usage": "usage: python3 cli.py list | use <name> | use-slot <name> <arn> | status | file-key enable|status | save <NAME> | login | export <FILE> [NAME...] | import <FILE>",
+    "cli.usage": "usage: python3 cli.py list | use <name> | use-slot <name> <arn> | status | file-key enable|status | watch | save <NAME> | login | export <FILE> [NAME...] | import <FILE>",
     "cli.list_header": "Account\tRegion\tUsed\tOverage",
     "cli.list_row": "{name}\t{region}\t{used}\t{over}",
     "cli.current_name": "{name} (current)",
@@ -563,4 +563,7 @@ EN = {
     "cli.passphrase_bad": "The passphrase is empty, or the two entries differ",
     "cli.no_such_account": "No such saved accounts: {names}",
     "cli.file_exists": "The file already exists and will not be overwritten: {path}",
+    "cli.watch_line": "[{time}] {status}: {detail}",
+    "cli.watch_off": "[{time}] Auto switch is off: watching only, nothing will be switched. Turn it on in settings first",
+    "cli.watch_stopped": "stopped",
 }
