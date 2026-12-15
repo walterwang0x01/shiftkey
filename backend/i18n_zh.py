@@ -478,7 +478,7 @@ ZH = {
     "cli.ok_line": "成功：{msg}",
     "cli.failed": "失败：{why}",
     "cli.crashed": "出错了：{why}",
-    "cli.usage": "用法：python3 cli.py list | use <名字> | use-slot <名字> <arn> | status | file-key enable|status | save <名字> | login | export <文件> [名字...] | import <文件>",
+    "cli.usage": "用法：python3 cli.py list | use <名字> | use-slot <名字> <arn> | status | file-key enable|status | watch | save <名字> | login | export <文件> [名字...] | import <文件>",
     "cli.list_header": "账号\t区域\t已用\t超额",
     "cli.list_row": "{name}\t{region}\t{used}\t{over}",
     "cli.current_name": "{name}（当前）",
@@ -515,4 +515,7 @@ ZH = {
     "cli.passphrase_bad": "口令是空的，或两次输入不一样",
     "cli.no_such_account": "没有这些备份：{names}",
     "cli.file_exists": "文件已经存在，不会覆盖：{path}",
+    "cli.watch_line": "[{time}] {status}：{detail}",
+    "cli.watch_off": "[{time}] 自动切换没打开，只看着，不会切。要切请先在设置里打开自动切换",
+    "cli.watch_stopped": "已停止",
 }
