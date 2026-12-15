@@ -406,4 +406,5 @@ export const EN = {
   "hidden.unhide": "Unhide",
   "hidden.show": "Show hidden ({count})",
   "hidden.tag": "Hidden",
+  "hidden.attention": "{count} need attention",
 };

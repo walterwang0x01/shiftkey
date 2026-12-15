@@ -408,4 +408,5 @@ export const ZH = {
   "hidden.unhide": "取消隐藏",
   "hidden.show": "显示隐藏的 ({count})",
   "hidden.tag": "已隐藏",
+  "hidden.attention": "其中 {count} 个要处理",
 };
