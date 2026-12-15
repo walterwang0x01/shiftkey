@@ -43,6 +43,8 @@ EN = {
                             "each at most 300 characters"),
     "settings.skip_rule": ("skip must be a list of \"email|arn:aws:...\" entries, at most 200 items, "
                            "each at most 300 characters"),
+    "settings.hidden_rule": ("hidden must be a list of account names, at most 200 items, "
+                             "each at most 40 characters"),
     "settings.pick_rule": "pick must be order or most",
     "settings.update_check_rule": "update_check must be true or false",
     "settings.language_rule": "language must be auto, zh or en",
@@ -519,4 +521,29 @@ EN = {
     "account_store.switch_not_applied": ("Backup \"{name}\" was not written into the kiro-cli database "
                                          "(checked after writing: the login does not match the backup), "
                                          "so nothing was switched."),
+    # ---- cli: the command line tool (direct calls, no gateway) ----
+    "cli.ok": "OK",
+    "cli.ok_line": "OK: {msg}",
+    "cli.failed": "FAILED: {why}",
+    "cli.crashed": "something went wrong: {why}",
+    "cli.usage": "usage: python3 cli.py list | use <name> | use-slot <name> <arn> | status",
+    "cli.list_header": "Account\tRegion\tUsed\tOverage",
+    "cli.list_row": "{name}\t{region}\t{used}\t{over}",
+    "cli.current_name": "{name} (current)",
+    "cli.listed": "{count} accounts",
+    "cli.pct": "{pct}%",
+    "cli.not_read": "not read yet",
+    "cli.over": "over by {over}",
+    "cli.no_over": "not over",
+    "cli.no_accounts": "no saved accounts yet",
+    "cli.no_region": "no region selected",
+    "cli.nobody": "(nobody signed in)",
+    "cli.switched": "switched to {name}; it was {was} before",
+    "cli.switch_failed": "could not switch to {name}: {why} (it was {was} before)",
+    "cli.slot_already": "already on this slot: {name} {region}",
+    "cli.slot_switched": "switched to {name} {region}; it was {was} before",
+    "cli.slot_failed": "could not switch to {name} {region}: {why} (it was {was} before)",
+    "cli.status_line": "signed in as: {name} ({region})",
+    "cli.unread": "credits not read yet for this slot: {why}",
+    "cli.remaining": "{remaining} left ({used} / {limit} used)",
 }

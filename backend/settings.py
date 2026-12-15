@@ -35,7 +35,7 @@ def _path(root=None):
 def defaults():
     """返回所有设置项的默认值。"""
     return {"auto_switch": False, "threshold": 95, "manual_switch_gate": False,
-            "order": [], "skip": [],
+            "order": [], "skip": [], "hidden": [],
             "full_use": [], "pick": "order",
             "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh",
@@ -65,6 +65,16 @@ def _is_key_list(value):
                     for x in value))
 
 
+def _is_name_list(value):
+    """hidden：账号名列表（和备份目录同名，比如 alice、alice-2），最多 200 个。
+
+    不能照着 order / skip 的 KEY_RE 抄：那两条存的是「邮箱|arn:aws:...」，而账号名只是
+    邮箱的本地部分，过不了 KEY_RE，抄过来会让读出来的 hidden 每次都被当坏值清空。
+    """
+    return (isinstance(value, list) and len(value) <= MAX_KEYS
+            and all(isinstance(x, str) and account_store.user_name_ok(x) for x in value))
+
+
 def _is_pinned_tools(value):
     """pinned_tools：列表，元素是已知工具 id；重复的读出来时去重；空列表合法（全部收进「更多」）。"""
     return isinstance(value, list) and all(isinstance(x, str) and x in TOOL_IDS for x in value)
@@ -84,6 +94,7 @@ _VALIDATORS = {
     "manual_switch_gate": _is_bool,
     "order": _is_key_list,
     "skip": _is_key_list,
+    "hidden": _is_name_list,
     "full_use": _is_key_list,
     "pick": _is_pick,
     "feishu": _is_feishu,
@@ -124,7 +135,7 @@ def save(updates, root=None):
 def validate(updates):
     """检查 POST /api/settings 的输入。返回 (合法的字段 dict, 第一个错误说明)。
 
-    只认 threshold、order、skip、update_check、language、ui_lang 几项；错误说明写清
+    只认 threshold、order、skip、hidden、update_check、language、ui_lang 几项；错误说明写清
     是哪一项。不认识的字段（比如旧页面发来的、已经不认的选项）直接忽略，不报错。"""
     import i18n
     rules = (
@@ -132,6 +143,7 @@ def validate(updates):
         ("manual_switch_gate", _is_bool, i18n.t("settings.manual_switch_gate_rule")),
         ("order", _is_key_list, i18n.t("settings.order_rule")),
         ("skip", _is_key_list, i18n.t("settings.skip_rule")),
+        ("hidden", _is_name_list, i18n.t("settings.hidden_rule")),
         ("full_use", _is_key_list, i18n.t("settings.full_use_rule")),
         ("pick", _is_pick, i18n.t("settings.pick_rule")),
         ("update_check", _is_bool, i18n.t("settings.update_check_rule")),

@@ -187,7 +187,7 @@ function Page() {
     if (type === "save") act("/save", { name: account.name });
     if (type === "relogin") setModal({ type: "login", mode: "relogin",
       name: account.name, region: account.region || "" });
-    if (type === "remove") setModal({ type: "remove", name: account.name });
+    if (type === "remove") setModal({ type: "remove", name: account.name }); if (type === "hide") { const hd = (cfg && cfg.hidden) || []; saveSettings({ hidden: hd.includes(account.name) ? hd.filter((n) => n !== account.name) : [...hd, account.name] }); }
   };
 
   const toggleAuto = () => api("/auto-switch", { enabled: !(poolView && poolView.enabled) })
@@ -354,7 +354,7 @@ function Page() {
       menu ? h("div", { style: { position: "fixed", inset: 0, zIndex: 25 },
         onClick: () => setMenu(null) }) : null,
       h(AccountTable, { accounts, listed, slots, busy: switching, onSwitch: requestSwitch,
-        menu, setMenu, onAction, filter, setFilter,
+        menu, setMenu, onAction, filter, setFilter, hidden: (cfg && cfg.hidden) || [],
         poolView, today, poolBusy, onRefresh: refreshPool }),
       h(ToolBar, { pinned, tools: toolButtons, moreOpen, onMore: toggleMore,
         extra: h(Btn, { quiet: true, onClick: () => setPinOpen(!pinOpen), "data-testid": "pin-open" },
