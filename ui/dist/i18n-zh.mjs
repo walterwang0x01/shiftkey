@@ -402,6 +402,12 @@ export const ZH = {
   // 手动切换的门禁：低于切换线时，手动切换也会被挡住
   "manual_gate.label": "低于切换线时不手动切",
   "manual_gate.note": "勾上后，现在这个号的用量低于切换线时，手动切换也会被挡住。",
+  "amount_line.label": "固定用量线",
+  "amount_line.off": "关闭",
+  "amount_line.save": "保存",
+  "amount_line.saved": "已保存固定用量线",
+  "amount_line.bad": "固定用量线要是 1 到 1000000 的整数；留空表示关闭",
+  "amount_line.note": "填了以后，自动切换和手动门禁改看「已用量」是否到这个数，不再看百分比。留空 = 关闭，照旧按百分比。",
   "manual_gate.saved": "已保存",
   // 隐藏账号
   "hidden.hide": "隐藏这个账号",
