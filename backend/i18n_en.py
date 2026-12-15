@@ -539,7 +539,7 @@ EN = {
     "cli.bad_on_off": "the value must be on or off",
     "cli.set_done": "saved",
     "cli.crashed": "something went wrong: {why}",
-    "cli.usage": "usage: python3 cli.py list [--cached] | refresh | use <name> | use-slot <name> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|manual-gate <value> | save [NAME] | login | export <FILE> [NAME...] | import <FILE>",
+    "cli.usage": "usage: python3 cli.py list [--cached] | refresh | use <name> | use-slot <name> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|manual-gate <value> | save [NAME] | login | export <FILE> [NAME...] | import <FILE> | rename <OLD> <NEW>",
     "cli.refresh_failed": "Could not refresh credits, showing the last stored readings: {why}",
     "cli.refresh_timeout": "Reading credits took longer than {seconds} seconds",
     "cli.refresh_busy": "Another process is reading credits, using the stored readings",
