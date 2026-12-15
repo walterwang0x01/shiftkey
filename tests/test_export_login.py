@@ -151,9 +151,18 @@ class ExportCase(TempCase):
                                 ask=ask or (lambda prompt: PASSWORD),
                                 clock=clock or (lambda: FIXED_TS))
 
-    def msg(self, key, **fields):
+    def msg(self, key, platform=None, **fields):
         """英文那份的期望文字（和脚本用同一张表算）。"""
+        key = self.module._message_key(key, platform or sys.platform)    # Mac 上还是原键
         return self.module.MESSAGES["en"][key].format(**fields)
+
+    def mac_shaped_home(self):
+        """save_from_home 只认 Mac 形状的 HOME：把假库拷一份放进去（Mac 上就是同一个位置）。"""
+        home = os.path.join(self.tmp, "mac-shaped-home")
+        db = os.path.join(home, "Library", "Application Support", "kiro-cli", "data.sqlite3")
+        os.makedirs(os.path.dirname(db), exist_ok=True)
+        shutil.copy(self.db, db)
+        return home
 
     def export_files(self):
         """输出目录里现在有哪些文件。"""
@@ -192,7 +201,7 @@ class RoundTripTest(ExportCase):
         other = account_store.AccountStore(
             root=os.path.join(self.tmp, "other"), db_path=self.db,
             cli_path="/fake/kiro-cli", cli_runner=self.cli, keychain_runner=self.kc)
-        ok, _said = other.save_from_home(NAME, self.home, self.who)
+        ok, _said = other.save_from_home(NAME, self.mac_shaped_home(), self.who)
         self.assertTrue(ok)
 
         for filename in export_import.ENCRYPTED_FILES:
@@ -354,7 +363,7 @@ class EnvironmentTest(ExportCase):
             code = self.module.check_environment("darwin", (3, 8, 9), True)
         self.assertEqual(code, self.module.NO_PYTHON)
         written = "".join(call[0][0] for call in err.write.call_args_list)
-        self.assertIn(self.msg("python_too_old"), written)
+        self.assertIn(self.msg("python_too_old", platform="darwin"), written)
         self.assertNotIn("pip install", written)
 
     def test_missing_cryptography(self):
@@ -363,8 +372,8 @@ class EnvironmentTest(ExportCase):
             code = self.module.check_environment("darwin", (3, 9, 6), False)
         self.assertEqual(code, self.module.NO_PYTHON)
         written = "".join(call[0][0] for call in err.write.call_args_list)
-        venv = self.msg("venv_command", version=self.module.PINNED_CRYPTOGRAPHY)
-        uv = self.msg("uv_command", version=self.module.PINNED_CRYPTOGRAPHY)
+        venv = self.msg("venv_command", platform="darwin", version=self.module.PINNED_CRYPTOGRAPHY)
+        uv = self.msg("uv_command", platform="darwin", version=self.module.PINNED_CRYPTOGRAPHY)
         self.assertIn(venv, written)
         self.assertIn(uv, written)
         command = [line for line in written.splitlines()
@@ -654,6 +663,7 @@ class ArgsTest(ExportCase):
 
 
 class OutputTest(ExportCase):
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root 写得进只读目录")
     def test_output_dir_that_cannot_be_written(self):
         """输出文件创建失败：退出码 10。"""
         os.chmod(self.downloads, 0o500)
@@ -818,7 +828,7 @@ class NoDevregTest(ExportCase):
         other = account_store.AccountStore(
             root=os.path.join(self.tmp, "other"), db_path=self.db,
             cli_path="/fake/kiro-cli", cli_runner=self.cli, keychain_runner=self.kc)
-        self.assertTrue(other.save_from_home(NAME, self.home, self.who)[0])
+        self.assertTrue(other.save_from_home(NAME, self.mac_shaped_home(), self.who)[0])
         for filename in export_import.ENCRYPTED_FILES:
             self.assertEqual(self.store.read_backup_raw(NAME, filename),
                              other.read_backup_raw(NAME, filename), filename)
