@@ -402,4 +402,8 @@ export const EN = {
   "manual_gate.label": "Do not switch manually below the threshold",
   "manual_gate.note": "When on, a manual switch is blocked while the current account is below the switching threshold.",
   "manual_gate.saved": "Saved",
+  "hidden.hide": "Hide this account",
+  "hidden.unhide": "Unhide",
+  "hidden.show": "Show hidden ({count})",
+  "hidden.tag": "Hidden",
 };

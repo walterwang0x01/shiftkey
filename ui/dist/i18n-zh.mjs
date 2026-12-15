@@ -403,4 +403,9 @@ export const ZH = {
   "manual_gate.label": "低于切换线时不手动切",
   "manual_gate.note": "勾上后，现在这个号的用量低于切换线时，手动切换也会被挡住。",
   "manual_gate.saved": "已保存",
+  // 隐藏账号
+  "hidden.hide": "隐藏这个账号",
+  "hidden.unhide": "取消隐藏",
+  "hidden.show": "显示隐藏的 ({count})",
+  "hidden.tag": "已隐藏",
 };

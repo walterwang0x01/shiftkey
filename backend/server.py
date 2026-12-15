@@ -154,6 +154,7 @@ def settings_view():
     return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
             "manual_switch_gate": cfg["manual_switch_gate"],
             "order": list(cfg["order"]), "skip": list(cfg["skip"]),
+            "hidden": list(cfg["hidden"]),
             "full_use": list(cfg["full_use"]),
             "pick": cfg.get("pick", "order"),
             "update_check": cfg["update_check"],
