@@ -12,6 +12,7 @@ from unittest import mock
 import _support
 from _support import TempCase, make_db
 
+import account_store
 import backup_files
 import keychain
 import os_linux
@@ -44,6 +45,25 @@ class LinuxTokenReadTests(TempCase):
         self.assertIn(keychain.SERVICE_TOKEN, msg)
         self.assertNotIn("钥匙串", msg)
         self.assertFalse(os.path.exists(os.path.join(self.root, "t1", "token.hex")))
+
+    def test_missing_database_file_says_it_does_not_exist(self):
+        gone = os.path.join(self.tmp, "gone.sqlite3")
+        self.store.db_path = gone
+        ok, msg = self.store.save_account("t1")
+        self.assertFalse(ok)
+        self.assertIn(gone, msg)
+        self.assertIn("不存在", msg)
+        self.assertNotIn("auth_kv", msg)
+
+    def test_no_sqlite_tool_says_to_install_it(self):
+        self.store.sql_runner = None
+        self.store.sqlite_bin = "no-such-sqlite3-bin"
+        with mock.patch.object(account_store.kiro_db, "_run_python",
+                               return_value=(False, "")):
+            ok, msg = self.store.save_account("t1")
+        self.assertFalse(ok)
+        self.assertIn("apt install sqlite3", msg)
+        self.assertNotIn("auth_kv", msg)
 
 
 if __name__ == "__main__":
