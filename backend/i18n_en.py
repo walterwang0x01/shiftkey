@@ -237,6 +237,7 @@ EN = {
     "account_store.bad_name_with_dot": ("Account names may only use letters, digits, dots, dashes and underscores, "
                                         "may not start with a dot, up to 40 characters"),
     "account_store.not_logged_in_save": "Does not look signed in right now; run kiro-cli login in a terminal first, then back up",
+    "account_store.no_token_db": "Cannot get the login token: no {key} row in the auth_kv table of the kiro-cli database {path} (missing, unreadable, or not logged in)",
     "account_store.no_token_keychain": "Cannot get the login token (the system keychain may have denied access)",
     "account_store.saved_backup": "Backed up \"{name}\" ({email})",
     "account_store.unknown_email": "unknown email",
