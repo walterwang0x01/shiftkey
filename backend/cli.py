@@ -351,6 +351,9 @@ def run(argv, out=print):
         else:
             out(i18n.t("cli.usage"))
             return 2
+    except KeyboardInterrupt:     # 口令提示处按 Ctrl+C：报已取消，不打栈
+        out(i18n.t("cli.failed", why=i18n.t("cli.cancelled")))
+        return 1
     except Exception as exc:      # 出什么错都只报失败，不把程序崩掉
         out(i18n.t("cli.failed", why=i18n.t("cli.crashed", why=exc)))
         return 1

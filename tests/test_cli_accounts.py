@@ -79,6 +79,20 @@ class ExportEmptyTests(AccountCliCase):
         self.assertFalse(os.path.exists(path))
 
 
+class CancelTests(AccountCliCase):
+    def test_ctrl_c_at_the_passphrase_prompt_fails_with_cancelled(self):
+        self.run_cli("save", "mine")
+        path = os.path.join(self.tmp, "c.skex")
+        with mock.patch("getpass.getpass", side_effect=KeyboardInterrupt):
+            try:
+                code, lines = self.run_cli("export", path)
+            except KeyboardInterrupt:
+                self.fail("Ctrl+C escaped run()")
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(lines, ["失败：已取消"])
+        self.assertFalse(os.path.exists(path))
+
+
 class ExportImportTests(AccountCliCase):
     def setUp(self):
         super().setUp()

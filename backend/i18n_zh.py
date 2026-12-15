@@ -477,6 +477,7 @@ ZH = {
     "cli.ok": "成功",
     "cli.ok_line": "成功：{msg}",
     "cli.failed": "失败：{why}",
+    "cli.cancelled": "已取消",
     "cli.crashed": "出错了：{why}",
     "cli.usage": "用法：python3 cli.py list | use <名字> | use-slot <名字> <arn> | status | file-key enable|status | watch | save <名字> | login | export <文件> [名字...] | import <文件>",
     "cli.list_header": "账号\t区域\t已用\t超额",
