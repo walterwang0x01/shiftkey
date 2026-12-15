@@ -25,6 +25,7 @@ class FakeCredits:
     """代替 PoolCredits：读数按 pct 给，不联网。"""
     pct = {}
     store = None
+    refreshed = 0
 
     def __init__(self, store, state):
         FakeCredits.store = store
@@ -37,6 +38,10 @@ class FakeCredits:
     def refresh_in_background(self):
         pass
 
+    def refresh_all(self):
+        FakeCredits.refreshed += 1
+        return []
+
 
 class WatchCase(unittest.TestCase):
     def setUp(self):
@@ -47,6 +52,7 @@ class WatchCase(unittest.TestCase):
         self.notes = []
         self.busy = ""
         FakeCredits.pct = {}
+        FakeCredits.refreshed = 0
         state = pool_state.PoolState(self.store, "kiro-cli", self.picker, root=self.root,
                                      clock=lambda: 1000, today="2026-11-25",
                                      notifier=self.notes.append)
@@ -55,6 +61,7 @@ class WatchCase(unittest.TestCase):
         for target, name, value in (
                 (cli, "_is_linux", lambda: True),
                 (cli, "STORE", self.store), (cli, "POOL", state), (cli, "AUTO", None),
+                (cli, "CREDITS", None),
                 (pool_credits, "PoolCredits", FakeCredits),
                 (auto_switch, "terminal_busy", lambda: self.busy)):
             patcher = mock.patch.object(target, name, value)
@@ -95,10 +102,11 @@ class WatchTests(WatchCase):
         FakeCredits.pct[("a@example.com", US)] = 99
         off, lines = self.tick()
         self.assertTrue(off)
-        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(len(lines), 2, lines)      # 一行「没打开」+ 一行额度
         self.assertEqual(self.where(), ("a@example.com", US))
         off, lines = self.tick(was_off=True)
-        self.assertEqual(lines, [])
+        self.assertEqual(len(lines), 1, lines)      # 「没打开」只说一回，额度每轮读
+        self.assertIn("额度", lines[0])
 
     def test_on_and_below_the_line_does_not_switch(self):
         self.auto()

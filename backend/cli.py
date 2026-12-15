@@ -5,14 +5,15 @@
 同一批模块：account_store（账号列表）、pool_state（额度、切换）、manual_switch
 （切换 + 切完核对 / 没生效照留底换回）、os_select（按系统取路径和 kiro-cli）。
 
-    python3 cli.py list
+    python3 cli.py list [--cached]
     python3 cli.py use <名字>
     python3 cli.py use-slot <名字> <arn>
-    python3 cli.py status
+    python3 cli.py status [--cached]
+    python3 cli.py refresh
     python3 cli.py file-key enable | status
     python3 cli.py watch
     python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set manual-gate on|off
-    python3 cli.py save <名字> | login | export <文件> [名字...] | import <文件>
+    python3 cli.py save [名字] | login | export <文件> [名字...] | import <文件>
 
 每条命令都打印「成功」或「失败：原因」；退出码 0 成功、1 失败、2 用法不对。
 任何一步出错只报失败，不会带着栈崩出去。
@@ -43,6 +44,8 @@ import settings
 STORE = None
 POOL = None
 AUTO = None
+CREDITS = None
+REFRESH_TIMEOUT = 30    # 命令行里读一遍额度最多等多少秒
 
 
 def _os():
@@ -71,6 +74,43 @@ def pool_state_instance():
     elif POOL.store is not store():
         POOL.store = store()
     return POOL
+
+
+def credits_instance():
+    """读额度的那个对象；命令行里没有网页后台的定时线程，要读就得自己调它。"""
+    global CREDITS
+    if (CREDITS is None or getattr(CREDITS, "store", None) is not store()
+            or getattr(CREDITS, "pool_state", None) is not pool_state_instance()):
+        CREDITS = pool_credits.PoolCredits(store(), pool_state_instance())
+    return CREDITS
+
+
+def _refresh():
+    """同步把每个账号每个区域的额度读一遍，最多等 REFRESH_TIMEOUT 秒。
+
+    返回 (有没有读成, 原因)：别处正在读（refresh_all 回 None）算「没读」但没有原因，直接用已存读数；
+    超时或出错不抛，原因交给调用的人说，显示的就是已存读数。"""
+    box = {}
+
+    def work():
+        try:
+            box["done"] = credits_instance().refresh_all()
+        except Exception as exc:
+            box["error"] = exc
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(REFRESH_TIMEOUT)
+    if thread.is_alive():
+        return False, i18n.t("cli.refresh_timeout", seconds=REFRESH_TIMEOUT)
+    if "error" in box:
+        return False, i18n.t("cli.crashed", why=box["error"])
+    return box.get("done") is not None, ""
+
+
+def _slot_why(slot):
+    """这一格没读到的具体原因；没记过原因就是空串。"""
+    return ((slot.get("error") or {}).get("text") or "").strip()
 
 
 def current_email():
@@ -108,8 +148,13 @@ def _text(msg):
     return i18n.t(str(msg))
 
 
-def cmd_list(out):
-    """列出池子里每一格（账号 × 区域）：名字、区域、用了百分之几、超额没有。"""
+def cmd_list(out, cached=False):
+    """列出池子里每一格（账号 × 区域）：名字、邮箱、区域、用了百分之几、超额没有。
+    默认先读一遍额度；cached 只看已存的读数，不联网。"""
+    if not cached:
+        ok, why = _refresh()
+        if why:
+            out(i18n.t("cli.refresh_failed", why=why))
     slots = pool_state_instance().view()["slots"]
     if not slots:
         return False, i18n.t("cli.no_accounts")
@@ -118,6 +163,7 @@ def cmd_list(out):
         name = i18n.t("cli.current_name", name=slot["name"]) if slot["current"] else slot["name"]
         out(i18n.t("cli.list_row",
                    name=name,
+                   email=slot["email"],
                    region=slot["region"] or i18n.t("cli.no_region"),
                    used=_pct_text(slot["reading"]),
                    over=_over_text(slot["reading"])))
@@ -163,11 +209,15 @@ def cmd_use_slot(name, arn):
     return False, i18n.t("cli.slot_failed", name=name, region=label, was=was, why=_text(msg))
 
 
-def cmd_status(out):
-    """现在用的是哪个账号、这一格还剩多少。"""
+def cmd_status(out, cached=False):
+    """现在用的是哪个账号、这一格还剩多少。默认先读一遍额度；cached 只看已存的读数。"""
     email = current_email()
     if not email:
         return False, i18n.t("pool_credits.not_logged_in")
+    if not cached:
+        ok, why = _refresh()
+        if why:
+            out(i18n.t("cli.refresh_failed", why=why))
     arn = store().current_profile()["arn"]
     label = regions.kiro_label(profile_picker.region_of(arn)) if arn else ""
     cur = next((s for s in pool_state_instance().view()["slots"] if s["current"]), None)
@@ -175,11 +225,39 @@ def cmd_status(out):
                region=label or i18n.t("cli.no_region")))
     reading = (cur or {}).get("reading")
     if not isinstance(reading, dict):
-        why = ((cur or {}).get("error") or {}).get("text") or i18n.t("server.reading_credits")
+        why = _slot_why(cur or {}) or i18n.t("cli.never_read")
         return True, i18n.t("cli.unread", why=why)
     out(i18n.t("cli.remaining", remaining=_num(reading.get("remaining")),
                used=_num(reading.get("used")), limit=_num(reading.get("limit"))))
     return True, ""
+
+
+def cmd_refresh(out):
+    """现在就读一遍所有账号所有区域的额度，打印每一格的结果；读不到写出原因。"""
+    ok, why = _refresh()
+    if why:
+        return False, why
+    if not ok:
+        out(i18n.t("cli.refresh_busy"))
+    slots = pool_state_instance().view()["slots"]
+    if not slots:
+        return False, i18n.t("cli.no_accounts")
+    good = 0
+    for slot in slots:
+        name = slot["name"] or slot["email"]
+        region = slot["region"] or i18n.t("cli.no_region")
+        reading = slot["reading"]
+        if isinstance(reading, dict) and not slot.get("error"):
+            good += 1
+            out(i18n.t("cli.refresh_row", name=name, region=region,
+                       used=_num(reading.get("used")), remaining=_num(reading.get("remaining")),
+                       limit=_num(reading.get("limit")), over=_over_text(reading)))
+        else:
+            out(i18n.t("cli.refresh_fail_row", name=name, region=region,
+                       why=_slot_why(slot) or i18n.t("cli.never_read")))
+    if good == 0:
+        return False, i18n.t("cli.refresh_all_failed", total=len(slots))
+    return True, i18n.t("cli.refresh_done", good=good, total=len(slots))
 
 
 def cmd_file_key(action, out):
@@ -242,8 +320,12 @@ def cmd_set(key, value):
     return True, i18n.t("cli.set_done")
 
 
-def cmd_save(name):
-    """把当前 kiro-cli 登录备份成这个名字：名字已有就只能更新同一个账号，否则新建。"""
+def cmd_save(name=None):
+    """把当前 kiro-cli 登录备份成这个名字：名字已有就只能更新同一个账号，否则新建。
+    不带名字就用账号原名（和 login 一样）。"""
+    if name is None:
+        ok, msg, saved = store().save_current()
+        return ok, (i18n.t("cli.saved", name=saved) if ok else msg)
     if not account_store.NAME_RE.match(name):
         return False, i18n.t("route.bad_account_name")
     if store().exists(name):
@@ -321,12 +403,25 @@ def auto_instance():
     """自动切换：和 server.auto_instance 一样的构造，只是不查 Kiro Crew（没有网关也能切）。"""
     global AUTO
     if AUTO is None:
-        credits = pool_credits.PoolCredits(store(), pool_state_instance())
+        credits = credits_instance()
         AUTO = auto_switch.AutoSwitch(
             pool_state_instance(), credits.read_current,
             terminal=auto_switch.terminal_busy, crew=auto_switch._idle_crew,
             on_switched=credits.refresh_in_background)
     return AUTO
+
+
+def _watch_credits(out, stamp):
+    """自动切换关着时每轮也读一次额度，打印一行已用/剩余（读不到就打原因）。"""
+    ok, why = _refresh()
+    cur = next((s for s in pool_state_instance().view()["slots"] if s["current"]), None)
+    reading = (cur or {}).get("reading")
+    if isinstance(reading, dict):
+        out(i18n.t("cli.watch_credits", time=stamp, used=_num(reading.get("used")),
+                   remaining=_num(reading.get("remaining")), limit=_num(reading.get("limit"))))
+    else:
+        out(i18n.t("cli.watch_credits_unread", time=stamp,
+                   why=why or _slot_why(cur or {}) or i18n.t("cli.never_read")))
 
 
 def watch_once(out, was_off=False):
@@ -336,6 +431,7 @@ def watch_once(out, was_off=False):
     if not settings.load(auto.root)["auto_switch"]:
         if not was_off:
             out(i18n.t("cli.watch_off", time=stamp))
+        _watch_credits(out, stamp)
         return True
     data = auto.check_once()
     out(i18n.t("cli.watch_line", time=stamp, status=data.get("status") or "-",
@@ -369,10 +465,12 @@ def run(argv, out=print):
     """跑一条命令，返回退出码：0 成功、1 失败、2 用法不对。失败也不抛异常出去。"""
     cmd, rest = (argv[0], list(argv[1:])) if argv else ("", [])
     try:
-        if cmd == "list" and not rest:
-            ok, msg = cmd_list(out)
-        elif cmd == "status" and not rest:
-            ok, msg = cmd_status(out)
+        if cmd == "list" and rest in ([], ["--cached"]):
+            ok, msg = cmd_list(out, cached=bool(rest))
+        elif cmd == "status" and rest in ([], ["--cached"]):
+            ok, msg = cmd_status(out, cached=bool(rest))
+        elif cmd == "refresh" and not rest:
+            ok, msg = cmd_refresh(out)
         elif cmd == "use" and len(rest) == 1:
             ok, msg = cmd_use(rest[0])
         elif cmd == "use-slot" and len(rest) == 2:
@@ -385,8 +483,8 @@ def run(argv, out=print):
             ok, msg = cmd_settings(out)
         elif cmd == "set" and len(rest) == 2 and rest[0] in SET_KEYS:
             ok, msg = cmd_set(*rest)
-        elif cmd == "save" and len(rest) == 1:
-            ok, msg = cmd_save(rest[0])
+        elif cmd == "save" and len(rest) <= 1:
+            ok, msg = cmd_save(*rest)
         elif cmd == "login" and not rest:
             ok, msg = cmd_login()
         elif cmd == "export" and rest:

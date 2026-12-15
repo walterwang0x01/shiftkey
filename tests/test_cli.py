@@ -42,6 +42,26 @@ class CliPicker:
         return True, ""
 
 
+class FakeRefresh:
+    """代替 PoolCredits：refresh_all 只记次数，需要时按 effect 往池子里写读数；不联网。"""
+
+    def __init__(self, store, pool, effect=None, result=()):
+        self.store = store
+        self.pool_state = pool
+        self.effect = effect
+        self.result = result
+        self.calls = 0
+
+    def refresh_all(self):
+        self.calls += 1
+        if self.effect:
+            self.effect(self)
+        return self.result
+
+    def read_current(self):
+        return False, "fake", None
+
+
 class CliCase(TempCase):
     def setUp(self):
         super().setUp()
@@ -58,7 +78,10 @@ class CliCase(TempCase):
         self.pool = pool_state.PoolState(
             self.store, "/fake/kiro-cli", self.picker, root=self.tmp,
             clock=lambda: 1000, today="2026-11-25", notifier=lambda text: None)
-        for target, name, value in ((cli, "STORE", self.store), (cli, "POOL", self.pool)):
+        # 默认的假读额度：什么都不写（命令行默认会刷新，不能让测试联网）
+        self.credits = FakeRefresh(self.store, self.pool)
+        for target, name, value in ((cli, "STORE", self.store), (cli, "POOL", self.pool),
+                                    (cli, "CREDITS", self.credits)):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
