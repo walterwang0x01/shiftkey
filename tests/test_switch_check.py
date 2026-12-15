@@ -215,6 +215,34 @@ class ApplyTests(SwitchCase):
         self.assertEqual(self.files(), before)
 
 
+class LinuxReadTests(SwitchCase):
+    """Linux 上令牌从库里的 auth_kv 读：留底后没动要判没变，换了令牌要判变了。"""
+
+    def setUp(self):
+        super().setUp()
+        import os_linux
+        import os_select
+        patcher = mock.patch.object(os_select, "current", lambda: os_linux)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.snap = switch_check.take(self.store)
+
+    def test_take_holds_the_token_from_the_database(self):
+        self.assertEqual(self.snap["token"], b"TOKEN-IN-DB")
+
+    def test_an_untouched_login_is_not_changed(self):
+        self.assertFalse(switch_check.changed(self.store, self.snap))
+
+    def test_an_untouched_login_is_verified(self):
+        self.assertEqual(switch_check._verified(self.store, self.snap), (True, ""))
+
+    def test_another_token_is_changed_and_not_verified(self):
+        _support.set_token(self.db, "TOKEN-B")
+        self.assertTrue(switch_check.changed(self.store, self.snap))
+        ok, _msg = switch_check._verified(self.store, self.snap)
+        self.assertFalse(ok)
+
+
 class OutcomeTests(unittest.TestCase):
     """给人看的那句话里不带邮箱、ARN 和账号数字。"""
 
