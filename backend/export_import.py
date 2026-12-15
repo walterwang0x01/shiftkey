@@ -129,9 +129,11 @@ class ExportImport:
         self.clock = clock
 
     # ---------- 导出 ----------
-    def build_payload(self):
+    def build_payload(self, names=None):
         accounts = {}
         for name in self.store.names():
+            if names is not None and name not in names:
+                continue
             files = {}
             for filename in FILES:
                 try:
@@ -153,8 +155,8 @@ class ExportImport:
                 accounts[name] = files
         return {"v": 1, "exported_at": int(self.clock()), "accounts": accounts}
 
-    def export_bytes(self, password):
-        payload = json.dumps(self.build_payload(), ensure_ascii=False,
+    def export_bytes(self, password, names=None):
+        payload = json.dumps(self.build_payload(names), ensure_ascii=False,
                              sort_keys=True).encode("utf-8")
         return encrypt(payload, password)
 
@@ -349,3 +351,27 @@ def default_export_dir():
     home = os.path.expanduser("~")
     downloads = os.path.join(home, "Downloads")
     return downloads if os.path.isdir(downloads) else home
+
+
+def import_message(result):
+    """导入结果的说明文字：网页和命令行共用。"""
+    msg = i18n.t("server.imported_count", count=len(result["imported"]))
+    if result["skipped"]:
+        msg += (i18n.t("server.skipped_same_name", count=len(result["skipped"]))
+            + i18n.t("server.name_joiner").join(result["skipped"]))
+    joiner = i18n.t("server.name_joiner")
+    if result.get("renamed"):
+        pairs = [i18n.t("server.import_rename_pair", old=o, new=n)
+                 for o, n in result["renamed"]]
+        msg += i18n.t("server.import_renamed", count=len(pairs)) + joiner.join(pairs)
+    if result.get("already"):
+        items = [n if n == here else i18n.t("server.import_already_other",
+                                            name=n, local=here)
+                 for n, here in result["already"]]
+        msg += i18n.t("server.import_already", count=len(items)) + joiner.join(items)
+        if any(n == here for n, here in result["already"]):
+            msg += i18n.t("server.import_already_hint")
+    for key, names in (("server.import_invalid", result.get("invalid")),
+                       ("server.import_not_written", result.get("failed"))):
+        if names: msg += i18n.t(key, count=len(names)) + joiner.join(names)
+    return msg

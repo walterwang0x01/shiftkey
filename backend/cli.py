@@ -9,17 +9,26 @@
     python3 cli.py use <名字>
     python3 cli.py use-slot <名字> <arn>
     python3 cli.py status
+    python3 cli.py file-key enable | status
+    python3 cli.py watch
+    python3 cli.py save <名字> | login | export <文件> [名字...] | import <文件>
 
 每条命令都打印「成功」或「失败：原因」；退出码 0 成功、1 失败、2 用法不对。
 任何一步出错只报失败，不会带着栈崩出去。
 """
 from __future__ import annotations
 
+import getpass
 import os
+import signal
+import subprocess
 import sys
+import threading
+import time
 
 import account_store
 import auto_switch
+import export_import
 import i18n
 import manual_switch
 import os_select
@@ -32,6 +41,7 @@ import settings
 # 测试替换成指到临时目录的实例（和 server.py 里 STORE_OBJ / POOL_STATE 一个用法）
 STORE = None
 POOL = None
+AUTO = None
 
 
 def _os():
@@ -171,6 +181,139 @@ def cmd_status(out):
     return True, ""
 
 
+def cmd_file_key(action, out):
+    """Linux 没有钥匙环时，用本机文件存备份钥匙：enable 建文件，status 看放在哪。"""
+    mod = _os()
+    if not hasattr(mod, "file_key_create"):
+        return False, i18n.t("cli.file_key_linux_only")
+    where, mode = mod.key_status()
+    if action == "status":
+        out(i18n.t("cli.file_key_" + where, mode=mode))
+        return True, ""
+    if where == "keyring":
+        return False, i18n.t("cli.file_key_has_keyring")
+    if where == "file":
+        return False, i18n.t("cli.file_key_exists", path=mod.key_file_path())
+    state, path = mod.file_key_create()
+    if state != mod.OK:
+        return False, i18n.t("cli.file_key_not_created", path=path)
+    out(i18n.t("cli.file_key_risk"))
+    return True, i18n.t("cli.file_key_created", path=path)
+
+
+def cmd_save(name):
+    """把当前 kiro-cli 登录备份成这个名字：名字已有就只能更新同一个账号，否则新建。"""
+    if not account_store.NAME_RE.match(name):
+        return False, i18n.t("route.bad_account_name")
+    if store().exists(name):
+        return store().update_backup(name)
+    ok, msg = store().save_account(name)
+    return ok, (i18n.t("cli.saved", name=name) if ok else msg)
+
+
+def _run_login():
+    """调 kiro-cli login，输出和输入都原样接在终端上（没有图形界面时它自己走设备码）。"""
+    return subprocess.call([_cli_path(), "login"])
+
+
+def cmd_login():
+    """登录，成功后按邮箱本地部分备份（这个号存过就更新那一份）。"""
+    if _run_login() != 0:
+        return False, i18n.t("cli.login_failed")
+    ok, msg, name = store().save_current()
+    return ok, (i18n.t("cli.login_saved", name=name) if ok else msg)
+
+
+def _passphrase(confirm=False):
+    """口令只从环境变量 SHIFTKEY_PASSPHRASE 或交互输入拿，不进命令行参数。"""
+    text = os.environ.get("SHIFTKEY_PASSPHRASE")
+    if text is not None:
+        return text
+    text = getpass.getpass(i18n.t("cli.ask_passphrase"))
+    if confirm and getpass.getpass(i18n.t("cli.ask_passphrase_again")) != text:
+        return None
+    return text
+
+
+def cmd_export(path, names):
+    """把备份导出成加密的 .skex 文件；不覆盖已有文件。"""
+    unknown = [n for n in names if not store().exists(n)]
+    if unknown:
+        return False, i18n.t("cli.no_such_account", names=", ".join(unknown))
+    password = _passphrase(confirm=True)
+    if not password:
+        return False, i18n.t("cli.passphrase_bad")
+    try:
+        blob = export_import.ExportImport(store()).export_bytes(password, set(names) or None)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False, i18n.t("cli.file_exists", path=path)
+    except export_import.ExportError as exc:
+        return False, str(exc)
+    with os.fdopen(fd, "wb") as f:
+        f.write(blob)
+    return True, i18n.t("server.exported_to", path=path)
+
+
+def cmd_import(path):
+    """导入 .skex 文件，同名、同号的处理和网页端一样。"""
+    try:
+        with open(os.path.expanduser(path), "rb") as f:
+            blob = f.read()
+    except OSError:
+        return False, i18n.t("server.file_unreadable")
+    password = _passphrase()
+    if not password:
+        return False, i18n.t("cli.passphrase_bad")
+    try:
+        result = export_import.ExportImport(store()).import_bytes(blob, password)
+    except export_import.ExportError as exc:
+        return False, str(exc)
+    return True, export_import.import_message(result)
+
+
+def auto_instance():
+    """自动切换：和 server.auto_instance 一样的构造，只是不查 Kiro Crew（没有网关也能切）。"""
+    global AUTO
+    if AUTO is None:
+        credits = pool_credits.PoolCredits(store(), pool_state_instance())
+        AUTO = auto_switch.AutoSwitch(
+            pool_state_instance(), credits.read_current,
+            terminal=auto_switch.terminal_busy, crew=auto_switch._idle_crew,
+            on_switched=credits.refresh_in_background)
+    return AUTO
+
+
+def watch_once(out, was_off=False):
+    """查一次，打印一行带时间的日志；返回「开关是不是关着」，下一次用来只提示一回。"""
+    stamp = time.strftime("%H:%M:%S")
+    auto = auto_instance()
+    if not settings.load(auto.root)["auto_switch"]:
+        if not was_off:
+            out(i18n.t("cli.watch_off", time=stamp))
+        return True
+    data = auto.check_once()
+    out(i18n.t("cli.watch_line", time=stamp, status=data.get("status") or "-",
+               detail=data.get("detail") or ""))
+    return False
+
+
+def cmd_watch(out, stop=None, interval=auto_switch.INTERVAL):
+    """前台常驻：每隔一阵查一次额度，开关打开时到线就切。Ctrl+C 或 SIGTERM 退出。"""
+    if stop is None:
+        stop = threading.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: stop.set())
+    was_off = False
+    while not stop.is_set():
+        try:
+            was_off = watch_once(out, was_off)
+        except Exception as exc:      # 一次出错不让常驻的进程退出，下一轮再试
+            out(i18n.t("cli.failed", why=i18n.t("cli.crashed", why=exc)))
+        stop.wait(interval)
+    return True, i18n.t("cli.watch_stopped")
+
+
 def run(argv, out=print):
     """跑一条命令，返回退出码：0 成功、1 失败、2 用法不对。失败也不抛异常出去。"""
     cmd, rest = (argv[0], list(argv[1:])) if argv else ("", [])
@@ -183,6 +326,18 @@ def run(argv, out=print):
             ok, msg = cmd_use(rest[0])
         elif cmd == "use-slot" and len(rest) == 2:
             ok, msg = cmd_use_slot(rest[0], rest[1])
+        elif cmd == "file-key" and len(rest) == 1 and rest[0] in ("enable", "status"):
+            ok, msg = cmd_file_key(rest[0], out)
+        elif cmd == "watch" and not rest:
+            ok, msg = cmd_watch(out)
+        elif cmd == "save" and len(rest) == 1:
+            ok, msg = cmd_save(rest[0])
+        elif cmd == "login" and not rest:
+            ok, msg = cmd_login()
+        elif cmd == "export" and rest:
+            ok, msg = cmd_export(rest[0], rest[1:])
+        elif cmd == "import" and len(rest) == 1:
+            ok, msg = cmd_import(rest[0])
         else:
             out(i18n.t("cli.usage"))
             return 2

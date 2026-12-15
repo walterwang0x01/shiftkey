@@ -326,6 +326,10 @@ minute; ShiftKey updates the credits about every 10 minutes.
 Use only one account switching tool on a machine at a time. They all switch the
 same `kiro-cli` login.
 
+## Auto switch on a server without Kiro Crew
+
+`python3 backend/cli.py watch` runs the auto switch in the foreground, with no web page and no Kiro Crew. It only switches when auto switch is turned on in the settings; otherwise it just prints a line and keeps watching. Ctrl+C or SIGTERM stops it. As a service, copy `deploy/shiftkey-watch.service` to `~/.config/systemd/user/`, fix the path in `ExecStart`, then run `systemctl --user daemon-reload && systemctl --user enable --now shiftkey-watch`. Read the log with `journalctl --user -u shiftkey-watch -f`.
+
 ## Development
 
 The tests need the `cryptography` package, which encrypts export files. The
@@ -603,6 +607,10 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 ## 一台电脑只用一个切换工具
 
 一台电脑上同时只用一个账号切换工具，它们切的是同一个 `kiro-cli` 登录。
+
+## 没有 Kiro Crew 的服务器上自动切换
+
+`python3 backend/cli.py watch` 在前台跑自动切换，不要网页，也不要 Kiro Crew。只有设置里打开了自动切换才会切，没打开就打印一行提示，继续看着。Ctrl+C 或 SIGTERM 退出。想当服务跑：把 `deploy/shiftkey-watch.service` 复制到 `~/.config/systemd/user/`，改好 `ExecStart` 里的路径，再运行 `systemctl --user daemon-reload && systemctl --user enable --now shiftkey-watch`。看日志：`journalctl --user -u shiftkey-watch -f`。
 
 ## 开发
 
