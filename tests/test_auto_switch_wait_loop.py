@@ -83,6 +83,29 @@ class WaitLoopTests(unittest.TestCase):
         # 线程收尾之后没有遗留的后台线程仍握着锁
         self.assertFalse(self.auto.lock.locked())
 
+    def test_fixed_line_and_no_reading_ends_quietly_without_switching(self):
+        """设了固定用量线、读不到额度也没有缓存读数：线程不抛异常、不切。"""
+        settings.save({"threshold_amount": 10000}, self.root)
+        self.auto.usage_reader = lambda: (False, "读不到", None)
+        errors = []
+        old_hook = threading.excepthook
+        threading.excepthook = lambda args: errors.append(args.exc_type)
+        self.addCleanup(setattr, threading, "excepthook", old_hook)
+        data = pool_state.load(self.root)
+        data["status"] = "waiting"
+        data["readings"] = {}
+        pool_state.save(data, self.root)
+        email, arn = self.store.email, self.store.arn
+        self.auto._waiting_slot = pool_state.slot_key(email, arn)
+        self.auto._start_wait()
+        self.assertTrue(wait_until(lambda: self.auto.waiting is False))
+        self.assertEqual(errors, [])
+        self.assertEqual((self.store.email, self.store.arn), (email, arn))
+        data = pool_state.load(self.root)
+        self.assertEqual(data["status"], "ok")
+        self.assertIn("-", data["detail"])
+        self.assertFalse(self.auto.lock.locked())
+
 
 if __name__ == "__main__":
     unittest.main()
