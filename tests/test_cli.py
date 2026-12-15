@@ -15,7 +15,9 @@ from _support import (EU_ARN, Proc, TempCase, US_ARN, cli_from_db, read_kv, set_
 import account_store
 import cli
 import keychain
+import pool_credits
 import pool_state
+import settings
 
 CURRENT = "test.user@example.com"
 OTHER = "other@example.com"
@@ -200,6 +202,58 @@ class UseSlotTests(CliCase):
         self.assertIn("已经是这一格", lines[-1])
         self.assertEqual(self.picker.selected, [])
         self.assertEqual(token_in_db(self.db), "TOKEN-B")
+
+
+class CliGateTests(CliCase):
+    """manual_switch_gate：和 tests/test_api_use.py 的门禁四条对应，use 和 use-slot 都要拦。"""
+
+    def gate_on(self):
+        settings.save({"manual_switch_gate": True})
+
+    def patch_reading(self, result):
+        patcher = mock.patch.object(pool_credits.PoolCredits, "read_current",
+                                    side_effect=result if isinstance(result, Exception) else None,
+                                    return_value=None if isinstance(result, Exception) else result)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def both(self):
+        return (("use", "acct"), ("use-slot", "acct", US_ARN))
+
+    def test_gate_off_does_not_read_or_block(self):
+        self.patch_reading(AssertionError("关着时不该读用量"))
+        for argv in self.both():
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(*argv)[0], 0)
+
+    def test_gate_on_below_threshold_is_blocked_with_text(self):
+        self.gate_on()
+        self.patch_reading((True, "", {"percentage": 40.5}))
+        before = read_kv(self.db)
+        for argv in self.both():
+            with self.subTest(argv=argv):
+                code, lines = self.run_cli(*argv)
+                self.assertEqual(code, 1, lines)
+                self.assertIn("40.5", lines[-1])
+                self.assertIn("95", lines[-1])
+                self.assertEqual(read_kv(self.db), before)
+
+    def test_gate_on_unreadable_reading_does_not_block(self):
+        self.gate_on()
+        for result in ((False, "读不到额度", None), (True, "", {"percentage": None}),
+                       (True, "", None)):
+            with self.subTest(result=result):
+                self.patch_reading(result)
+                self.assertEqual(self.run_cli("use", "acct")[0], 0)
+                set_token(self.db, "TOKEN-B")       # 切回 other，下一轮再切
+                set_profile(self.db, EU_ARN)
+
+    def test_gate_on_at_threshold_lets_it_switch(self):
+        self.gate_on()
+        self.patch_reading((True, "", {"percentage": 95}))
+        code, lines = self.run_cli("use-slot", "acct", US_ARN)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(token_in_db(self.db), "TOKEN-A")
 
 
 class UsageTests(unittest.TestCase):
