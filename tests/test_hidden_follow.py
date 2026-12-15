@@ -1,6 +1,7 @@
 """改名和删除备份后，hidden（按账号名存）要跟上：命令行和网页走同一个函数。"""
 from __future__ import annotations
 
+import os
 import unittest
 
 import _support
@@ -44,6 +45,16 @@ class CliHiddenFollowTests(test_cli.CliCase):
         settings.save({"hidden": ["acct"]}, self.tmp)
         self.run_cli("forget", "acct")
         self.assertEqual(settings.load(self.tmp)["hidden"], ["acct"])
+
+    def test_dot_names_are_refused_and_nothing_moves(self):
+        os.makedirs(self.store.acct_dir(".tmp-xx"))
+        for argv in (("rename", ".tmp-xx", "fresh"), ("forget", ".tmp-xx", "--yes"),
+                     ("rename", "acct", ".tmp-yy")):
+            code, lines = self.run_cli(*argv)
+            self.assertEqual(code, 1, (argv, lines))
+        self.assertTrue(os.path.isdir(self.store.acct_dir(".tmp-xx")))
+        self.assertTrue(self.store.exists("acct"))
+        self.assertFalse(self.store.exists("fresh"))
 
 
 class WebHiddenFollowTests(ServerCase):

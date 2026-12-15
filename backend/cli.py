@@ -349,7 +349,7 @@ def cmd_save(name=None):
 
 def cmd_rename(old, new):
     """改备份名：名字合法、重名、不存在的判断都在 account_store.rename_account 里。"""
-    if not account_store.NAME_RE.match(old):
+    if not account_store.user_name_ok(old):
         return False, i18n.t("route.bad_account_name")
     new = new.strip()
     ok, msg = store().rename_account(old, new)
@@ -368,7 +368,7 @@ def _ask_yes(prompt):
 def cmd_forget(name, yes=False):
     """删一份已保存的账号备份（和网页的删除同一个函数）。不带 --yes 要先确认。
     只删备份目录，kiro-cli 现在登录的账号不动，当前正在用的那份也照样能删。"""
-    if not account_store.NAME_RE.match(name):
+    if not account_store.user_name_ok(name):
         return False, i18n.t("route.bad_account_name")
     if not store().exists(name):
         return store().remove_account(name)
