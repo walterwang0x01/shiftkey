@@ -40,6 +40,7 @@ ZH = {
     "settings.manual_switch_gate_rule": "manual_switch_gate 要是 true 或 false",
     "settings.order_rule": "order 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
     "settings.skip_rule": "skip 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
+    "settings.hidden_rule": "hidden 要是账号名组成的列表，最多 200 个，每个不超过 40 个字符",
     "settings.pick_rule": "pick 要是 order 或 most",
     "settings.update_check_rule": "update_check 要是 true 或 false",
     "settings.language_rule": "language 要是 auto、zh 或 en",

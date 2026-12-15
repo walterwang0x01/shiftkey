@@ -43,6 +43,8 @@ EN = {
                             "each at most 300 characters"),
     "settings.skip_rule": ("skip must be a list of \"email|arn:aws:...\" entries, at most 200 items, "
                            "each at most 300 characters"),
+    "settings.hidden_rule": ("hidden must be a list of account names, at most 200 items, "
+                             "each at most 40 characters"),
     "settings.pick_rule": "pick must be order or most",
     "settings.update_check_rule": "update_check must be true or false",
     "settings.language_rule": "language must be auto, zh or en",

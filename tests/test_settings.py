@@ -19,7 +19,7 @@ class DefaultsTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(settings.defaults(), {
             "auto_switch": False, "threshold": 95, "manual_switch_gate": False,
-            "order": [], "skip": [],
+            "order": [], "skip": [], "hidden": [],
             "full_use": [], "pick": "order", "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh",
             "pinned_tools": ["save", "import", "export"]})
@@ -46,7 +46,7 @@ class LoadValidationTests(unittest.TestCase):
         self.assertEqual(settings.load(self.root),
                          {"auto_switch": True, "threshold": 95, "manual_switch_gate": False,
                           "order": [US_KEY],
-                          "skip": [], "full_use": [], "pick": "order", "feishu": {},
+                          "skip": [], "hidden": [], "full_use": [], "pick": "order", "feishu": {},
                           "update_check": True, "language": "auto", "ui_lang": "zh",
                           "pinned_tools": ["save", "import", "export"]})
 
@@ -309,6 +309,80 @@ class ManualGateEndpointTests(_support.ServerCase):
         self.assertIn("manual_switch_gate", body["msg"])
         _, body = self.get("/api/settings")
         self.assertTrue(body["manual_switch_gate"])     # 坏值没把它改掉
+
+
+class HiddenSettingTests(unittest.TestCase):
+    """hidden：账号名列表（和备份目录同名），默认空；读的时候坏值回落，POST 时坏值整份不存。"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.root, True)
+
+    def write(self, data):
+        with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_default_is_empty(self):
+        self.assertEqual(settings.defaults()["hidden"], [])
+        self.assertEqual(settings.load(self.root)["hidden"], [])
+
+    def test_names_are_kept_and_bad_values_fall_back(self):
+        self.write({"hidden": ["alice", "bob-2", "a.b_c"]})
+        self.assertEqual(settings.load(self.root)["hidden"], ["alice", "bob-2", "a.b_c"])
+        for bad in ("alice", 5, None, [1], [""], [".hidden"], ["a b"], ["a" * 41],
+                    ["alice", None], {"alice": 1}):
+            self.write({"hidden": bad, "threshold": 90})
+            cfg = settings.load(self.root)
+            self.assertEqual(cfg["hidden"], [], bad)
+            self.assertEqual(cfg["threshold"], 90)      # 别的项不受影响
+
+    def test_too_many_names_fall_back(self):
+        self.write({"hidden": ["alice"] * 201})
+        self.assertEqual(settings.load(self.root)["hidden"], [])
+        self.write({"hidden": ["alice"] * 200})
+        self.assertEqual(len(settings.load(self.root)["hidden"]), 200)
+
+    def test_validate_accepts_names_and_names_the_field(self):
+        self.assertEqual(settings.validate({"hidden": ["alice", "alice-2"]}),
+                         ({"hidden": ["alice", "alice-2"]}, ""))
+        self.assertEqual(settings.validate({"hidden": []}), ({"hidden": []}, ""))
+        for bad in ("alice", 5, None, [1], [""], [".hidden"], ["a b"], ["a" * 41]):
+            got, err = settings.validate({"hidden": bad})
+            self.assertEqual(got, {}, bad)
+            self.assertIn("hidden", err)
+
+    def test_skip_and_hidden_are_separate(self):
+        # 两个字段各管各的：改一个不动另一个
+        self.write({"skip": [US_KEY], "hidden": ["alice"]})
+        cfg = settings.load(self.root)
+        self.assertEqual(cfg["skip"], [US_KEY])
+        self.assertEqual(cfg["hidden"], ["alice"])
+        got, err = settings.validate({"hidden": ["bob"]})
+        self.assertEqual((got, err), ({"hidden": ["bob"]}, ""))
+        self.assertEqual(settings.load(self.root)["skip"], [US_KEY])
+
+
+class HiddenEndpointTests(_support.ServerCase):
+    """GET/POST /api/settings 带着 hidden 走。"""
+
+    def get(self, path):
+        import json
+        status, raw = self.request("GET", path, headers=self.signed("GET", path))
+        return status, json.loads(raw)
+
+    def test_default_saved_and_bad_value_rejected(self):
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["hidden"], [])
+        status, body = self.post("/api/settings", {"hidden": ["alice", "bob-2"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["settings"]["hidden"], ["alice", "bob-2"])
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["hidden"], ["alice", "bob-2"])
+        status, body = self.post("/api/settings", {"hidden": ["alice", "bad name!"]})
+        self.assertEqual(status, 400)
+        self.assertIn("hidden", body["msg"])
+        _, body = self.get("/api/settings")
+        self.assertEqual(body["hidden"], ["alice", "bob-2"])     # 坏值没把它改掉
 
 
 class LanguageTests(_support.ServerCase):

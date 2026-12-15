@@ -128,8 +128,9 @@ function ExpandedDetails(props) {
 }
 
 function AccountRow(props) {
-  const { account, slots, busy, expanded, onExpand, onSwitch, menu, setMenu, onAction } = props;
-  return h("div", { className: "kf-account", "data-testid": "account-row", "data-account": account.name },
+  const { account, slots, busy, expanded, onExpand, onSwitch, menu, setMenu, onAction, hidden } = props;
+  return h("div", { className: "kf-account", "data-testid": "account-row", "data-account": account.name,
+    style: hidden ? { opacity: 0.5 } : undefined },
     h("div", { className: "kf-account-row" + (account.current ? " cur" : "") },
       h("div", { className: "kf-account-name" },
         h("button", { type: "button", className: "kf-expander", onClick: onExpand,
@@ -138,6 +139,7 @@ function AccountRow(props) {
           onClick: onExpand, "data-testid": "account-name" }, account.name),
         account.note ? h("span", { className: "kf-badge", "data-testid": "account-note" },
           account.note) : null,
+        hidden ? h("span", { className: "kf-tag", "data-testid": "hidden-tag" }, t("hidden.tag")) : null,
         account.duplicate_of ? h("span", { className: "kf-tag",
           title: t("xt02", { name: account.duplicate_of }) }, t("xt12")) : null,
         account.login_expired ? h("span", { className: "kf-pill bad", "data-testid": "login-expired" }, t("t124")) : null,
@@ -156,6 +158,8 @@ function AccountRow(props) {
               h("div", { className: "kf-mi", onClick: () => onAction("rename", account) }, t("t126")),
               h("div", { className: "kf-mi", "data-testid": "note-mi",
                 onClick: () => onAction("note", account) }, t("note.menu")),
+              h("div", { className: "kf-mi", "data-testid": "hide-mi",
+                onClick: () => onAction("hide", account) }, hidden ? t("hidden.unhide") : t("hidden.hide")),
               h("div", { className: "kf-mi", "data-testid": "curve-mi",
                 onClick: () => onAction("curve", account) }, t("curve.menu")),
               account.current ? h("div", { className: "kf-mi", onClick: () => onAction("region", account) }, t("t127")) : null,
@@ -179,17 +183,20 @@ function attention(account, slots) {
 
 function AccountTable(props) {
   const { accounts, listed, slots, busy, onSwitch, menu, setMenu, onAction, filter, setFilter,
-    poolView, today, poolBusy, onRefresh } = props;
+    poolView, today, poolBusy, onRefresh, hidden = [] } = props;
   const [query, setQuery] = useState("");
+  const [showHidden, setShowHidden] = useState(false);
   const [expanded, setExpanded] = useState(null);
+  const hiddenCount = accounts.filter((a) => hidden.includes(a.name)).length;
+  const shown = showHidden ? accounts : accounts.filter((a) => !hidden.includes(a.name));
   const counts = {
-    all: accounts.length,
-    usable: accounts.filter((a) => usable(a, slots)).length,
-    attention: accounts.filter((a) => attention(a, slots)).length,
+    all: shown.length,
+    usable: shown.filter((a) => usable(a, slots)).length,
+    attention: shown.filter((a) => attention(a, slots)).length,
   };
   const needle = query.trim().toLowerCase();
-  const showFilters = accounts.length >= 6 || filter !== "all" || !!needle;
-  const visible = accounts.filter((a) => {
+  const showFilters = accounts.length >= 6 || hiddenCount > 0 || filter !== "all" || !!needle;
+  const visible = shown.filter((a) => {
     if (filter === "usable" && !usable(a, slots)) return false;
     if (filter === "attention" && !attention(a, slots)) return false;
     return !needle || String(a.name || "").toLowerCase().includes(needle)
@@ -203,7 +210,9 @@ function AccountTable(props) {
             onChange: (e) => setQuery(e.target.value), "data-testid": "account-search" }),
           [["all", t("t132")], ["usable", t("t133")], ["attention", t("t134")]].map(([key, label]) =>
             h(Btn, { key: key, quiet: filter !== key, onClick: () => setFilter(key),
-              "data-testid": "filter-" + key }, label + " " + counts[key])))
+              "data-testid": "filter-" + key }, label + " " + counts[key])),
+          hiddenCount ? h(Btn, { quiet: !showHidden, onClick: () => setShowHidden(!showHidden),
+            "data-testid": "show-hidden" }, t("hidden.show", { count: hiddenCount })) : null)
       : null,
     h("div", { className: "kf-table-heading" },
       h("div", { className: "kf-table-heading-left" },
@@ -224,7 +233,7 @@ function AccountTable(props) {
                 key: account.name, account, slots, busy,
                 expanded: expanded === account.name,
                 onExpand: () => setExpanded(expanded === account.name ? null : account.name),
-                onSwitch, menu, setMenu, onAction,
+                onSwitch, menu, setMenu, onAction, hidden: hidden.includes(account.name),
               }))));
 }
 
