@@ -577,13 +577,13 @@ class AccountStore:
         if not (who or "").strip():
             return False, i18n.t("account_store.not_logged_in_save")
 
+        db_existed = os.path.exists(self.db_path)   # 读库的命令会顺手建出空库，先记下
         rows = self._db_rows()[0]
         token = keychain.read_secret(keychain.SERVICE_TOKEN, self.keychain_runner, kv_rows=rows)
         if not token:
             if os_select.current().__name__ == "os_mac":
                 return False, i18n.t("account_store.no_token_keychain")
-            return False, i18n.t("account_store.no_token_db", path=self.db_path,
-                                 key=keychain.SERVICE_TOKEN)
+            return False, self._no_token_db_msg(db_existed)
         devreg = keychain.read_secret(keychain.SERVICE_DEVREG, self.keychain_runner, kv_rows=rows)
 
         d = self.acct_dir(name)
@@ -612,6 +612,16 @@ class AccountStore:
         info = parse_whoami(who)
         return True, i18n.t("account_store.saved_backup", name=name,
                             email=info["email"] or i18n.t("account_store.unknown_email"))
+
+    def _no_token_db_msg(self, db_existed):
+        """令牌读不到时说清是哪一种：库文件不在、读库的工具没有、库里没这一行。"""
+        if not db_existed:
+            return i18n.t("account_store.no_token_db_missing", path=self.db_path)
+        if (self.sql_runner is None and not shutil.which(self.sqlite_bin)
+                and not self._sqlite_ok("SELECT 1;")[0]):
+            return i18n.t("account_store.no_token_sqlite", path=self.db_path)
+        return i18n.t("account_store.no_token_db", path=self.db_path,
+                      key=keychain.SERVICE_TOKEN)
 
     def _current_for_save(self):
         """备份前现查一次当前登录。返回 (whoami 原文, 解析结果, 不能备份的原因)。"""
