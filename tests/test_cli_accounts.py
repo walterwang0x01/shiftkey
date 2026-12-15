@@ -93,6 +93,14 @@ class ExportImportTests(AccountCliCase):
         self.assertEqual(code, 0, lines)
         self.assertEqual(other.names(), ["mine"])
 
+    def test_export_expands_a_leading_tilde_like_import(self):
+        env = dict(PASS, HOME=self.tmp)
+        code, lines = self.run_cli("export", "~/home-out.skex", "mine", env=env)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "home-out.skex")))
+        code, lines = self.run_cli("import", "~/home-out.skex", env=env)
+        self.assertEqual(code, 0, lines)
+
     def test_export_never_overwrites(self):
         self.run_cli("export", self.path, env=PASS)
         code, lines = self.run_cli("export", self.path, env=PASS)
