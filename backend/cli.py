@@ -11,6 +11,7 @@
     python3 cli.py status
     python3 cli.py file-key enable | status
     python3 cli.py watch
+    python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set manual-gate on|off
     python3 cli.py save <名字> | login | export <文件> [名字...] | import <文件>
 
 每条命令都打印「成功」或「失败：原因」；退出码 0 成功、1 失败、2 用法不对。
@@ -201,6 +202,46 @@ def cmd_file_key(action, out):
     return True, i18n.t("cli.file_key_created", path=path)
 
 
+def _on_off(flag):
+    return i18n.t("cli.on" if flag else "cli.off")
+
+
+def cmd_settings(out):
+    """打印几项和切换有关的设置现在的值。"""
+    cfg = settings.load(pool_state_instance().root)
+    out(i18n.t("cli.set_auto_switch", v=_on_off(cfg["auto_switch"])))
+    out(i18n.t("cli.set_threshold", v=cfg["threshold"]))
+    out(i18n.t("cli.set_manual_gate", v=_on_off(cfg["manual_switch_gate"])))
+    out(i18n.t("cli.set_hidden", v=", ".join(cfg["hidden"]) or i18n.t("cli.none")))
+    return True, ""
+
+
+# set 后面第一个词 -> settings.json 里的键
+SET_KEYS = {"auto-switch": "auto_switch", "threshold": "threshold", "manual-gate": "manual_switch_gate"}
+
+
+def cmd_set(key, value):
+    """改一项设置：值先过 settings.validate，再用 settings.save 写盘。"""
+    name = SET_KEYS[key]
+    if name == "threshold":
+        try:
+            value = int(value)
+        except ValueError:
+            pass      # 留着字符串，交给 validate 报范围
+    elif value in ("on", "off"):
+        value = value == "on"
+    else:
+        return False, i18n.t("cli.bad_on_off")
+    if name == "auto_switch":     # validate 不管这一项，类型已经是 bool
+        updates, err = {name: value}, ""
+    else:
+        updates, err = settings.validate({name: value})
+    if err:
+        return False, err
+    settings.save(updates, pool_state_instance().root)
+    return True, i18n.t("cli.set_done")
+
+
 def cmd_save(name):
     """把当前 kiro-cli 登录备份成这个名字：名字已有就只能更新同一个账号，否则新建。"""
     if not account_store.NAME_RE.match(name):
@@ -340,6 +381,10 @@ def run(argv, out=print):
             ok, msg = cmd_file_key(rest[0], out)
         elif cmd == "watch" and not rest:
             ok, msg = cmd_watch(out)
+        elif cmd == "settings" and not rest:
+            ok, msg = cmd_settings(out)
+        elif cmd == "set" and len(rest) == 2 and rest[0] in SET_KEYS:
+            ok, msg = cmd_set(*rest)
         elif cmd == "save" and len(rest) == 1:
             ok, msg = cmd_save(rest[0])
         elif cmd == "login" and not rest:
