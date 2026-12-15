@@ -577,10 +577,14 @@ class AccountStore:
         if not (who or "").strip():
             return False, i18n.t("account_store.not_logged_in_save")
 
-        token = keychain.read_secret(keychain.SERVICE_TOKEN, self.keychain_runner)
+        rows = self._db_rows()[0]
+        token = keychain.read_secret(keychain.SERVICE_TOKEN, self.keychain_runner, kv_rows=rows)
         if not token:
-            return False, i18n.t("account_store.no_token_keychain")
-        devreg = keychain.read_secret(keychain.SERVICE_DEVREG, self.keychain_runner)
+            if os_select.current().__name__ == "os_mac":
+                return False, i18n.t("account_store.no_token_keychain")
+            return False, i18n.t("account_store.no_token_db", path=self.db_path,
+                                 key=keychain.SERVICE_TOKEN)
+        devreg = keychain.read_secret(keychain.SERVICE_DEVREG, self.keychain_runner, kv_rows=rows)
 
         d = self.acct_dir(name)
         os.makedirs(d, exist_ok=True)

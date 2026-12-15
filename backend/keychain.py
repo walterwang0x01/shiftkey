@@ -21,10 +21,12 @@ KEYCHAIN_ACCOUNT = "kiro-switch"
 SECURITY = "/usr/bin/security"
 
 
-def read_secret(service, runner=None, timeout=20):
-    """返回 `security -w` 的原始 stdout 字节；失败返回 b""。"""
+def read_secret(service, runner=None, timeout=20, kv_rows=None):
+    """返回登录令牌的原始字节；失败返回 b""。
+
+    Mac 用 `security -w`；Linux / Windows 从 kv_rows（库里 auth_kv 的 (键, hex) 行）里找。"""
     # shortcut: timeout 参数只为签名不变，超时固定 20 秒，等有调用方真要改时再接上
-    return os_select.current().login_secret_read(service, runner=runner)[0]
+    return os_select.current().login_secret_read(service, kv_rows=kv_rows, runner=runner)[0]
 
 
 def write_secret(service, raw, runner=None, timeout=20):

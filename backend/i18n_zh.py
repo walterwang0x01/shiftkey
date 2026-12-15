@@ -211,6 +211,7 @@ ZH = {
     "account_store.no_region_msg": "当前登录还没选 Kiro 区域。先点「切换区域」选一个，再备份。",
     "account_store.bad_name_with_dot": "账号名只能用字母、数字、点、减号、下划线，不能以点开头，最长40字符",
     "account_store.not_logged_in_save": "当前似乎没有登录，先在终端 kiro-cli login 再备份",
+    "account_store.no_token_db": "取不到登录令牌：kiro-cli 的库 {path} 的 auth_kv 表里没有 {key} 这一行（库不存在、读不了，或没登录）",
     "account_store.no_token_keychain": "取不到登录令牌（系统钥匙串可能拒绝了访问）",
     "account_store.saved_backup": "已备份「{name}」（{email}）",
     "account_store.unknown_email": "未知邮箱",

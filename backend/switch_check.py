@@ -59,8 +59,8 @@ def take(store):
         if not kv:
             return None
         runner = getattr(store, "keychain_runner", None)
-        token = keychain.read_secret(keychain.SERVICE_TOKEN, runner)
-        devreg = keychain.read_secret(keychain.SERVICE_DEVREG, runner)
+        token = keychain.read_secret(keychain.SERVICE_TOKEN, runner, kv_rows=kv)
+        devreg = keychain.read_secret(keychain.SERVICE_DEVREG, runner, kv_rows=kv)
         return {"token": token or None, "devreg": devreg or None,
                 "kv": list(kv), "state": list(st),
                 "fingerprint": store.login_fingerprint(),
@@ -75,7 +75,8 @@ def changed(store, snap):
         return False
     try:
         runner = getattr(store, "keychain_runner", None)
-        token = keychain.read_secret(keychain.SERVICE_TOKEN, runner) or None
+        token = keychain.read_secret(keychain.SERVICE_TOKEN, runner,
+                                     kv_rows=store._db_rows()[0]) or None
         if token != snap["token"]:
             return True
         return store.login_fingerprint() != snap["fingerprint"]
@@ -146,7 +147,8 @@ def _verified(store, snap):
     """核对换回的结果：登录指纹和钥匙串令牌都要和留底一样（留底是 None 的不比）。"""
     try:
         runner = getattr(store, "keychain_runner", None)
-        token = keychain.read_secret(keychain.SERVICE_TOKEN, runner) or None
+        token = keychain.read_secret(keychain.SERVICE_TOKEN, runner,
+                                     kv_rows=store._db_rows()[0]) or None
         if snap["token"] is not None and token != snap["token"]:
             return False, i18n.t("switch_check.restore_failed")
         if store.login_fingerprint() != snap["fingerprint"]:
