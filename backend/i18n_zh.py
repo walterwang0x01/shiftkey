@@ -491,7 +491,7 @@ ZH = {
     "cli.bad_on_off": "值只能是 on 或 off",
     "cli.set_done": "已保存",
     "cli.crashed": "出错了：{why}",
-    "cli.usage": "用法：python3 cli.py list [--cached] | refresh | use <名字> | use-slot <名字> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|manual-gate <值> | save [名字] | login | export <文件> [名字...] | import <文件>",
+    "cli.usage": "用法：python3 cli.py list [--cached] | refresh | use <名字> | use-slot <名字> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|manual-gate <值> | save [名字] | login | export <文件> [名字...] | import <文件> | rename <旧名> <新名>",
     "cli.refresh_failed": "没能刷新额度，下面是上次读到的：{why}",
     "cli.refresh_timeout": "读额度超过 {seconds} 秒还没读完",
     "cli.refresh_busy": "别处正在读额度，下面用已存的读数",

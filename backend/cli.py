@@ -13,6 +13,7 @@
     python3 cli.py file-key enable | status
     python3 cli.py watch
     python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set manual-gate on|off
+    python3 cli.py rename <旧名> <新名>
     python3 cli.py save [名字] | login | export <文件> [名字...] | import <文件>
 
 每条命令都打印「成功」或「失败：原因」；退出码 0 成功、1 失败、2 用法不对。
@@ -334,6 +335,13 @@ def cmd_save(name=None):
     return ok, (i18n.t("cli.saved", name=name) if ok else msg)
 
 
+def cmd_rename(old, new):
+    """改备份名：名字合法、重名、不存在的判断都在 account_store.rename_account 里。"""
+    if not account_store.NAME_RE.match(old):
+        return False, i18n.t("route.bad_account_name")
+    return store().rename_account(old, new.strip())
+
+
 def _run_login():
     """调 kiro-cli login，输出和输入都原样接在终端上（没有图形界面时它自己走设备码）。"""
     return subprocess.call([_cli_path(), "login"])
@@ -483,6 +491,8 @@ def run(argv, out=print):
             ok, msg = cmd_settings(out)
         elif cmd == "set" and len(rest) == 2 and rest[0] in SET_KEYS:
             ok, msg = cmd_set(*rest)
+        elif cmd == "rename" and len(rest) == 2:
+            ok, msg = cmd_rename(*rest)
         elif cmd == "save" and len(rest) <= 1:
             ok, msg = cmd_save(*rest)
         elif cmd == "login" and not rest:
