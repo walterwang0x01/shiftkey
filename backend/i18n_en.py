@@ -557,7 +557,7 @@ EN = {
     "cli.file_key_risk": "The key is kept as a file on this machine, mode 0600. It sits inside the same trust boundary as kiro-cli keeping its token in plain text in its local login database",
     "cli.file_key_created": "Created the local key file: {path}",
     "cli.saved": "Saved as \"{name}\"",
-    "cli.login_failed": "kiro-cli login did not succeed",
+    "cli.login_failed": "kiro-cli login did not succeed. If it says you are already logged in, run save <NAME> to back up the current login, or run kiro-cli logout first and then login",
     "cli.login_saved": "Logged in and saved as \"{name}\"",
     "cli.ask_passphrase": "Passphrase: ",
     "cli.ask_passphrase_again": "Passphrase again: ",

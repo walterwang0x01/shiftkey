@@ -68,6 +68,8 @@ class LoginTests(AccountCliCase):
             code, lines = self.run_cli("login")
         self.assertEqual(code, 1, lines)
         self.assertEqual(self.store.names(), [])
+        self.assertIn("save <名字>", lines[-1])
+        self.assertIn("kiro-cli logout", lines[-1])
 
 
 class ExportEmptyTests(AccountCliCase):
