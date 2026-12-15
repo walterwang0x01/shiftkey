@@ -52,3 +52,18 @@ test("已隐藏的账号：菜单显示「取消隐藏」，点了把它移出 h
     assert.deepEqual(saved, [{ hidden: [] }]);
   } finally { await app.unmount(); }
 });
+
+test("隐藏行只调暗名字和额度格，「···」所在的操作区祖先链没有透明度", async () => {
+  const app = await mountPage({ "GET /list": LIST, "GET /pool": POOL,
+    "GET /settings": { ...SETTINGS, hidden: [other] } });
+  try {
+    await click(q(app, "show-hidden"));
+    const row = app.container.querySelector(`[data-account="${other}"]`);
+    const dimmed = (el) => el.style && el.style.opacity !== "" && Number(el.style.opacity) < 1;
+    for (let el = row.querySelector('[data-testid="account-menu"]'); el && el !== app.container; el = el.parentElement) {
+      assert.ok(!dimmed(el), "操作区不该被调暗: " + el.className);
+    }
+    assert.ok(dimmed(row.querySelector(".kf-account-name")), "名字要调暗");
+    assert.ok([...row.querySelectorAll('[data-testid="auto-slot"]')].every(dimmed), "额度格要调暗");
+  } finally { await app.unmount(); }
+});

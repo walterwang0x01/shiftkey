@@ -13,7 +13,7 @@ function oldReadingText(slot) {
 }
 
 function SlotCell(props) {
-  const { account, region, slot, busy, onSwitch } = props;
+  const { account, region, slot, busy, onSwitch, dim } = props;
   let text = "";
   let title = "";
   let blocked = false;
@@ -83,7 +83,8 @@ function SlotCell(props) {
     current ? h("span", { key: "current", className: "kf-cell-current", "data-testid": "slot-current" }, t("t116")) : null,
   ];
   const shared = { className, title: title || undefined, "data-testid": "auto-slot",
-    "data-slot": account.name + "-" + region, "data-region": region };
+    "data-slot": account.name + "-" + region, "data-region": region,
+    style: dim ? { opacity: 0.5 } : undefined };
   return canSwitch
     ? h("button", Object.assign({}, shared, { type: "button", disabled: busy,
         onClick: () => onSwitch(slot) }), children)
@@ -129,10 +130,9 @@ function ExpandedDetails(props) {
 
 function AccountRow(props) {
   const { account, slots, busy, expanded, onExpand, onSwitch, menu, setMenu, onAction, hidden } = props;
-  return h("div", { className: "kf-account", "data-testid": "account-row", "data-account": account.name,
-    style: hidden ? { opacity: 0.5 } : undefined },
+  return h("div", { className: "kf-account", "data-testid": "account-row", "data-account": account.name },
     h("div", { className: "kf-account-row" + (account.current ? " cur" : "") },
-      h("div", { className: "kf-account-name" },
+      h("div", { className: "kf-account-name", style: hidden ? { opacity: 0.5 } : undefined },
         h("button", { type: "button", className: "kf-expander", onClick: onExpand,
           "aria-expanded": expanded, "data-testid": "account-expand" }, expanded ? "▾" : "▸"),
         h("button", { type: "button", className: "kf-name-button", title: account.email || "",
@@ -145,8 +145,8 @@ function AccountRow(props) {
         account.login_expired ? h("span", { className: "kf-pill bad", "data-testid": "login-expired" }, t("t124")) : null,
         account.backup_locked ? h("span", { className: "kf-pill bad", "data-testid": "backup-locked" },
           account.backup_state === "unavailable" ? t("xt15") : t("xt14")) : null),
-      h(SlotCell, { account, region: "us", slot: slotFor(slots, account.name, "us"), busy, onSwitch }),
-      h(SlotCell, { account, region: "eu", slot: slotFor(slots, account.name, "eu"), busy, onSwitch }),
+      h(SlotCell, { account, region: "us", slot: slotFor(slots, account.name, "us"), busy, onSwitch, dim: hidden }),
+      h(SlotCell, { account, region: "eu", slot: slotFor(slots, account.name, "eu"), busy, onSwitch, dim: hidden }),
       h("div", { className: "kf-account-actions" },
         account.login_expired && account.can_relogin && !account.current
           ? h(Btn, { quiet: true, onClick: () => onAction("relogin", account),
