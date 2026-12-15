@@ -152,6 +152,7 @@ def settings_view():
     feishu = cfg.get("feishu") or {}
     webhook = feishu.get("webhook") or ""
     return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
+            "threshold_amount": cfg["threshold_amount"],
             "manual_switch_gate": cfg["manual_switch_gate"],
             "order": list(cfg["order"]), "skip": list(cfg["skip"]),
             "hidden": list(cfg["hidden"]),

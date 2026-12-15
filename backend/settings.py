@@ -34,7 +34,10 @@ def _path(root=None):
 
 def defaults():
     """返回所有设置项的默认值。"""
-    return {"auto_switch": False, "threshold": 95, "manual_switch_gate": False,
+    # threshold_amount：固定用量切换线，None = 关（默认，照旧按 threshold 百分比）；
+    # 正整数 1 到 1000000 = 已用量 >= 它才切
+    return {"auto_switch": False, "threshold": 95, "threshold_amount": None,
+            "manual_switch_gate": False,
             "order": [], "skip": [], "hidden": [],
             "full_use": [], "pick": "order",
             "feishu": {}, "update_check": True,
@@ -56,6 +59,12 @@ def _is_lang(value):
 
 def _is_threshold(value):
     return isinstance(value, int) and not isinstance(value, bool) and 10 <= value <= 99
+
+
+def _is_amount(value):
+    """threshold_amount：None（关）或 1 到 1000000 的整数。"""
+    return value is None or (isinstance(value, int) and not isinstance(value, bool)
+                             and 1 <= value <= 1000000)
 
 
 def _is_key_list(value):
@@ -91,6 +100,7 @@ def _is_feishu(value):
 _VALIDATORS = {
     "auto_switch": _is_bool,
     "threshold": _is_threshold,
+    "threshold_amount": _is_amount,
     "manual_switch_gate": _is_bool,
     "order": _is_key_list,
     "skip": _is_key_list,
@@ -140,6 +150,7 @@ def validate(updates):
     import i18n
     rules = (
         ("threshold", _is_threshold, i18n.t("settings.threshold_range")),
+        ("threshold_amount", _is_amount, i18n.t("settings.threshold_amount_range")),
         ("manual_switch_gate", _is_bool, i18n.t("settings.manual_switch_gate_rule")),
         ("order", _is_key_list, i18n.t("settings.order_rule")),
         ("skip", _is_key_list, i18n.t("settings.skip_rule")),

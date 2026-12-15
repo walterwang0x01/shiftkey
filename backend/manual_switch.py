@@ -7,6 +7,7 @@ from __future__ import annotations
 import account_store
 import auto_switch
 import i18n
+import pool_state
 import profile_picker
 import regions
 import switch_check
@@ -20,13 +21,14 @@ def gate_msg(read_current, cfg):
     不拦，返回空串。开关关着时调用方根本不该调这里。
     """
     ok, _why, reading = read_current()
-    pct = auto_switch._percentage(reading) if ok else None
-    if pct is None:
+    if not ok or pool_state.reached(reading, cfg) is not False:
         return ""
-    line = cfg["threshold"]
-    if pct >= line:
-        return ""
-    return i18n.t("route.manual_switch_gate", pct=auto_switch._fmt_pct(pct), line=line)
+    if cfg.get("threshold_amount"):
+        return i18n.t("route.manual_switch_gate_amount",
+                      used=pool_state._fmt(pool_state.used_amount(reading)),
+                      line=cfg["threshold_amount"])
+    return i18n.t("route.manual_switch_gate", pct=auto_switch._fmt_pct(auto_switch._percentage(reading)),
+                  line=cfg["threshold"])
 
 
 def login_taken(store, name):

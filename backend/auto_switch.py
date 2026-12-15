@@ -263,7 +263,7 @@ class AutoSwitch:
         reading, why = self._read(data, email, arn)
         if reading is None:
             return self._set(data, "error", why)
-        if reading["percentage"] < threshold:
+        if not pool_state.reached(reading, cfg):
             return self._set(data, "ok", i18n.t("auto_switch.no_switch_needed", pct=reading["percentage"]))
         # 勾了「用到 100%」的格：过了切换线也不切，等到 100% 再说（有的号用满还能升一档）
         pct = _percentage(reading)
@@ -327,7 +327,8 @@ class AutoSwitch:
             cur = pool_state.slot_key(*self.state._current())
             nxt = pool_state.next_slot(slots, cur, data["readings"], data["errors"],
                                        tried=tried, today=today, threshold=threshold,
-                                       lines=lines, pick=cfg.get("pick", "order"))
+                                       lines=lines, pick=cfg.get("pick", "order"),
+                                       amount=cfg.get("threshold_amount"))
             if nxt is None:
                 text = i18n.t("auto_switch.all_full")
                 self.state._log(data, text)
@@ -365,7 +366,7 @@ class AutoSwitch:
                 self.state._log(data, i18n.t("auto_switch.switch_read_failed_log", name=nxt["name"], why=why))
                 return self._set(data, "error",
                                  i18n.t("auto_switch.switched_read_failed", name=nxt["name"], why=why))
-            if got["percentage"] < lines.get(k, threshold):
+            if not pool_state.reached(got, cfg, k):
                 return self._finish_switch(data, notices, nxt, got, force, forced_pct, forced)
             self.state._log(data, i18n.t("auto_switch.next_still_full_1", name=nxt["name"],
                                   region=pool_state._region(nxt["arn"]))
@@ -447,7 +448,9 @@ class AutoSwitch:
                         if reading is None:
                             reading = data["readings"].get(cur)
                         pct = _percentage(reading)
-                        if pct is not None and pct < cfg["threshold"]:
+                        # 没到线就不切；设了固定用量线时读不到已用量也不切
+                        hit = pool_state.reached(reading, cfg)
+                        if hit is False or (hit is None and cfg.get("threshold_amount")):
                             self._set(data, "ok", i18n.t("auto_switch.no_switch_needed",
                                                          pct=reading["percentage"]))
                             pool_state.save(data, self.root)
