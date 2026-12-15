@@ -2,6 +2,7 @@
 // 开关存设置里的 manual_switch_gate；关着（默认）时和以前一样，随时能切。
 import { t } from "./i18n.mjs";
 import { h } from "./core.mjs";
+import { AmountLine } from "./amount-line.mjs";
 
 function ManualSwitchGate(props) {
   const { cfg, save } = props;
@@ -12,7 +13,8 @@ function ManualSwitchGate(props) {
         onChange: () => save({ manual_switch_gate: !on }, t("manual_gate.saved")),
         "data-testid": "manual-switch-gate" }),
       t("manual_gate.label")),
-    h("div", { className: "kf-fine" }, t("manual_gate.note")));
+    h("div", { className: "kf-fine" }, t("manual_gate.note")),
+    h(AmountLine, { cfg, save }));
 }
 
 export { ManualSwitchGate };
