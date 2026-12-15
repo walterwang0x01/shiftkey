@@ -23,6 +23,7 @@ import auto_switch
 import i18n
 import manual_switch
 import os_select
+import pool_credits
 import pool_state
 import profile_picker
 import regions
@@ -112,8 +113,20 @@ def cmd_list(out):
     return True, i18n.t("cli.listed", count=len(slots))
 
 
+def gate_reply():
+    """手动切换的门禁，和网页端 server.manual_gate_reply 一样：开着且没到线就回一段说明，否则空串。"""
+    cfg = settings.load(pool_state_instance().root)
+    if not cfg["manual_switch_gate"]:
+        return ""
+    credits = pool_credits.PoolCredits(store(), pool_state_instance())
+    return manual_switch.gate_msg(credits.read_current, cfg)
+
+
 def cmd_use(name):
     """手动切到这份备份：切完核对、没生效照留底换回，都在 manual_switch 里。"""
+    blocked = gate_reply()
+    if blocked:
+        return False, blocked
     before = current_email()
     ok, msg, _reverted = manual_switch.use_account_checked(store(), name)
     was = before or i18n.t("cli.nobody")
@@ -125,6 +138,9 @@ def cmd_use(name):
 
 def cmd_use_slot(name, arn):
     """切到这一格（账号 + 区域）：查池子、看现在是不是已经这一格、忙不忙，都在 use_slot 里。"""
+    blocked = gate_reply()
+    if blocked:
+        return False, blocked
     before = current_email()
     label = regions.kiro_label(profile_picker.region_of(arn)) or arn
     ok, msg = pool_state_instance().use_slot(name, arn)
