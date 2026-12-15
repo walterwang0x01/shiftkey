@@ -399,4 +399,7 @@ export const EN = {
   "curve.note": "Data starts on the day ShiftKey began keeping it. This is the reading ShiftKey saw, not a bill. A blank day had no reading.",
   "curve.empty": "No readings in this period yet",
   "import.hint": "An account that is already here is not imported again. One with the same name but a different login is imported under a new name.",
+  "manual_gate.label": "Do not switch manually below the threshold",
+  "manual_gate.note": "When on, a manual switch is blocked while the current account is below the switching threshold.",
+  "manual_gate.saved": "Saved",
 };

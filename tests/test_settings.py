@@ -18,7 +18,8 @@ EU_KEY = "a@example.com|arn:aws:codewhisperer:eu-central-1:123456789012:profile/
 class DefaultsTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(settings.defaults(), {
-            "auto_switch": False, "threshold": 95, "order": [], "skip": [],
+            "auto_switch": False, "threshold": 95, "manual_switch_gate": False,
+            "order": [], "skip": [],
             "full_use": [], "pick": "order", "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh",
             "pinned_tools": ["save", "import", "export"]})
@@ -43,7 +44,8 @@ class LoadValidationTests(unittest.TestCase):
     def test_bad_threshold_falls_back_but_others_kept(self):
         self.write({"threshold": "90", "auto_switch": True, "order": [US_KEY]})
         self.assertEqual(settings.load(self.root),
-                         {"auto_switch": True, "threshold": 95, "order": [US_KEY],
+                         {"auto_switch": True, "threshold": 95, "manual_switch_gate": False,
+                          "order": [US_KEY],
                           "skip": [], "full_use": [], "pick": "order", "feishu": {},
                           "update_check": True, "language": "auto", "ui_lang": "zh",
                           "pinned_tools": ["save", "import", "export"]})
@@ -177,6 +179,7 @@ class EndpointTests(_support.ServerCase):
         self.assertEqual(status, 200)
         self.assertFalse(body["auto_switch"])
         self.assertEqual(body["threshold"], 95)
+        self.assertFalse(body["manual_switch_gate"])
         self.assertEqual(body["order"], [])
         self.assertEqual(body["skip"], [])
         self.assertNotIn("busy_override", body)
@@ -247,6 +250,65 @@ class EndpointTests(_support.ServerCase):
         self.assertEqual(status, 401)
         _, body = self.get("/api/settings")
         self.assertEqual(body["threshold"], 95)
+
+
+class ManualGateSettingTests(unittest.TestCase):
+    """manual_switch_gate：布尔、默认关；读的时候坏值回落，POST 时坏值整份不存。"""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.root, True)
+
+    def write(self, data):
+        with open(os.path.join(self.root, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_default_is_off(self):
+        self.assertFalse(settings.defaults()["manual_switch_gate"])
+        self.assertFalse(settings.load(self.root)["manual_switch_gate"])
+
+    def test_true_is_kept_and_bad_values_fall_back(self):
+        self.write({"manual_switch_gate": True})
+        self.assertTrue(settings.load(self.root)["manual_switch_gate"])
+        for bad in (1, 0, "true", "yes", None, [], {}):
+            self.write({"manual_switch_gate": bad, "threshold": 90})
+            cfg = settings.load(self.root)
+            self.assertFalse(cfg["manual_switch_gate"], bad)
+            self.assertEqual(cfg["threshold"], 90)      # 别的项不受影响
+
+    def test_validate_accepts_bools_and_names_the_field(self):
+        self.assertEqual(settings.validate({"manual_switch_gate": True}),
+                         ({"manual_switch_gate": True}, ""))
+        self.assertEqual(settings.validate({"manual_switch_gate": False}),
+                         ({"manual_switch_gate": False}, ""))
+        for bad in (1, 0, "true", None, []):
+            got, err = settings.validate({"manual_switch_gate": bad})
+            self.assertEqual(got, {}, bad)
+            self.assertIn("manual_switch_gate", err)
+
+
+class ManualGateEndpointTests(_support.ServerCase):
+    """GET/POST /api/settings 带着 manual_switch_gate 走。"""
+
+    def get(self, path):
+        import json
+        status, raw = self.request("GET", path, headers=self.signed("GET", path))
+        return status, json.loads(raw)
+
+    def test_default_off_saved_on_and_bad_value_rejected(self):
+        _, body = self.get("/api/settings")
+        self.assertFalse(body["manual_switch_gate"])
+        status, body = self.post("/api/settings", {"manual_switch_gate": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertTrue(body["settings"]["manual_switch_gate"])
+        _, body = self.get("/api/settings")
+        self.assertTrue(body["manual_switch_gate"])
+        status, body = self.post("/api/settings", {"manual_switch_gate": "yes"})
+        self.assertEqual(status, 400)
+        self.assertIn("manual_switch_gate", body["msg"])
+        _, body = self.get("/api/settings")
+        self.assertTrue(body["manual_switch_gate"])     # 坏值没把它改掉
 
 
 class LanguageTests(_support.ServerCase):

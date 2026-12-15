@@ -152,6 +152,7 @@ def settings_view():
     feishu = cfg.get("feishu") or {}
     webhook = feishu.get("webhook") or ""
     return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
+            "manual_switch_gate": cfg["manual_switch_gate"],
             "order": list(cfg["order"]), "skip": list(cfg["skip"]),
             "full_use": list(cfg["full_use"]),
             "pick": cfg.get("pick", "order"),
@@ -240,6 +241,17 @@ def forced_manual_note(state):
     if kind == "unreadable":
         return i18n.t("server.forced_manual_unreadable")
     return ""
+
+
+def manual_gate_reply():
+    """手动切换的门禁：开着时先读一次现在这格的用量，该拦就回一段说明。
+
+    开关关着（默认）时一步都不多做；读不到用量也不拦，切照旧。
+    """
+    cfg = settings.load(pool_state_instance().root)
+    if not cfg["manual_switch_gate"]:
+        return ""
+    return manual_switch.gate_msg(pool_instance().read_current, cfg)
 
 
 def switch_changes_nothing(name):
@@ -623,6 +635,10 @@ class Handler(BaseHTTPRequestHandler):
             force = data.get("force") is True
             if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
+            blocked = manual_gate_reply()
+            if blocked:
+                return self._json(200, {"ok": False, "busy": False, "msg": blocked,
+                                        "notice": ""})
             unchanged = switch_changes_nothing(name)
             ok, msg, reverted = manual_switch.use_account_checked(store(), name)
             if ok:
@@ -653,6 +669,10 @@ class Handler(BaseHTTPRequestHandler):
             force = data.get("force") is True
             if state.get("busy") and not force:
                 return self._json(409, busy_reply(state))
+            blocked = manual_gate_reply()
+            if blocked:
+                return self._json(200, {"ok": False, "busy": False, "msg": blocked,
+                                        "notice": ""})
             ok, msg = source.use_slot(name, arn)
             # 「已是这一格」认的是键，不是翻译后的文字
             already = ok and msg == pool_state.ALREADY_THIS_SLOT

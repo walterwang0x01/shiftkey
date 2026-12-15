@@ -38,6 +38,7 @@ EN = {
     "pool_state.login_expired_current": "\"{name}\" login expired; it is the account kiro-cli uses now, so its credits cannot be read. Run kiro-cli login in a terminal to sign in again.",
     # ---- settings validation ----
     "settings.threshold_range": "threshold must be an integer between 10 and 99",
+    "settings.manual_switch_gate_rule": "manual_switch_gate must be true or false",
     "settings.order_rule": ("order must be a list of \"email|arn:aws:...\" entries, at most 200 items, "
                             "each at most 300 characters"),
     "settings.skip_rule": ("skip must be a list of \"email|arn:aws:...\" entries, at most 200 items, "
@@ -68,6 +69,8 @@ EN = {
     "route.incognito_only_when_waiting": "Only a login that is waiting for confirmation can open in an incognito window",
     "route.slot_not_in_pool": "This slot is not in the account pool",
     "route.login_expired": "This login has expired, log in again first",
+    "route.manual_switch_gate": ("Used {pct}%; it is below the {line}% threshold, "
+                                  "so nothing was switched"),
     "route.pool_refreshing": "Already refreshing, please wait",
     "route.pool_refresh_started": ("Refreshing the credits of every account and region, "
                                    "takes about ten seconds"),

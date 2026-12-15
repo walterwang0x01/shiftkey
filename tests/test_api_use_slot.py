@@ -12,6 +12,7 @@ from test_pool_state import EU, US, FakePicker, FakeStore
 import i18n
 import pool_state
 import server
+import settings
 
 
 IDLE = {"busy": False, "reason": "", "sessions": []}
@@ -20,7 +21,7 @@ BUSY = {"busy": True, "reason": "2 个任务在运行",
 OTHER_ARN = "arn:aws:codewhisperer:eu-central-1:123456789012:profile/CCCC"
 
 
-class UseSlotTests(ServerCase):
+class UseSlotBase(ServerCase):
     def setUp(self):
         super().setUp()
         self.fake = FakeStore()
@@ -39,6 +40,7 @@ class UseSlotTests(ServerCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+class UseSlotTests(UseSlotBase):
     def test_switches_account_and_region_in_one_request(self):
         status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
 
@@ -136,6 +138,67 @@ class UseSlotTests(ServerCase):
         self.assertEqual(status, 401)
         self.assertEqual(self.fake.used, [])
         self.assertEqual(self.picker.selected, [])
+
+
+class ManualGateTests(UseSlotBase):
+    """manual_switch_gate 对手动切格：关着不拦、低于切换线拦、读不到不拦、到了线放行。"""
+
+    def gate_on(self):
+        settings.save({"manual_switch_gate": True}, self.tmp)
+
+    def patch_reading(self, result):
+        patcher = mock.patch.object(self.pool, "read_current", return_value=result)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_gate_off_never_reads_or_blocks(self):
+        self.patch_reading(AssertionError("关着时不该读用量"))
+        status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(self.fake.used, ["b"])
+
+    def test_gate_on_below_threshold_is_blocked_with_text(self):
+        self.gate_on()
+        self.patch_reading((True, "", {"percentage": 40.5}))
+        status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"], body)
+        self.assertIn("40.5", body["msg"])
+        self.assertIn("95", body["msg"])
+        self.assertEqual(body["notice"], "")
+        self.assertEqual(self.fake.used, [])
+        self.assertEqual(self.picker.selected, [])
+
+    def test_gate_on_unreadable_reading_does_not_block(self):
+        self.gate_on()
+        for result, name, arn in (((False, "读不到额度", None), "b", EU),
+                                  ((True, "", {"percentage": None}), "a", US)):
+            with self.subTest(result=result):
+                self.patch_reading(result)
+                status, body = self.post("/api/use-slot", {"name": name, "arn": arn})
+                self.assertEqual(status, 200)
+                self.assertTrue(body["ok"], body)
+
+    def test_gate_on_at_threshold_lets_it_switch(self):
+        self.gate_on()
+        self.patch_reading((True, "", {"percentage": 95}))
+        status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(self.fake.used, ["b"])
+
+    def test_gate_reply_is_localized(self):
+        self.gate_on()
+        self.patch_reading((True, "", {"percentage": 40}))
+        i18n.set_ui_lang("en")
+        self.addCleanup(i18n.set_ui_lang, "zh")
+        status, body = self.post("/api/use-slot", {"name": "b", "arn": EU})
+        self.assertEqual(status, 200)
+        self.assertFalse(body["ok"])
+        self.assertIn("40", body["msg"])
+        self.assertIn("95", body["msg"])
+        self.assertIn("threshold", body["msg"])
 
 
 if __name__ == "__main__":

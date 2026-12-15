@@ -37,6 +37,7 @@ ZH = {
     "pool_state.login_expired_current": "「{name}」登录过期了，它是 kiro-cli 现在用的号，读不到额度。在终端跑 kiro-cli login 重新登录。",
     # ---- server 路由 ----
     "settings.threshold_range": "threshold 要是 10 到 99 的整数",
+    "settings.manual_switch_gate_rule": "manual_switch_gate 要是 true 或 false",
     "settings.order_rule": "order 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
     "settings.skip_rule": "skip 要是「邮箱|arn:aws:...」的列表，最多 200 个，每个不超过 300 个字符",
     "settings.pick_rule": "pick 要是 order 或 most",
@@ -64,6 +65,7 @@ ZH = {
     "route.incognito_only_when_waiting": "只有还在等确认的登录才能用无痕窗口打开",
     "route.slot_not_in_pool": "这一格不在账号池里",
     "route.login_expired": "这个号登录过期了，先重新登录",
+    "route.manual_switch_gate": "已用 {pct}%，低于切换线 {line}%，没有切",
     "route.pool_refreshing": "正在刷新，请稍等",
     "route.pool_refresh_started": "开始刷新每个账号、每个区域的额度，十几秒就好",
     "route.enabled_not_bool": "enabled 要是 true 或 false",
