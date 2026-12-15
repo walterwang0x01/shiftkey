@@ -351,7 +351,11 @@ def cmd_rename(old, new):
     """改备份名：名字合法、重名、不存在的判断都在 account_store.rename_account 里。"""
     if not account_store.NAME_RE.match(old):
         return False, i18n.t("route.bad_account_name")
-    return store().rename_account(old, new.strip())
+    new = new.strip()
+    ok, msg = store().rename_account(old, new)
+    if ok:
+        settings.follow_account(old, new, pool_state_instance().root)
+    return ok, msg
 
 
 def _ask_yes(prompt):
@@ -370,7 +374,10 @@ def cmd_forget(name, yes=False):
         return store().remove_account(name)
     if not yes and not _ask_yes(i18n.t("cli.forget_ask", name=name)):
         return False, i18n.t("cli.forget_need_yes")
-    return store().remove_account(name)
+    ok, msg = store().remove_account(name)
+    if ok:
+        settings.follow_account(name, None, pool_state_instance().root)
+    return ok, msg
 
 
 def _run_login():

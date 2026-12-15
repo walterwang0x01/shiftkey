@@ -778,12 +778,16 @@ class Handler(BaseHTTPRequestHandler):
             if not account_store.NAME_RE.match(name):
                 return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             ok, msg = store().rename_account(name, new_name)
+            if ok:
+                settings.follow_account(name, new_name, pool_state_instance().root)
             return self._json(200 if ok else 400, {"ok": ok, "msg": msg})
 
         if self._route() == "/api/remove":
             if not account_store.NAME_RE.match(name):
                 return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
             ok, msg = store().remove_account(name)
+            if ok:
+                settings.follow_account(name, None, pool_state_instance().root)
             return self._json(200, {"ok": ok, "msg": msg})
 
         if self._route() == "/api/note":
