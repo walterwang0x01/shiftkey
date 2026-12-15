@@ -115,6 +115,18 @@ class AutoCase(unittest.TestCase):
         self.assertEqual(self.auto.check_once()["status"], "switched")
         self.assertEqual(self.where(), ("b@example.com", US))
 
+    def test_next_slot_itself_uses_the_amount(self):
+        """直接调 next_slot：已用 15000（15%）的格，固定线 10000 要被跳过；不设线才选它。"""
+        slots = [{"email": "a@example.com", "arn": US}, {"email": "a@example.com", "arn": EU},
+                 {"email": "b@example.com", "arn": US}]
+        readings = {pool_state.slot_key("a@example.com", EU):
+                    {"used": 15000, "limit": 100000, "percentage": 15}}
+        current = pool_state.slot_key("a@example.com", US)
+        picked = pool_state.next_slot(slots, current, readings, today="2026-11-25", amount=10000)
+        self.assertEqual((picked["email"], picked["arn"]), ("b@example.com", US))
+        picked = pool_state.next_slot(slots, current, readings, today="2026-11-25")
+        self.assertEqual((picked["email"], picked["arn"]), ("a@example.com", EU))
+
     def test_off_goes_back_to_the_percentage_line(self):
         settings.save({"threshold_amount": 10000}, self.root)
         settings.save({"threshold_amount": None}, self.root)
