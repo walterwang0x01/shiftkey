@@ -451,8 +451,9 @@ class AutoSwitch:
                         # 没到线就不切；设了固定用量线时读不到已用量也不切
                         hit = pool_state.reached(reading, cfg)
                         if hit is False or (hit is None and cfg.get("threshold_amount")):
-                            self._set(data, "ok", i18n.t("auto_switch.no_switch_needed",
-                                                         pct=reading["percentage"]))
+                            self._set(data, "ok", i18n.t(
+                                "auto_switch.no_switch_needed",
+                                pct=reading["percentage"] if reading else "-"))
                             pool_state.save(data, self.root)
                             return
                         # 勾了「用到 100%」：没到 100 就接着等，不切也不强切
