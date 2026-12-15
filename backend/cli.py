@@ -9,6 +9,7 @@
     python3 cli.py use <名字>
     python3 cli.py use-slot <名字> <arn>
     python3 cli.py status
+    python3 cli.py file-key enable | status
 
 每条命令都打印「成功」或「失败：原因」；退出码 0 成功、1 失败、2 用法不对。
 任何一步出错只报失败，不会带着栈崩出去。
@@ -171,6 +172,26 @@ def cmd_status(out):
     return True, ""
 
 
+def cmd_file_key(action, out):
+    """Linux 没有钥匙环时，用本机文件存备份钥匙：enable 建文件，status 看放在哪。"""
+    mod = _os()
+    if not hasattr(mod, "file_key_create"):
+        return False, i18n.t("cli.file_key_linux_only")
+    where, mode = mod.key_status()
+    if action == "status":
+        out(i18n.t("cli.file_key_" + where, mode=mode))
+        return True, ""
+    if where == "keyring":
+        return False, i18n.t("cli.file_key_has_keyring")
+    if where == "file":
+        return False, i18n.t("cli.file_key_exists", path=mod.key_file_path())
+    state, path = mod.file_key_create()
+    if state != mod.OK:
+        return False, i18n.t("cli.file_key_not_created", path=path)
+    out(i18n.t("cli.file_key_risk"))
+    return True, i18n.t("cli.file_key_created", path=path)
+
+
 def run(argv, out=print):
     """跑一条命令，返回退出码：0 成功、1 失败、2 用法不对。失败也不抛异常出去。"""
     cmd, rest = (argv[0], list(argv[1:])) if argv else ("", [])
@@ -183,6 +204,8 @@ def run(argv, out=print):
             ok, msg = cmd_use(rest[0])
         elif cmd == "use-slot" and len(rest) == 2:
             ok, msg = cmd_use_slot(rest[0], rest[1])
+        elif cmd == "file-key" and len(rest) == 1 and rest[0] in ("enable", "status"):
+            ok, msg = cmd_file_key(rest[0], out)
         else:
             out(i18n.t("cli.usage"))
             return 2

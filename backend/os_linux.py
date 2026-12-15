@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import os
 import posixpath
+import secrets
 import shutil
+import stat
 import subprocess
 
 PLATFORM = "linux"
@@ -154,16 +156,81 @@ def _secret_service(op, value=None):
         conn.close()
 
 
+def key_file_path(home=None):
+    """本机密钥文件的路径：<home>/.shiftkey/backup-key.hex（默认不存在）。"""
+    return posixpath.join(_home(home), ".shiftkey", "backup-key.hex")
+
+
+def _file_key_read(home):
+    """读本机密钥文件。文件不存在返回 None；存在但权限宽了、不是普通文件、内容坏返回 UNAVAILABLE。"""
+    path = key_file_path(home)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except Exception:
+        return (None, UNAVAILABLE, None)
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        return (None, UNAVAILABLE, None)
+    try:
+        with open(path, "rb") as f:
+            text = f.read(256).decode("ascii").strip()
+    except Exception:
+        return (None, UNAVAILABLE, None)
+    if len(text) != 64 or any(char not in "0123456789abcdef" for char in text):
+        return (None, UNAVAILABLE, None)
+    return (text, OK, None)
+
+
+def file_key_create(home=None):
+    """建本机密钥文件（O_EXCL、0600、随机 32 字节），已经有就不覆盖。返回 (状态, 路径)。"""
+    path = key_file_path(home)
+    try:
+        os.makedirs(posixpath.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return (EXISTS, path)
+    except Exception:
+        return (UNAVAILABLE, path)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_hex(32) + "\n")
+    except Exception:
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+        return (UNAVAILABLE, path)
+    return (OK, path)
+
+
+def key_status(home=None):
+    """备份钥匙现在放哪：("keyring" 钥匙环 | "file" 本机文件 | "none" 都没有, 文件权限或 "")。"""
+    try:
+        _secret_service("get")
+        return ("keyring", "")
+    except (ImportError, ConnectionError):
+        pass
+    except Exception:
+        return ("keyring", "")
+    try:
+        mode = oct(stat.S_IMODE(os.lstat(key_file_path(home)).st_mode))[2:]
+    except Exception:
+        return ("none", "")
+    return ("file", mode)
+
+
 def backup_key_read(runner=None, env=None, home=None):
     """读备份钥匙的十六进制文字。
 
     没有可用的钥匙环是 NO_KEYRING，钥匙环在但读不出来是 UNAVAILABLE。
+    没有钥匙环时，如果用户用 cli.py file-key enable 建过本机密钥文件，就读它。
     """
-    # runner、env、home 在 Linux 上用不到，留着是为了和别的系统签名一样
+    # runner、env 在 Linux 上用不到，留着是为了和别的系统签名一样
     try:
         key = _secret_service("get")
     except (ImportError, ConnectionError):
-        return (None, NO_KEYRING, None)
+        return _file_key_read(home) or (None, NO_KEYRING, None)
     except Exception:
         return (None, UNAVAILABLE, None)
     if key is None:
