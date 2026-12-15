@@ -12,7 +12,7 @@
     python3 cli.py refresh
     python3 cli.py file-key enable | status
     python3 cli.py watch
-    python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set manual-gate on|off
+    python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set amount <正整数>|off | set manual-gate on|off
     python3 cli.py rename <旧名> <新名>
     python3 cli.py forget <名字> [--yes]
     python3 cli.py save [名字] | login | export <文件> [名字...] | import <文件>
@@ -291,13 +291,16 @@ def cmd_settings(out):
     cfg = settings.load(pool_state_instance().root)
     out(i18n.t("cli.set_auto_switch", v=_on_off(cfg["auto_switch"])))
     out(i18n.t("cli.set_threshold", v=cfg["threshold"]))
+    amount = cfg["threshold_amount"]
+    out(i18n.t("cli.set_amount", v=amount if amount else i18n.t("cli.off")))
     out(i18n.t("cli.set_manual_gate", v=_on_off(cfg["manual_switch_gate"])))
     out(i18n.t("cli.set_hidden", v=", ".join(cfg["hidden"]) or i18n.t("cli.none")))
     return True, ""
 
 
 # set 后面第一个词 -> settings.json 里的键
-SET_KEYS = {"auto-switch": "auto_switch", "threshold": "threshold", "manual-gate": "manual_switch_gate"}
+SET_KEYS = {"auto-switch": "auto_switch", "threshold": "threshold", "amount": "threshold_amount",
+            "manual-gate": "manual_switch_gate"}
 
 
 def cmd_set(key, value):
@@ -308,6 +311,14 @@ def cmd_set(key, value):
             value = int(value)
         except ValueError:
             pass      # 留着字符串，交给 validate 报范围
+    elif name == "threshold_amount":
+        if value == "off":
+            value = None
+        else:
+            try:
+                value = int(value)
+            except ValueError:
+                pass      # 留着字符串，交给 validate 报范围
     elif value in ("on", "off"):
         value = value == "on"
     else:

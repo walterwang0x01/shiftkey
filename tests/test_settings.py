@@ -18,7 +18,8 @@ EU_KEY = "a@example.com|arn:aws:codewhisperer:eu-central-1:123456789012:profile/
 class DefaultsTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(settings.defaults(), {
-            "auto_switch": False, "threshold": 95, "manual_switch_gate": False,
+            "auto_switch": False, "threshold": 95, "threshold_amount": None,
+            "manual_switch_gate": False,
             "order": [], "skip": [], "hidden": [],
             "full_use": [], "pick": "order", "feishu": {}, "update_check": True,
             "language": "auto", "ui_lang": "zh",
@@ -44,8 +45,8 @@ class LoadValidationTests(unittest.TestCase):
     def test_bad_threshold_falls_back_but_others_kept(self):
         self.write({"threshold": "90", "auto_switch": True, "order": [US_KEY]})
         self.assertEqual(settings.load(self.root),
-                         {"auto_switch": True, "threshold": 95, "manual_switch_gate": False,
-                          "order": [US_KEY],
+                         {"auto_switch": True, "threshold": 95, "threshold_amount": None,
+                          "manual_switch_gate": False, "order": [US_KEY],
                           "skip": [], "hidden": [], "full_use": [], "pick": "order", "feishu": {},
                           "update_check": True, "language": "auto", "ui_lang": "zh",
                           "pinned_tools": ["save", "import", "export"]})

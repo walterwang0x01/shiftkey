@@ -118,16 +118,51 @@ def first_today(data, kind, ident, day):
     return False
 
 
-def is_full(reading, today=None, threshold=THRESHOLD):
-    """上次看到的读数说这格满了，而且还没到重置日期。"""
+def used_amount(reading):
+    """读数里的已用量（数字）；没有读数、不是有限数字就返回 None。"""
     if not isinstance(reading, dict):
-        return False
+        return None
+    value = reading.get("used")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def reached(reading, cfg, key=None):
+    """这一格到切换线没有：True 到了，False 没到，None 读不到。
+
+    自动切换（auto_switch）和手动门禁（manual_switch）都问这一个函数，线只在这里算：
+    key 是勾了「用到 100%」的格 -> 看百分比是否到 100；设了 threshold_amount ->
+    看已用量是否 >= 它；都没有 -> 看百分比是否 >= threshold。
+    """
+    line = full_use.lines_of(cfg).get(key) if key else None
+    if line is None and cfg.get("threshold_amount"):
+        used = used_amount(reading)
+        return None if used is None else used >= cfg["threshold_amount"]
+    if not isinstance(reading, dict):
+        return None
     try:
         pct = float(reading.get("percentage"))
     except (TypeError, ValueError):
+        return None
+    return pct >= (cfg["threshold"] if line is None else line)
+
+
+def is_full(reading, today=None, threshold=THRESHOLD, amount=None):
+    """上次看到的读数说这格满了，而且还没到重置日期。amount 是固定用量线：设了就看已用量。"""
+    if not isinstance(reading, dict):
         return False
-    if pct < threshold:
-        return False
+    if amount:
+        used = used_amount(reading)
+        if used is None or used < amount:
+            return False
+    else:
+        try:
+            pct = float(reading.get("percentage"))
+        except (TypeError, ValueError):
+            return False
+        if pct < threshold:
+            return False
     resets = reading.get("resets") or ""
     today = today or datetime.date.today().isoformat()
     return not (resets and today >= resets)
@@ -156,12 +191,13 @@ def _as_number(value):
 
 
 def next_slot(slots, current, readings, errors=None, tried=None, today=None,
-              threshold=THRESHOLD, pick="order", lines=None):
+              threshold=THRESHOLD, pick="order", lines=None, amount=None):
     """从当前格之后按池子顺序找下一格，跳过已试过、已满、没开通 Kiro 和登录过期的格。
 
     pick 是 order 时取顺序里第一个；most 时取剩余额度最多的一格，一样多取靠前的，
     没读数或读数不是数字的排在有读数的后面、也按顺序。lines 是勾了「用到 100%」的
-    格子（键 -> 100）：这些格子按自己的线算满没满，别的按 threshold。
+    格子（键 -> 100）：这些格子按自己的线算满没满，别的按 threshold；amount 是固定用量线，
+    设了就让别的格按已用量算满没满。
     """
     keys = [slot_key(s["email"], s["arn"]) for s in slots]
     at = keys.index(current) if current in keys else -1
@@ -176,7 +212,9 @@ def next_slot(slots, current, readings, errors=None, tried=None, today=None,
         err = (errors or {}).get(key)
         if isinstance(err, dict) and err.get("kind") == "no_kiro":
             continue
-        if is_full((readings or {}).get(key), today, (lines or {}).get(key, threshold)):
+        own = (lines or {}).get(key)
+        if is_full((readings or {}).get(key), today, threshold if own is None else own,
+                   None if own is not None else amount):
             continue
         candidates.append((slot, key))
     if not candidates:
@@ -636,7 +674,7 @@ class PoolState:
         nxt = next_slot(ordered_slots(slots, cfg["order"], cfg["skip"]), cur,
                         data["readings"], data["errors"],
                         tried={cur}, today=today, threshold=threshold, lines=lines,
-                        pick=cfg.get("pick", "order"))
+                        pick=cfg.get("pick", "order"), amount=cfg.get("threshold_amount"))
         return {"threshold": threshold, "overage_total": round(overage_total, 2),
                 "pool_refreshed": data["pool_refreshed"],
                 # switch_at 是「当前格」的线：自动切换要等它到多少才切走
