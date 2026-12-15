@@ -517,5 +517,6 @@ ZH = {
     "cli.file_exists": "文件已经存在，不会覆盖：{path}",
     "cli.watch_line": "[{time}] {status}：{detail}",
     "cli.watch_off": "[{time}] 自动切换没打开，只看着，不会切。要切请先在设置里打开自动切换",
+    "cli.watch_linux_only": "watch 只在 Linux 上用。Mac/Windows 请用 App 里的自动切换",
     "cli.watch_stopped": "已停止",
 }

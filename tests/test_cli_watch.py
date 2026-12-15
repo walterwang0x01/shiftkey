@@ -53,6 +53,7 @@ class WatchCase(unittest.TestCase):
         self.wake = threading.Event()
         self.addCleanup(self.stop_waiting)
         for target, name, value in (
+                (cli, "_is_linux", lambda: True),
                 (cli, "STORE", self.store), (cli, "POOL", state), (cli, "AUTO", None),
                 (pool_credits, "PoolCredits", FakeCredits),
                 (auto_switch, "terminal_busy", lambda: self.busy)):
@@ -151,6 +152,15 @@ class LoopTests(WatchCase):
             ok, msg = cli.cmd_watch(out, stop=stop, interval=0.01)
         self.assertTrue(ok)
         self.assertIn("boom", lines[0])
+
+    def test_watch_fails_with_exit_1_when_not_linux(self):
+        lines = []
+        with mock.patch.object(cli, "_is_linux", lambda: False), \
+                mock.patch.object(cli, "watch_once") as once:
+            code = cli.run(["watch"], out=lines.append)
+        self.assertEqual(code, 1, lines)
+        self.assertIn("Mac/Windows", lines[0])
+        once.assert_not_called()
 
     def test_run_watch_with_extra_arguments_is_a_usage_error(self):
         self.assertEqual(cli.run(["watch", "x"], out=lambda text: None), 2)
