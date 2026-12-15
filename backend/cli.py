@@ -10,17 +10,21 @@
     python3 cli.py use-slot <名字> <arn>
     python3 cli.py status
     python3 cli.py file-key enable | status
+    python3 cli.py save <名字> | login | export <文件> [名字...] | import <文件>
 
 每条命令都打印「成功」或「失败：原因」；退出码 0 成功、1 失败、2 用法不对。
 任何一步出错只报失败，不会带着栈崩出去。
 """
 from __future__ import annotations
 
+import getpass
 import os
+import subprocess
 import sys
 
 import account_store
 import auto_switch
+import export_import
 import i18n
 import manual_switch
 import os_select
@@ -192,6 +196,77 @@ def cmd_file_key(action, out):
     return True, i18n.t("cli.file_key_created", path=path)
 
 
+def cmd_save(name):
+    """把当前 kiro-cli 登录备份成这个名字：名字已有就只能更新同一个账号，否则新建。"""
+    if not account_store.NAME_RE.match(name):
+        return False, i18n.t("route.bad_account_name")
+    if store().exists(name):
+        return store().update_backup(name)
+    ok, msg = store().save_account(name)
+    return ok, (i18n.t("cli.saved", name=name) if ok else msg)
+
+
+def _run_login():
+    """调 kiro-cli login，输出和输入都原样接在终端上（没有图形界面时它自己走设备码）。"""
+    return subprocess.call([_cli_path(), "login"])
+
+
+def cmd_login():
+    """登录，成功后按邮箱本地部分备份（这个号存过就更新那一份）。"""
+    if _run_login() != 0:
+        return False, i18n.t("cli.login_failed")
+    ok, msg, name = store().save_current()
+    return ok, (i18n.t("cli.login_saved", name=name) if ok else msg)
+
+
+def _passphrase(confirm=False):
+    """口令只从环境变量 SHIFTKEY_PASSPHRASE 或交互输入拿，不进命令行参数。"""
+    text = os.environ.get("SHIFTKEY_PASSPHRASE")
+    if text is not None:
+        return text
+    text = getpass.getpass(i18n.t("cli.ask_passphrase"))
+    if confirm and getpass.getpass(i18n.t("cli.ask_passphrase_again")) != text:
+        return None
+    return text
+
+
+def cmd_export(path, names):
+    """把备份导出成加密的 .skex 文件；不覆盖已有文件。"""
+    unknown = [n for n in names if not store().exists(n)]
+    if unknown:
+        return False, i18n.t("cli.no_such_account", names=", ".join(unknown))
+    password = _passphrase(confirm=True)
+    if not password:
+        return False, i18n.t("cli.passphrase_bad")
+    try:
+        blob = export_import.ExportImport(store()).export_bytes(password, set(names) or None)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False, i18n.t("cli.file_exists", path=path)
+    except export_import.ExportError as exc:
+        return False, str(exc)
+    with os.fdopen(fd, "wb") as f:
+        f.write(blob)
+    return True, i18n.t("server.exported_to", path=path)
+
+
+def cmd_import(path):
+    """导入 .skex 文件，同名、同号的处理和网页端一样。"""
+    try:
+        with open(os.path.expanduser(path), "rb") as f:
+            blob = f.read()
+    except OSError:
+        return False, i18n.t("server.file_unreadable")
+    password = _passphrase()
+    if not password:
+        return False, i18n.t("cli.passphrase_bad")
+    try:
+        result = export_import.ExportImport(store()).import_bytes(blob, password)
+    except export_import.ExportError as exc:
+        return False, str(exc)
+    return True, export_import.import_message(result)
+
+
 def run(argv, out=print):
     """跑一条命令，返回退出码：0 成功、1 失败、2 用法不对。失败也不抛异常出去。"""
     cmd, rest = (argv[0], list(argv[1:])) if argv else ("", [])
@@ -206,6 +281,14 @@ def run(argv, out=print):
             ok, msg = cmd_use_slot(rest[0], rest[1])
         elif cmd == "file-key" and len(rest) == 1 and rest[0] in ("enable", "status"):
             ok, msg = cmd_file_key(rest[0], out)
+        elif cmd == "save" and len(rest) == 1:
+            ok, msg = cmd_save(rest[0])
+        elif cmd == "login" and not rest:
+            ok, msg = cmd_login()
+        elif cmd == "export" and rest:
+            ok, msg = cmd_export(rest[0], rest[1:])
+        elif cmd == "import" and len(rest) == 1:
+            ok, msg = cmd_import(rest[0])
         else:
             out(i18n.t("cli.usage"))
             return 2

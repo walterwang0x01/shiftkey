@@ -836,25 +836,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "msg": str(e)})
             except Exception:
                 return self._json(500, {"ok": False, "msg": i18n.t("server.import_failed")})
-            msg = i18n.t("server.imported_count", count=len(result["imported"]))
-            if result["skipped"]:
-                msg += (i18n.t("server.skipped_same_name", count=len(result["skipped"]))
-                    + i18n.t("server.name_joiner").join(result["skipped"]))
-            joiner = i18n.t("server.name_joiner")
-            if result.get("renamed"):
-                pairs = [i18n.t("server.import_rename_pair", old=o, new=n)
-                         for o, n in result["renamed"]]
-                msg += i18n.t("server.import_renamed", count=len(pairs)) + joiner.join(pairs)
-            if result.get("already"):
-                items = [n if n == here else i18n.t("server.import_already_other",
-                                                    name=n, local=here)
-                         for n, here in result["already"]]
-                msg += i18n.t("server.import_already", count=len(items)) + joiner.join(items)
-                if any(n == here for n, here in result["already"]):
-                    msg += i18n.t("server.import_already_hint")
-            for key, names in (("server.import_invalid", result.get("invalid")),
-                               ("server.import_not_written", result.get("failed"))):
-                if names: msg += i18n.t(key, count=len(names)) + joiner.join(names)
+            msg = export_import.import_message(result)
             if file_name:
                 msg = i18n.t("server.imported_from", name=file_name, msg=msg)
             return self._json(200, {"ok": True, "msg": msg, **result})
