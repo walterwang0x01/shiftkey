@@ -561,6 +561,7 @@ EN = {
     "cli.ask_passphrase": "Passphrase: ",
     "cli.ask_passphrase_again": "Passphrase again: ",
     "cli.passphrase_bad": "The passphrase is empty, or the two entries differ",
+    "cli.nothing_to_export": "no accounts to export",
     "cli.no_such_account": "No such saved accounts: {names}",
     "cli.file_exists": "The file already exists and will not be overwritten: {path}",
     "cli.watch_line": "[{time}] {status}: {detail}",

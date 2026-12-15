@@ -70,6 +70,15 @@ class LoginTests(AccountCliCase):
         self.assertEqual(self.store.names(), [])
 
 
+class ExportEmptyTests(AccountCliCase):
+    def test_export_with_no_accounts_fails_and_writes_nothing(self):
+        path = os.path.join(self.tmp, "empty.skex")
+        code, lines = self.run_cli("export", path, env=PASS)
+        self.assertEqual(code, 1, lines)
+        self.assertIn("没有可导出的账号", lines[-1])
+        self.assertFalse(os.path.exists(path))
+
+
 class ExportImportTests(AccountCliCase):
     def setUp(self):
         super().setUp()

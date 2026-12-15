@@ -513,6 +513,7 @@ ZH = {
     "cli.ask_passphrase": "口令：",
     "cli.ask_passphrase_again": "再输一次口令：",
     "cli.passphrase_bad": "口令是空的，或两次输入不一样",
+    "cli.nothing_to_export": "没有可导出的账号",
     "cli.no_such_account": "没有这些备份：{names}",
     "cli.file_exists": "文件已经存在，不会覆盖：{path}",
     "cli.watch_line": "[{time}] {status}：{detail}",

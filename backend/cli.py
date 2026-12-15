@@ -241,11 +241,14 @@ def cmd_export(path, names):
     unknown = [n for n in names if not store().exists(n)]
     if unknown:
         return False, i18n.t("cli.no_such_account", names=", ".join(unknown))
+    wanted = set(names) or None
+    if not export_import.ExportImport(store()).build_payload(wanted)["accounts"]:
+        return False, i18n.t("cli.nothing_to_export")
     password = _passphrase(confirm=True)
     if not password:
         return False, i18n.t("cli.passphrase_bad")
     try:
-        blob = export_import.ExportImport(store()).export_bytes(password, set(names) or None)
+        blob = export_import.ExportImport(store()).export_bytes(password, wanted)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         return False, i18n.t("cli.file_exists", path=path)
