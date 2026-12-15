@@ -216,6 +216,16 @@ for _os_name in ("os_mac", "os_linux", "os_windows"):
         guard_os_module(importlib.import_module(_os_name), _os_name)
 
 
+# 这套测试的假现场（假钥匙串、假 security）是 Mac 的形状。不在 Mac 上跑时，
+# 把「当前系统模块」钉成 os_mac，测试才和 Mac 上走同一条路；不然 Linux 上
+# 后台会去碰真的钥匙环（_secret_service）。test_os_linux_* 等直接 import 系统模块的
+# 测试不受影响，自己 patch os_select.current 的测试照旧。
+if sys.platform != "darwin":
+    import os_select
+    _os_mac = importlib.import_module("os_mac")
+    os_select.current = lambda: _os_mac
+
+
 # —— unittest.TestCase.run 的包装 ——
 # 原来只有 TempCase.tearDown 做这笔兜底检查；现在挂在 run 上，不管测试类继承
 # 的是 TempCase 还是 unittest.TestCase、异常有没有被吞、是不是发生在后台线程，
