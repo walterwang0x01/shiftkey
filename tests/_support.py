@@ -47,6 +47,8 @@ import process_check  # noqa: E402
 import settings  # noqa: E402
 import update_check  # noqa: E402
 import keychain  # noqa: E402
+import _proxy_auth_stub  # noqa: E402
+_proxy_auth_stub.install()
 import proxy_guard  # noqa: E402
 import server  # noqa: E402
 
