@@ -289,6 +289,7 @@ class DiagnoseBackupTests(TempCase):
         self.assertEqual(item["detail"], i18n.t("dg.backup_all_encrypted"))
         self.assertEqual([w for w in self.kc.writes if w[0] == backup_crypto.KEY_SERVICE], [])
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root 读得了 chmod 000 的文件")
     def test_unreadable_files_with_44_is_a_problem(self):
         """accounts 下有读不了的文件（chmod 000，结束改回来）、钥匙串 44：
         说不准有没有加密备份，自检按「钥匙没了」报问题，也不写钥匙串。"""

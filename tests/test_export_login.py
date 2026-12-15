@@ -91,7 +91,8 @@ class ExportCase(TempCase):
         self.home = os.path.join(self.tmp, "home")
         self.bin = os.path.join(self.tmp, "bin")
         self.downloads = os.path.join(self.home, "Downloads")
-        self.db_dir = os.path.join(self.home, "Library", "Application Support", "kiro-cli")
+        # 脚本自己认的库目录：Mac 上就是 Library/Application Support/kiro-cli
+        self.db_dir = load_script().data_dir(env={}, home=self.home)
         for path in (self.home, self.bin, self.downloads, self.db_dir):
             os.makedirs(path, exist_ok=True)
         self.db = os.path.join(self.db_dir, "data.sqlite3")
