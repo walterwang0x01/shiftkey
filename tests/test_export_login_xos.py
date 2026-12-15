@@ -181,6 +181,7 @@ class DatabasePathTest(unittest.TestCase):
                 self.assertEqual(call(self, self.module.database_path, platform, env, home),
                                  expected)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Mac 路径的断言，只在 Mac 上有意义")
     def test_no_arguments_is_the_mac_path(self):
         """不带参数调用就是 1.6.0 的 Mac 位置（这条在 Mac 上跑）。"""
         expected = os.path.join(os.path.expanduser("~"), "Library", "Application Support",

@@ -272,6 +272,7 @@ class WindowsRoundTripTest(XosCase):
         self.assert_matches_reference(store, self.reference_store("win32"))
 
 
+@unittest.skipUnless(sys.platform == "darwin", "Mac 路径的断言，只在 Mac 上有意义")
 class DarwinPlatformArgumentTest(XosCase):
     def test_explicit_darwin_is_the_same_as_the_default(self):
         """显式传 platform="darwin" 和不传，解密后的内容一模一样。"""

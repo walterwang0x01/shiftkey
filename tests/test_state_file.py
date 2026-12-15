@@ -248,6 +248,7 @@ class ScriptTests(unittest.TestCase):
         run = subprocess.run(["/bin/sh", "-n", SCRIPT], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    @unittest.skipUnless(os.path.exists("/usr/bin/plutil"), "SwiftBar 脚本用 Mac 的 plutil")
     def test_it_prints_the_menu_lines(self):
         home = tempfile.mkdtemp(prefix="shiftkey-sw-")
         self.addCleanup(shutil.rmtree, home, True)

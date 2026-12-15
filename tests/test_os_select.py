@@ -6,6 +6,7 @@ FindKiroCliTests 在临时目录里造一个真的可执行文件。
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import types
 import unittest
@@ -67,6 +68,7 @@ class ServerWiringTests(unittest.TestCase):
         with mock.patch.object(server.os_select, "load", return_value=(fake, "ok")):
             self.assertIs(server._os_module(), fake)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Mac 路径的断言，只在 Mac 上有意义")
     def test_the_mac_paths_are_the_old_ones(self):
         want = os.path.join(_support.PROCESS_TMP_HOME, "Library", "Application Support",
                             "kiro-cli")
