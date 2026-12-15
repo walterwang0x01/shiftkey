@@ -330,6 +330,8 @@ same `kiro-cli` login.
 
 `python3 backend/cli.py watch` runs the auto switch in the foreground, with no web page and no Kiro Crew. It only switches when auto switch is turned on in the settings; otherwise it just prints a line and keeps watching. Ctrl+C or SIGTERM stops it. Do not run it together with the auto switch in the web page. Turn on only one of them. As a service, copy `deploy/shiftkey-watch.service` to `~/.config/systemd/user/`, fix the path in `ExecStart`, then run `systemctl --user daemon-reload && systemctl --user enable --now shiftkey-watch`. Read the log with `journalctl --user -u shiftkey-watch -f`.
 
+Settings from the command line: `python3 backend/cli.py settings` prints the auto switch, threshold, manual switch gate and hidden accounts. `set auto-switch on|off`, `set threshold <10-99>` and `set manual-gate on|off` change them. A bad value exits with 1, wrong usage with 2.
+
 ## Development
 
 The tests need the `cryptography` package, which encrypts export files. The
@@ -338,6 +340,8 @@ Python that ships with Kiro Crew includes it. On a Mac with Apple silicon:
 ```
 /Applications/KiroCrew.app/Contents/Resources/backend-dist/kirocrew-backend-arm64/bin/python3 -s -m unittest discover -s tests
 ```
+
+On Linux, run the tests with the same command in a venv that has only `cryptography`. Kiro Crew is not needed (the tests use a stand-in for its request check). Install `sqlite3` first (`apt install sqlite3`): the test helpers call the `sqlite3` command. The `ui-tests` and the `node --check` loop need `node` 22 or newer. Tests that check Mac-only paths are skipped on Linux, and two tests about unreadable files are skipped when run as root.
 
 Check the page sources:
 
@@ -612,6 +616,8 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 
 `python3 backend/cli.py watch` 在前台跑自动切换，不要网页，也不要 Kiro Crew。只有设置里打开了自动切换才会切，没打开就打印一行提示，继续看着。Ctrl+C 或 SIGTERM 退出。不要和网页后台同时开自动切换，只开一个。想当服务跑：把 `deploy/shiftkey-watch.service` 复制到 `~/.config/systemd/user/`，改好 `ExecStart` 里的路径，再运行 `systemctl --user daemon-reload && systemctl --user enable --now shiftkey-watch`。看日志：`journalctl --user -u shiftkey-watch -f`。
 
+命令行改设置：`python3 backend/cli.py settings` 打印自动切换、阈值、手动切换门禁和隐藏的账号。`set auto-switch on|off`、`set threshold <10-99>`、`set manual-gate on|off` 修改它们。值不对退出码 1，用法不对退出码 2。
+
 ## 开发
 
 测试要用到 `cryptography` 包（导出文件用它加密）。Kiro Crew 自带的 Python 里有
@@ -620,6 +626,8 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 ```
 /Applications/KiroCrew.app/Contents/Resources/backend-dist/kirocrew-backend-arm64/bin/python3 -s -m unittest discover -s tests
 ```
+
+Linux 上用只装了 `cryptography` 的 venv，同一条命令跑测试，不需要 Kiro Crew（测试里有它请求校验的替身）。先装 `sqlite3`（`apt install sqlite3`）：测试辅助代码会调用 `sqlite3` 命令。`ui-tests` 和 `node --check` 要 node 22 或更新。只在 Mac 上有意义的路径断言，在 Linux 上自动跳过；两条「文件读不了」的测试用 root 跑时也跳过。
 
 检查页面源码：
 
