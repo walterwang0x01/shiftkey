@@ -14,6 +14,7 @@
     python3 cli.py watch
     python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set manual-gate on|off
     python3 cli.py rename <旧名> <新名>
+    python3 cli.py forget <名字> [--yes]
     python3 cli.py save [名字] | login | export <文件> [名字...] | import <文件>
 
 每条命令都打印「成功」或「失败：原因」；退出码 0 成功、1 失败、2 用法不对。
@@ -342,6 +343,25 @@ def cmd_rename(old, new):
     return store().rename_account(old, new.strip())
 
 
+def _ask_yes(prompt):
+    """交互确认：只有终端里输入 y / yes 才算同意。没接终端一律当没同意。"""
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
+    return input(prompt).strip().lower() in ("y", "yes")
+
+
+def cmd_forget(name, yes=False):
+    """删一份已保存的账号备份（和网页的删除同一个函数）。不带 --yes 要先确认。
+    只删备份目录，kiro-cli 现在登录的账号不动，当前正在用的那份也照样能删。"""
+    if not account_store.NAME_RE.match(name):
+        return False, i18n.t("route.bad_account_name")
+    if not store().exists(name):
+        return store().remove_account(name)
+    if not yes and not _ask_yes(i18n.t("cli.forget_ask", name=name)):
+        return False, i18n.t("cli.forget_need_yes")
+    return store().remove_account(name)
+
+
 def _run_login():
     """调 kiro-cli login，输出和输入都原样接在终端上（没有图形界面时它自己走设备码）。"""
     return subprocess.call([_cli_path(), "login"])
@@ -493,6 +513,8 @@ def run(argv, out=print):
             ok, msg = cmd_set(*rest)
         elif cmd == "rename" and len(rest) == 2:
             ok, msg = cmd_rename(*rest)
+        elif cmd == "forget" and len(rest) in (1, 2) and rest.count("--yes") == len(rest) - 1:
+            ok, msg = cmd_forget([a for a in rest if a != "--yes"][0], "--yes" in rest)
         elif cmd == "save" and len(rest) <= 1:
             ok, msg = cmd_save(*rest)
         elif cmd == "login" and not rest:
