@@ -525,6 +525,7 @@ EN = {
     "cli.ok": "OK",
     "cli.ok_line": "OK: {msg}",
     "cli.failed": "FAILED: {why}",
+    "cli.cancelled": "cancelled",
     "cli.crashed": "something went wrong: {why}",
     "cli.usage": "usage: python3 cli.py list | use <name> | use-slot <name> <arn> | status | file-key enable|status | watch | save <NAME> | login | export <FILE> [NAME...] | import <FILE>",
     "cli.list_header": "Account\tRegion\tUsed\tOverage",
