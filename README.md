@@ -110,7 +110,7 @@ to be installed.
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.2
 kirocrew app enable shiftkey
 ```
 
@@ -126,7 +126,7 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.2
 kirocrew app enable shiftkey
 ```
 
@@ -433,7 +433,7 @@ Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.2
 kirocrew app enable shiftkey
 ```
 
@@ -447,7 +447,7 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.2
 kirocrew app enable shiftkey
 ```
 
