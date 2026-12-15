@@ -509,7 +509,7 @@ ZH = {
     "cli.file_key_risk": "这把密钥以文件形式放在本机，权限 0600；和 kiro-cli 自己把令牌明文存在本机登录库是同一个信任边界",
     "cli.file_key_created": "已建好本机密钥文件：{path}",
     "cli.saved": "已备份为「{name}」",
-    "cli.login_failed": "kiro-cli 没登录成功",
+    "cli.login_failed": "kiro-cli 没登录成功。如果提示已经登录，用 save <名字> 备份当前登录，或先 kiro-cli logout 再 login",
     "cli.login_saved": "已登录并备份为「{name}」",
     "cli.ask_passphrase": "口令：",
     "cli.ask_passphrase_again": "再输一次口令：",
