@@ -158,9 +158,10 @@ def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
     if prev_read is not None and read_at < prev_read:
         return
     if used < (prev_used or 0):
-        # 已用变小只在库里的重置日已过时才可信（设备自己填的新重置日不算），否则忽略（不报错，不影响续租）
+        # 已用变小要同时满足：库里的重置日已过（设备自己填的新重置日不算），且库里上次读数早于该重置日
+        # （与 scheduler.effective_reading 同口径）。否则忽略（不报错，不影响续租）
         rt = scheduler._reset_ts(prev_reset)
-        if not (rt is not None and rt <= now):
+        if not (rt is not None and rt <= now and (prev_read is None or prev_read < rt)):
             log.warning("ignored lower reading account=%s", account_id)
             return
     db.update_account_usage(conn, account_id, used=used, quota_limit=limit, overage=overage,

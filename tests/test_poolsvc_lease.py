@@ -433,13 +433,34 @@ class RenewTest(LeaseCase):
         self.assertEqual(st, 200)                            # 不报错
         self.assertEqual(self.used_of(), 9990.0)
 
+    def reset_passed_after_read(self, lid):
+        """库里：已用 3000，上次读数 3 天前，重置日 2 天前（读数早于重置日，重置日已过）。返回重置日。"""
+        self.renew("p1-d1", lid, self.quota(3000))
+        day = http_app.rfc3339(self.clock.now() - 2 * 86400)[:10]
+        self.conn.execute("UPDATE accounts SET reset_day=?, read_at=? WHERE id='a1'",
+                          (day, self.clock.now() - 3 * 86400))
+        self.conn.commit()
+        return day
+
     def test_m2_lower_used_accepted_when_reset_day_passed(self):
         lid = self.lease_of("p1")
-        past = http_app.rfc3339(self.clock.now() - 2 * 86400)[:10]
-        self.renew("p1-d1", lid, self.quota(3000, reset_at=past))
-        self.clock.advance(10)
-        self.renew("p1-d1", lid, self.quota(50, reset_at=past))      # 重置日没变，但已过
+        nxt = self.reset_passed_after_read(lid)                    # 重置日已过，上次读数在重置日之前
+        self.renew("p1-d1", lid, self.quota(50, reset_at=nxt))
         self.assertEqual(self.used_of(), 50.0)
+
+    def test_t39_lower_used_ignored_when_past_reset_day_reported_after_it(self):
+        lid = self.lease_of("p1")
+        self.renew("p1-d1", lid, self.quota(9990, reset_at="2000-01-01"))
+        self.clock.advance(10)
+        st, _ = self.renew("p1-d1", lid, self.quota(0, reset_at="2999-01-01"))
+        self.assertEqual(st, 200)
+        self.assertEqual(self.used_of(), 9990.0)
+
+    def test_t39_lower_used_without_reset_at_keeps_stored_reset_day(self):
+        lid = self.lease_of("p1")
+        nxt = self.reset_passed_after_read(lid)
+        self.renew("p1-d1", lid, self.quota(50))
+        self.assertEqual((self.used_of(), self.reset_day_of()), (50.0, nxt))
 
     def reset_day_of(self):
         return self.conn.execute("SELECT reset_day FROM accounts WHERE id='a1'").fetchone()[0]
@@ -456,9 +477,7 @@ class RenewTest(LeaseCase):
 
     def test_t37_lower_used_accepted_after_stored_reset_day_passed_with_new_reset_day(self):
         lid = self.lease_of("p1")
-        past = http_app.rfc3339(self.clock.now() - 2 * 86400)[:10]
-        self.renew("p1-d1", lid, self.quota(3000, reset_at=past))
-        self.clock.advance(10)
+        self.reset_passed_after_read(lid)
         self.renew("p1-d1", lid, self.quota(40, reset_at="2999-01-01"))
         self.assertEqual((self.used_of(), self.reset_day_of()), (40.0, "2999-01-01"))
 
