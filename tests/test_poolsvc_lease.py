@@ -355,6 +355,15 @@ class RenewTest(LeaseCase):
         self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='a1'").fetchone()[0], "relogin")
         n = self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='token_invalid' AND target='a1'").fetchone()[0]
         self.assertEqual(n, 1)
+        rows = self.conn.execute("SELECT actor, target, before, after FROM audit WHERE action='account_relogin'"
+                                 ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0][0], rows[0][1]), ("p1", "a1"))
+        self.assertEqual(json.loads(rows[0][2])["status"], "available")
+        self.assertEqual(json.loads(rows[0][3])["status"], "relogin")
+        self.renew("p1-d1", lid, None, login_error={"kind": "login_failed"})          # 已是 relogin，不重复写
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_relogin'"
+                                           ).fetchone()[0], 1)
 
     def test_stop_line_writes_audit_and_alert_once(self):
         lid = self.lease_of("p1")

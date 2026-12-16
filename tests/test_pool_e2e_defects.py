@@ -11,7 +11,8 @@ import pool_cmd_admin
 # api-contract.md 第 7 节：写审计的任务只许用这些动作名
 CONTRACT_AUDIT_ACTIONS = {"account_push", "account_import", "account_remove", "account_labels_update",
                           "account_keep", "account_stop", "device_register", "device_revoke",
-                          "person_disabled_revoke", "role_sync", "lease_revoke", "config_update"}
+                          "person_disabled_revoke", "role_sync", "lease_revoke", "config_update",
+                          "account_relogin"}
 
 
 class KnownDefects(E2ECase):

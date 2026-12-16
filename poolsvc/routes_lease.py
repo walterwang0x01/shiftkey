@@ -250,6 +250,8 @@ def renew(req):
             acct = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
             if acct is not None and acct[0] != "relogin":
                 db.set_account_status(conn, account_id, "relogin", now=req.now)
+                audit.write(conn, who.person_id, "account_relogin", account_id,
+                            before={"status": acct[0]}, after={"status": "relogin"}, now=req.now)
                 _alert(conn, "token_invalid", account_id, req.now)
         res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now)
         _touch_device(conn, lease_id, who, req.now)
