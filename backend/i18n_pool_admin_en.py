@@ -1,2 +1,38 @@
 """号池 admin 文案（英文）：归 T20，键都以 pool. 开头。"""
-EN = {}
+EN = {
+    "pool.admin_usage": (
+        "Usage:\n"
+        "  pool push [--alias NAME] [--label LABEL]...  add the current local login to the pool\n"
+        "  pool import <file.skex>                      add the accounts in a .skex file\n"
+        "  pool list [--limit N]                        show pool accounts\n"
+        "  pool devices [--person ID] [--all]           show devices\n"
+        "  pool log [--actor ID] [--action NAME] [--target ID] [--from TIME] [--to TIME] [--limit N]\n"
+        "  pool revoke <device id>                      revoke a device"),
+    "pool.admin_bad_alias": "Bad alias: at most 64 characters, and not an email address",
+    "pool.admin_bad_label": "Bad label: at most 20 labels, each up to 32 characters of letters, digits, _ or -",
+    "pool.admin_bad_limit": "--limit must be an integer from 1 to 500",
+    "pool.admin_login_unreadable": "Cannot read the current local login token; log in with kiro-cli first",
+    "pool.admin_push_done": "Added to the pool: {alias} ({result}, status {status})",
+    "pool.admin_result_created": "created",
+    "pool.admin_result_updated": "updated",
+    "pool.admin_import_unreadable": "Cannot read this file",
+    "pool.admin_import_empty": "No account in the file can be added to the pool",
+    "pool.admin_import_done": "Import done: {created} created, {updated} updated, {failed} failed",
+    "pool.admin_import_failed_item": "  failed: {name}",
+    "pool.admin_import_skipped": "Skipped {count} account(s) with no identity",
+    "pool.admin_list_header": "{count} account(s) in the pool",
+    "pool.admin_list_row": "{alias}  {status}  used {used}/{limit}  over {overage}  {users} user(s)  labels {labels}{stale}  {account_id}",
+    "pool.admin_stale": "  reading stale",
+    "pool.admin_no_labels": "-",
+    "pool.admin_devices_header": "{count} device(s)",
+    "pool.admin_device_row": "{name}  {os}  {person}  {revoked}last renew {renew}  using {account}  {device_id}",
+    "pool.admin_revoked_tag": "revoked  ",
+    "pool.admin_log_header": "{count} record(s)",
+    "pool.admin_log_row": "{ts}  {actor}  {action}  {target}",
+    "pool.admin_revoke_done": "Revoked device {device_id}: {leases} lease(s) taken back, {accounts} account(s) marked for re-login",
+    "pool.admin_forbidden": "No permission: only admins can run this command",
+    "pool.admin_token_rejected": "The pool does not accept this device's token; run pool join again",
+    "pool.admin_not_found": "The pool has no such item",
+    "pool.admin_invalid": "The pool says the request is invalid ({code})",
+    "pool.admin_too_large": "The request is too large",
+}
