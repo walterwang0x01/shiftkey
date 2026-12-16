@@ -1,0 +1,306 @@
+"""租约路由：借号、续租、换号、释放（接口 8、9、10、11，见 api-contract 第 4 节）。
+
+挑号、占名额、换号线、宽限期的规则全在 scheduler.py，这里只做：身份和人员状态核对、
+读请求、写额度读数、调 scheduler、把结果拼成接口约定的响应。
+每个请求的写操作在一个事务里：中途报错（含用量上报被拒）整个回滚。
+
+用量上报包：本文件只把包原样交给 usage_handler，不记账。
+    usage_handler(conn, identity, report, *, now) -> None
+默认什么都不做。T09（routes_usage.py）完成后，集成时把它换成 T09 的记账函数：
+    routes_lease.usage_handler = <T09 的函数>
+上报包被拒时，函数抛 ApiError，本请求整个按该错误返回。
+
+令牌（账号令牌包 credential）只出现在借号和换号的响应体里，不进日志、不进审计。
+"""
+from __future__ import annotations
+
+import base64
+import json
+from datetime import datetime, timezone
+
+from . import audit, auth, config, db, scheduler
+from .auth import ApiError
+from .http_app import rfc3339
+
+SWITCH_REASONS = ("quota_line", "login_failed", "manual")
+CREDENTIAL_VERSION = 1      # shortcut: accounts 表没有令牌版本列，先固定为 1；T06 加版本后改这里
+DEFAULT_RENEW_INTERVAL_SECS = 600
+ALERT_DEDUP_SECS = 3600     # 同类告警在这段时间内只记一条（没处理的前提下）
+
+
+def usage_handler(conn, identity, report, *, now) -> None:
+    """用量上报包的处理入口。默认什么都不做。T09 / 集成时接上记账函数，见文件头。"""
+    return None
+
+
+def register(app):
+    app.route("POST", "/api/v1/leases/acquire", acquire, auth.DEVICE)
+    app.route("POST", "/api/v1/leases/{lease_id}/renew", renew, auth.DEVICE)
+    app.route("POST", "/api/v1/leases/{lease_id}/switch", switch, auth.DEVICE)
+    app.route("POST", "/api/v1/leases/{lease_id}/release", release, auth.DEVICE)
+
+
+def _mapped(fn):
+    """scheduler 的「租约不是你的」两种异常转成接口错误体（409）。事务在 handler 里，抛出即回滚。"""
+    def wrapper(req):
+        try:
+            return fn(req)
+        except scheduler.LeaseMismatch:
+            raise ApiError(409, "lease_mismatch", "租约不是你的")
+        except scheduler.LeaseRevoked:
+            raise ApiError(409, "lease_revoked", "租约已被撤销")
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
+
+
+# ---------- 小工具 ----------
+
+def _body(req) -> dict:
+    """请求体可以为空（当作 {}）；有内容就必须是 JSON 对象。"""
+    if not req.body:
+        return {}
+    return req.json()
+
+
+def _cfg(req) -> dict:
+    """把配置里的值交给 scheduler（调度规则不在这里另写）。"""
+    conn, cfg = req.conn, req.app.cfg
+    return {
+        "pool_switch_at": config.get(conn, cfg, "pool_switch_at"),
+        "pool_stop_at": config.get(conn, cfg, "pool_stop_at"),
+        "pool_max_users": config.get(conn, cfg, "pool_max_users"),
+        "lease_ttl_secs": config.get(conn, cfg, "lease_ttl_secs"),
+        "lease_grace_secs": config.get(conn, cfg, "grace_secs"),
+        "renew_interval_secs": DEFAULT_RENEW_INTERVAL_SECS,
+    }
+
+
+def _lease_id(req) -> int:
+    """路径里的 lease_id 不是整数，等同不存在：lease_mismatch。"""
+    raw = req.params["lease_id"]
+    try:
+        return int(raw)
+    except ValueError:
+        raise ApiError(409, "lease_mismatch", "租约不是你的")
+
+
+def _parse_time(value, field: str) -> float:
+    if not isinstance(value, str):
+        raise ApiError(400, "invalid_request", "%s 必须是时间字符串" % field)
+    try:
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ApiError(400, "invalid_request", "%s 不是有效时间" % field)
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.timestamp()
+
+
+def _num(value, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ApiError(400, "invalid_request", "%s 必须是不小于 0 的数字" % field)
+    return float(value)
+
+
+def _optional_object(body: dict, name: str):
+    v = body.get(name)
+    if v is not None and not isinstance(v, dict):
+        raise ApiError(400, "invalid_request", "%s 必须是对象或 null" % name)
+    return v
+
+
+def _require_active(conn, identity) -> None:
+    """核对人员和设备状态（租约接口每次都查，不只靠进门时的校验）。
+    停用 -> 403 person_disabled；设备被吊销 -> 401 device_revoked。"""
+    row = conn.execute("SELECT status FROM people WHERE id=?", (identity.person_id,)).fetchone()
+    if row is None or row[0] != "active":
+        raise ApiError(403, "person_disabled", "这个人已停用")
+    dev = conn.execute("SELECT revoked FROM devices WHERE id=?", (identity.device_id,)).fetchone()
+    if dev is None or dev[0]:
+        raise ApiError(401, "device_revoked", "这台设备已被吊销")
+
+
+def _all_tags(conn) -> list:
+    """shortcut: v8 人员表没有「组」字段，第一版标签只存不过滤（api-contract 第 11 节）。
+    scheduler 按标签过滤，这里把全部账号标签当作这个人的组传入，等于不过滤；人员有组后改成真实的组。"""
+    tags = set()
+    for (raw,) in conn.execute("SELECT tags FROM accounts").fetchall():
+        try:
+            tags.update(json.loads(raw or "[]"))
+        except ValueError:
+            pass
+    return sorted(tags)
+
+
+def _alert(conn, kind: str, target: str, now: float) -> None:
+    """记一条告警（发送归 T11）。同类同对象还没处理的，一小时内不重复记。"""
+    dup = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled=0 AND created_at>?",
+                       (kind, target, now - ALERT_DEDUP_SECS)).fetchone()
+    if dup is None:
+        conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (kind, target, now))
+
+
+def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
+    """把设备读到的额度写进账号。读数比库里旧的不覆盖。到停借线时写审计和告警。"""
+    if quota is None:
+        return
+    conn, now = req.conn, req.now
+    used = _num(quota.get("used"), "quota.used")
+    limit = _num(quota.get("limit", 0), "quota.limit")
+    overage = _num(quota.get("overage", 0), "quota.overage")
+    read_at = _parse_time(quota["read_at"], "quota.read_at") if quota.get("read_at") is not None else now
+    reset = quota.get("reset_at")
+    if reset is not None and not isinstance(reset, str):
+        raise ApiError(400, "invalid_request", "quota.reset_at 必须是字符串")
+    row = conn.execute("SELECT used, read_at FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if row is None:
+        return
+    prev_used, prev_read = row
+    if prev_read is not None and read_at < prev_read:
+        return
+    db.update_account_usage(conn, account_id, used=used, quota_limit=limit, overage=overage,
+                            reset_day=reset, read_at=read_at)
+    if used >= cfg["pool_stop_at"] and (prev_used or 0) < cfg["pool_stop_at"]:
+        audit.write(conn, identity.person_id, "account_stop", account_id,
+                    before={"used": prev_used}, after={"used": used}, now=now)
+        _alert(conn, "account_stopped", account_id, now)
+
+
+def _lease_json(conn, lease: dict) -> dict:
+    row = conn.execute("SELECT alias FROM accounts WHERE id=?", (lease["account_id"],)).fetchone()
+    return {"lease_id": str(lease["lease_id"]), "account_id": lease["account_id"],
+            "alias": row[0] if row else "",
+            "expires_at": rfc3339(lease["expires_at"]), "grace_until": rfc3339(lease["grace_until"]),
+            "renew_interval_secs": int(lease["renew_interval_secs"]),
+            "switch_at": lease["switch_at"], "stop_at": lease["stop_at"]}
+
+
+def _credential(req, account_id: str) -> dict:
+    """账号令牌包。令牌只放进响应体，别处不留。
+    shortcut: 库里存的令牌字符串整体当 data_b64 的内容再编码一次；打包格式由 T06 / T15 / T18 约定后在这里对齐。"""
+    token = db.read_account_token(req.conn, req.app.key, account_id)
+    return {"kind": "full", "version": CREDENTIAL_VERSION,
+            "data_b64": base64.b64encode(token.encode("utf-8")).decode("ascii")}
+
+
+def _touch_device(conn, lease_id: int, identity, now: float) -> None:
+    db.link_lease_device(conn, lease_id, identity.device_id)
+    conn.execute("UPDATE devices SET last_renew_at=? WHERE id=?", (now, identity.device_id))
+
+
+def _hand_usage(req, identity, report) -> None:
+    if report is not None:
+        usage_handler(req.conn, identity, report, now=req.now)
+
+
+# ---------- 接口 8：借号 ----------
+
+def acquire(req):
+    body = _body(req)
+    report = _optional_object(body, "usage_report")
+    who, conn = req.identity, req.conn
+    cfg = _cfg(req)
+    failed = False
+    with db.tx(conn):
+        _require_active(conn, who)
+        _hand_usage(req, who, report)
+        try:
+            grant = scheduler.acquire(conn, who.person_id, cfg, now=req.now, person_groups=_all_tags(conn))
+        except scheduler.NoAvailableAccount:
+            _alert(conn, "pool_low", "", req.now)
+            failed = True
+        else:
+            lid = grant.lease["lease_id"]
+            _touch_device(conn, lid, who, req.now)
+            out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
+                   "reading_stale": grant.reading_stale}
+    if failed:
+        raise ApiError(409, "no_available_account", "没有可借的账号")
+    return out
+
+
+# ---------- 接口 9：续租 ----------
+
+@_mapped
+def renew(req):
+    lease_id = _lease_id(req)
+    body = _body(req)
+    if "quota" not in body:
+        raise ApiError(400, "invalid_request", "缺少 quota（读不到传 null）")
+    quota = _optional_object(body, "quota")
+    report = _optional_object(body, "usage_report")
+    login_error = _optional_object(body, "login_error")
+    cred_version = body.get("credential_version")
+    if cred_version is not None and (isinstance(cred_version, bool) or not isinstance(cred_version, int)):
+        raise ApiError(400, "invalid_request", "credential_version 必须是整数")
+    who, conn = req.identity, req.conn
+    cfg = _cfg(req)
+    with db.tx(conn):
+        _require_active(conn, who)
+        row = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now)
+        account_id = row["account_id"]
+        _apply_quota(req, who, account_id, quota, cfg)
+        _hand_usage(req, who, report)
+        if login_error is not None and login_error.get("kind") == "login_failed":
+            acct = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if acct is not None and acct[0] != "relogin":
+                db.set_account_status(conn, account_id, "relogin", now=req.now)
+                _alert(conn, "token_invalid", account_id, req.now)
+        res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now)
+        _touch_device(conn, lease_id, who, req.now)
+        out = {"action": res.action, "reason": res.reason, "lease": _lease_json(conn, res.lease),
+               "server_time": rfc3339(req.now)}
+        if cred_version is not None and cred_version < CREDENTIAL_VERSION:
+            out["credential"] = _credential(req, account_id)
+    return out
+
+
+# ---------- 接口 10：换号 ----------
+
+@_mapped
+def switch(req):
+    lease_id = _lease_id(req)
+    body = _body(req)
+    reason = body.get("reason")
+    if reason not in SWITCH_REASONS:
+        raise ApiError(400, "invalid_request", "reason 必须是 %s 之一" % "、".join(SWITCH_REASONS))
+    quota = _optional_object(body, "quota")
+    report = _optional_object(body, "usage_report")
+    who, conn = req.identity, req.conn
+    cfg = _cfg(req)
+    failed = False
+    with db.tx(conn):
+        _require_active(conn, who)
+        old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now)
+        _apply_quota(req, who, old["account_id"], quota, cfg)
+        _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
+        try:
+            grant = scheduler.switch(conn, lease_id, who.person_id, cfg, now=req.now,
+                                     person_groups=_all_tags(conn))
+        except scheduler.NoAvailableAccount:
+            _alert(conn, "pool_low", "", req.now)
+            failed = True       # 旧租约不动；用量和告警照常提交
+        else:
+            _touch_device(conn, grant.lease["lease_id"], who, req.now)
+            out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
+                   "reading_stale": grant.reading_stale, "previous_lease_id": str(grant.previous_lease_id)}
+    if failed:
+        raise ApiError(409, "no_available_account", "没有可借的账号")
+    return out
+
+
+# ---------- 接口 11：释放 ----------
+
+@_mapped
+def release(req):
+    lease_id = _lease_id(req)
+    body = _body(req)
+    report = _optional_object(body, "usage_report")
+    who, conn = req.identity, req.conn
+    cfg = _cfg(req)
+    with db.tx(conn):
+        _require_active(conn, who)
+        released = scheduler.release(conn, lease_id, who.person_id, cfg, now=req.now)
+        _hand_usage(req, who, report)
+    return {"released": bool(released)}
