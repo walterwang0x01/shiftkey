@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import time
 import sqlite3
 
 from . import crypto
@@ -84,6 +85,12 @@ CREATE TABLE IF NOT EXISTS recon (
   account_delta REAL NOT NULL,
   reported_sum REAL NOT NULL,
   diff REAL NOT NULL,
+  PRIMARY KEY (day, account_id)
+);
+CREATE TABLE IF NOT EXISTS used_delta (   -- 设备读数带来的号已用增量，按 UTC 日累加；对账任务读它
+  day TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  delta REAL NOT NULL,
   PRIMARY KEY (day, account_id)
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -206,6 +213,17 @@ def update_account_usage(conn, account_id: str, *, used: float, quota_limit: flo
     cur = conn.execute("UPDATE accounts SET used=?, quota_limit=?, overage=?, reset_day=?, read_at=? "
                        "WHERE id=?", (used, quota_limit, overage, reset_day, read_at, account_id))
     return cur.rowcount == 1
+
+
+def add_used_delta(conn, account_id: str, prev_used: float, used: float, now: float) -> None:
+    """记一次设备读数的已用增量（读数变小说明月初重置，增量取新读数）。"""
+    delta = used - prev_used if used >= prev_used else used
+    if delta <= 0:
+        return
+    day = time.strftime("%Y-%m-%d", time.gmtime(now))
+    conn.execute("INSERT INTO used_delta(day, account_id, delta) VALUES (?,?,?) "
+                 "ON CONFLICT(day, account_id) DO UPDATE SET delta = delta + excluded.delta",
+                 (day, account_id, delta))
 
 
 # ---------- 人员、设备 ----------

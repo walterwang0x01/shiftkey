@@ -156,6 +156,7 @@ def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
         return
     db.update_account_usage(conn, account_id, used=used, quota_limit=limit, overage=overage,
                             reset_day=reset, read_at=read_at)
+    db.add_used_delta(conn, account_id, prev_used or 0, used, now)
     if used >= cfg["pool_stop_at"] and (prev_used or 0) < cfg["pool_stop_at"]:
         audit.write(conn, identity.person_id, "account_stop", account_id,
                     before={"used": prev_used}, after={"used": used}, now=now)

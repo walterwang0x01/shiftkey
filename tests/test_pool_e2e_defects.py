@@ -49,7 +49,6 @@ class KnownDefects(E2ECase):
         self.assertEqual(carl.current_email(), "pool.x@example.com", carl.lines)
         self.assertEqual(len(carl.borrowed()), 1)
 
-    @known_defect
     def test_s3_defect_daily_recon_runs_by_itself(self):
         """缺陷 2：对账差额没有任何调用方。
 
