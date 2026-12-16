@@ -1,0 +1,67 @@
+export const title = '账号';
+
+const STATUS = { available: '可借', needs_relogin: '需重新登录', disabled: '已停用' };
+
+export async function render(root, ctx) {
+  const { h } = ctx;
+  const items = [];
+  let cursor = '';
+  do {
+    const d = await ctx.api('/api/v1/web/accounts?limit=500' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+    items.push(...d.items);
+    cursor = d.next_cursor || '';
+  } while (cursor);
+
+  const msg = h('p', { class: 'error', 'data-testid': 'accounts-message' });
+  const reload = async () => { root.replaceChildren(); await render(root, ctx); };
+  const act = async (fn) => {
+    try { await fn(); await reload(); } catch (e) { msg.textContent = e.message; }
+  };
+  const base = '/api/v1/admin/accounts/';
+
+  const rowButtons = (a) => ctx.isAdmin ? h('td', {},
+    h('button', {
+      'data-testid': 'accounts-labels-' + a.account_id,
+      onclick: () => {
+        const text = prompt('标签，用逗号分隔', a.labels.join(','));
+        if (text === null) return;
+        const labels = text.split(',').map((s) => s.trim()).filter(Boolean);
+        act(() => ctx.api(base + encodeURIComponent(a.account_id) + '/labels', { method: 'PUT', body: { labels } }));
+      },
+    }, '改标签'),
+    h('button', {
+      'data-testid': 'accounts-remove-' + a.account_id,
+      onclick: () => {
+        if (!confirm('移出 ' + a.alias + '？正在用的人会被收回')) return;
+        act(() => ctx.api(base + encodeURIComponent(a.account_id) + '/remove', { method: 'POST' }));
+      },
+    }, '移出')) : null;
+
+  const head = ['别名', '标签', '状态', '已用', '上限', '超额', '在用人数', '谁在用', '读数时间', '最后被借', '闲置复核']
+    .map((t) => h('th', {}, t));
+  if (ctx.isAdmin) head.push(h('th', {}, '操作'));
+
+  const rows = items.map((a) => h('tr', { 'data-testid': 'accounts-row-' + a.account_id },
+    h('td', {}, a.alias),
+    h('td', {}, a.labels.join(', ')),
+    h('td', {}, STATUS[a.status] || a.status),
+    h('td', {}, a.used),
+    h('td', {}, a.limit),
+    h('td', {}, a.overage),
+    h('td', {}, a.user_count),
+    h('td', {}, a.users.map((u) => u.person_name + (u.devices.length ? '（' + u.devices.join('、') + '）' : '')).join('；')),
+    h('td', {}, (a.reading_at || '无') + (a.reading_stale ? '（已过期）' : '')),
+    h('td', {}, a.last_borrowed_at || '从未'),
+    h('td', {}, a.in_review ? '是' : ''),
+    rowButtons(a)));
+
+  const joinHelp = h('p', { class: 'muted', 'data-testid': 'accounts-join-help', hidden: true },
+    '入池要在已登录该账号的机器上执行：sk pool push（批量用 sk pool import）。网页不收账号令牌。');
+  root.append(
+    ctx.isAdmin ? h('p', {}, h('button', {
+      'data-testid': 'accounts-join-button',
+      onclick: () => { joinHelp.hidden = !joinHelp.hidden; },
+    }, '入池'), joinHelp) : null,
+    msg,
+    h('table', { 'data-testid': 'accounts-table' }, h('tr', {}, head), rows));
+}

@@ -1,0 +1,173 @@
+"""管理网页 A：账号页数据。字段和库里一致，谁在用哪台设备，分页，没有令牌，查看者改不了。"""
+import json
+import os
+import unittest
+
+import _support  # noqa: F401  整进程防护
+import test_poolsvc_web_overview as W
+from poolsvc import auth, db, routes_web_a
+
+DAY = 86400
+
+
+class AccountsDataTest(W.WebBase):
+    def items(self, who="pv", query=""):
+        return self.get_json("/api/v1/web/accounts" + query, who)
+
+    def test_fields_match_database(self):
+        now = self.clock.now()
+        self.add_account("a1", used=1234.5, limit=10000, overage=12.5, reset_day="2027-01-01",
+                         tags=["team_a", "backup"], read_at=now - 60)
+        db.claim_lease(self.conn, "a1", "pa", now=now - 300, ttl=7200)
+        d = self.items()
+        self.assertIsNone(d["next_cursor"])
+        a = d["items"][0]
+        self.assertEqual(a, {
+            "account_id": "a1", "alias": "别名a1", "labels": ["team_a", "backup"], "status": "available",
+            "used": 1234.5, "limit": 10000, "overage": 12.5, "reset_at": "2027-01-01",
+            "reading_at": http_ts(now - 60), "reading_stale": False, "last_borrowed_at": http_ts(now - 300),
+            "user_count": 1, "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}],
+            "in_review": False})
+
+    def test_users_group_devices_per_person(self):
+        now = self.clock.now()
+        self.add_account("a1")
+        db.add_device(self.conn, "dev-pa2", "pa", "tok-pa2", now=now, name="第二台")
+        lid = db.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
+        db.link_lease_device(self.conn, lid, "dev-pa")
+        db.link_lease_device(self.conn, lid, "dev-pa2")
+        lid2 = db.claim_lease(self.conn, "a1", "pv", now=now, ttl=7200)
+        db.link_lease_device(self.conn, lid2, "dev-pv")
+        a = self.items()["items"][0]
+        self.assertEqual(a["user_count"], 2)
+        by = {u["person_id"]: u["devices"] for u in a["users"]}
+        self.assertEqual(sorted(by["pa"]), sorted(["第二台", "机pa"]))
+        self.assertEqual(by["pv"], ["机pv"])
+
+    def test_revoked_and_expired_leases_not_counted(self):
+        now = self.clock.now()
+        self.add_account("a1")
+        lid = db.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
+        db.claim_lease(self.conn, "a1", "pv", now=now, ttl=60)
+        db.revoke_lease(self.conn, lid, now=now)
+        self.clock.advance(120)
+        a = self.items()["items"][0]
+        self.assertEqual((a["user_count"], a["users"]), (0, []))
+
+    def test_status_names_follow_contract(self):
+        self.add_account("a1", status="available")
+        self.add_account("a2", status="relogin")
+        self.add_account("a3", status="disabled")
+        self.assertEqual([a["status"] for a in self.items()["items"]], ["available", "needs_relogin", "disabled"])
+
+    def test_reading_stale(self):
+        now = self.clock.now()
+        self.add_account("a1", read_at=now - 3600)
+        self.add_account("a2", read_at=now - 3 * 3600)
+        self.add_account("a3", read_at=None)
+        self.conn.execute("UPDATE accounts SET read_at=NULL WHERE id='a3'")
+        s = {a["account_id"]: (a["reading_stale"], a["reading_at"]) for a in self.items()["items"]}
+        self.assertFalse(s["a1"][0])
+        self.assertTrue(s["a2"][0])
+        self.assertEqual(s["a3"], (True, None))
+
+    def test_in_review_after_idle_days(self):
+        now = self.clock.now()
+        self.add_account("a1")
+        self.add_account("a2")
+        self.add_account("a3", status="disabled")
+        db.claim_lease(self.conn, "a2", "pa", now=now, ttl=7200)
+        self.clock.advance(29 * DAY)
+        self.assertEqual({a["account_id"]: a["in_review"] for a in self.items()["items"]},
+                         {"a1": False, "a2": False, "a3": False})
+        self.clock.advance(2 * DAY)
+        self.assertEqual({a["account_id"]: a["in_review"] for a in self.items()["items"]},
+                         {"a1": True, "a2": True, "a3": False})
+
+    def test_paging(self):
+        for i in range(5):
+            self.add_account("a%d" % i)
+        first = self.items(query="?limit=2")
+        self.assertEqual([a["account_id"] for a in first["items"]], ["a0", "a1"])
+        self.assertEqual(first["next_cursor"], "a1")
+        second = self.items(query="?limit=2&cursor=a1")
+        self.assertEqual([a["account_id"] for a in second["items"]], ["a2", "a3"])
+        last = self.items(query="?limit=2&cursor=a3")
+        self.assertEqual(([a["account_id"] for a in last["items"]], last["next_cursor"]), (["a4"], None))
+        self.assertEqual(len(self.items(query="?limit=5")["items"]), 5)
+
+    def test_bad_limit_rejected(self):
+        for q in ("?limit=0", "?limit=501", "?limit=abc", "?limit=-1"):
+            st, raw, _ = self.call("GET", "/api/v1/web/accounts" + q, "pv")
+            self.assertEqual((st, json.loads(raw)["code"]), (400, "invalid_request"), q)
+
+    def test_roles_and_credentials(self):
+        self.assertEqual(self.call("GET", "/api/v1/web/accounts")[0], 401)
+        self.assertEqual(self.call("GET", "/api/v1/web/accounts", "pu")[0], 403)
+        self.assertEqual(self.call("GET", "/api/v1/web/accounts", "pv")[0], 200)
+        self.assertEqual(self.call("GET", "/api/v1/web/accounts", "pa", via="device")[0], 200)
+
+    def test_no_token_in_response(self):
+        now = self.clock.now()
+        self.add_account("a1")
+        lid = db.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
+        db.link_lease_device(self.conn, lid, "dev-pa")
+        raw = self.call("GET", "/api/v1/web/accounts", "pa")[1].decode()
+        for secret in (W.ACCT_TOKEN, self.sessions["pa"], self.tokens["pa"]):
+            self.assertNotIn(secret, raw)
+        body = json.loads(raw)
+        allowed = {"account_id", "alias", "labels", "status", "used", "limit", "overage", "reset_at",
+                   "reading_at", "reading_stale", "last_borrowed_at", "user_count", "users", "in_review"}
+        self.assertEqual(set(body["items"][0]), allowed)
+        self.assertEqual(set(body), {"items", "next_cursor"})
+
+
+class AccountsPermissionTest(W.WebBase):
+    """页面上的改动按钮调的是管理员接口。这里用替身路由证明：查看者的网页会话调它得 403。"""
+
+    def setUp(self):
+        super().setUp()
+        calls = []
+        self.calls = calls
+        self.app.route("POST", "/api/v1/admin/accounts/{account_id}/remove",
+                       lambda r: calls.append(r.params["account_id"]) or {"ok": True}, auth.ADMIN)
+        self.app.route("PUT", "/api/v1/admin/accounts/{account_id}/labels",
+                       lambda r: calls.append(r.params["account_id"]) or {"ok": True}, auth.ADMIN)
+
+    def test_viewer_session_gets_403_on_write_paths(self):
+        for method, path in (("POST", "/api/v1/admin/accounts/a1/remove"), ("PUT", "/api/v1/admin/accounts/a1/labels")):
+            st, raw, _ = self.call(method, path, "pv", body={})
+            self.assertEqual((st, json.loads(raw)["code"]), (403, "forbidden"))
+        self.assertEqual(self.calls, [])
+
+    def test_admin_session_needs_csrf_header(self):
+        st, raw, _ = self.call("POST", "/api/v1/admin/accounts/a1/remove", "pa", csrf=False)
+        self.assertEqual((st, json.loads(raw)["code"]), (403, "forbidden"))
+        self.assertEqual(self.call("POST", "/api/v1/admin/accounts/a1/remove", "pa")[0], 200)
+        self.assertEqual(self.calls, ["a1"])
+
+
+class AccountsPageSourceTest(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(routes_web_a.WEB_DIR, "pages", "accounts.js"), encoding="utf-8") as f:
+            self.src = f.read()
+
+    def test_write_buttons_only_for_admin(self):
+        self.assertIn("ctx.isAdmin ? h('td'", self.src)
+        self.assertIn("ctx.isAdmin ? h('p'", self.src)
+        self.assertIn("if (ctx.isAdmin) head.push", self.src)
+
+    def test_write_calls_only_hit_admin_account_paths(self):
+        self.assertIn("const base = '/api/v1/admin/accounts/'", self.src)
+        self.assertEqual(self.src.count("'/api/v1/"), 2)      # 读账号页数据 + base
+        self.assertIn("method: 'PUT'", self.src)
+        self.assertIn("'/remove', { method: 'POST' }", self.src)
+
+
+def http_ts(ts):
+    from poolsvc.http_app import rfc3339
+    return rfc3339(ts)
+
+
+if __name__ == "__main__":
+    unittest.main()
