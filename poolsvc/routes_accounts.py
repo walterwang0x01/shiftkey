@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import audit, auth, crypto, db
+from . import audit, auth, crypto, db, scheduler
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -132,7 +132,7 @@ def remove(req):
     with db.tx(conn):
         lease_ids = [r[0] for r in conn.execute(
             "SELECT id FROM leases WHERE account_id=? AND revoked_at IS NULL", (aid,))]
-        db.revoke_leases_of_account(conn, aid, now=req.now)
+        scheduler.revoke_by_account(conn, aid, now=req.now)    # 和 T07 同一条收回路径
         for lid in lease_ids:
             audit.write(conn, actor, "lease_revoke", str(lid), now=req.now)
         before = _status(conn, aid)

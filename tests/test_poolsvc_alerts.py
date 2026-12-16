@@ -59,6 +59,27 @@ class FiveAlertsTest(AlertCase):
         self.run_alerts()                                   # 4 个 < 5
         self.assertEqual(self.rows(alerts.POOL_LOW), [(alerts.POOL_LOW, "pool", 1, 0)])
 
+    def test_feishu_sync_alert_types_are_sent_once_and_not_auto_resolved(self):
+        from poolsvc import jobs_feishu_sync as fs
+        now = self.clock.now()
+        fs._alert(self.conn, fs.ALERT_FEISHU_FAILED, "", now=now)
+        fs._alert(self.conn, fs.ALERT_ADMIN_GROUP_SMALL, "oc_admin", now=now)
+        self.run_alerts()
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(any("飞书同步" in t for t in self.sent))
+        self.assertTrue(any("管理员群" in t for t in self.sent))
+        self.clock.advance(2 * DAY)                      # 过几天仍没处理：不重发、不多记一行、也不被当成恢复
+        self.run_alerts()
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.rows(), [("feishu_sync_failed", "", 1, 0), ("admin_group_small", "oc_admin", 1, 0)])
+
+    def test_sync_job_resolves_its_alerts_when_next_run_is_clean(self):
+        from poolsvc import jobs_feishu_sync as fs
+        fs._alert(self.conn, fs.ALERT_FEISHU_FAILED, "", now=self.clock.now())
+        fs._resolve(self.conn, fs.ALERT_FEISHU_FAILED)
+        self.run_alerts()
+        self.assertEqual(self.sent, [])
+
     def test_account_stop(self):
         db.update_account_usage(self.conn, "ok0", used=10000, quota_limit=10000, overage=0,
                                 reset_day=None, read_at=self.clock.now())

@@ -4,17 +4,12 @@
 读请求、写额度读数、调 scheduler、把结果拼成接口约定的响应。
 每个请求的写操作在一个事务里：中途报错（含用量上报被拒）整个回滚。
 
-用量上报包：本文件只把包原样交给 usage_handler，不记账。
-    usage_handler(conn, identity, report, *, now) -> None
-默认什么都不做。T09（routes_usage.py）完成后，集成时把它换成 T09 的记账函数：
-    routes_lease.usage_handler = <T09 的函数>
-上报包被拒时，函数抛 ApiError，本请求整个按该错误返回。
+用量上报包：交给 usage_handler（默认接 T09 的 accept_usage_report 记账）；包被拒时抛 ApiError，本请求整个回滚。
 
 令牌（账号令牌包 credential）只出现在借号和换号的响应体里，不进日志、不进审计。
 """
 from __future__ import annotations
 
-import base64
 import json
 from datetime import datetime, timezone
 
@@ -23,14 +18,14 @@ from .auth import ApiError
 from .http_app import rfc3339
 
 SWITCH_REASONS = ("quota_line", "login_failed", "manual")
-CREDENTIAL_VERSION = 1      # shortcut: accounts 表没有令牌版本列，先固定为 1；T06 加版本后改这里
 DEFAULT_RENEW_INTERVAL_SECS = 600
 ALERT_DEDUP_SECS = 3600     # 同类告警在这段时间内只记一条（没处理的前提下）
 
 
 def usage_handler(conn, identity, report, *, now) -> None:
-    """用量上报包的处理入口。默认什么都不做。T09 / 集成时接上记账函数，见文件头。"""
-    return None
+    """用量上报包交给 T09 记账（accept_usage_report）。包不合格时它抛 ApiError，本请求整个回滚。"""
+    from . import routes_usage
+    routes_usage.accept_usage_report(conn, identity.person_id, identity.device_id, report)
 
 
 def register(app):
@@ -178,10 +173,9 @@ def _lease_json(conn, lease: dict) -> dict:
 
 def _credential(req, account_id: str) -> dict:
     """账号令牌包。令牌只放进响应体，别处不留。
-    shortcut: 库里存的令牌字符串整体当 data_b64 的内容再编码一次；打包格式由 T06 / T15 / T18 约定后在这里对齐。"""
-    token = db.read_account_token(req.conn, req.app.key, account_id)
-    return {"kind": "full", "version": CREDENTIAL_VERSION,
-            "data_b64": base64.b64encode(token.encode("utf-8")).decode("ascii")}
+    库里存的是 T06 入池时写的 JSON {"kind","data_b64","version"}，原样取出发给设备，不再包一层。"""
+    cred = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
+    return {"kind": cred["kind"], "data_b64": cred["data_b64"], "version": int(cred.get("version", 1))}
 
 
 def _touch_device(conn, lease_id: int, identity, now: float) -> None:
@@ -251,8 +245,10 @@ def renew(req):
         _touch_device(conn, lease_id, who, req.now)
         out = {"action": res.action, "reason": res.reason, "lease": _lease_json(conn, res.lease),
                "server_time": rfc3339(req.now)}
-        if cred_version is not None and cred_version < CREDENTIAL_VERSION:
-            out["credential"] = _credential(req, account_id)
+        if cred_version is not None:
+            cred = _credential(req, account_id)
+            if cred_version < cred["version"]:
+                out["credential"] = cred
     return out
 
 

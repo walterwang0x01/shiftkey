@@ -1,5 +1,6 @@
 """T10 每天飞书同步：停用即吊销、群成员同步角色、飞书出错不误吊销。飞书全部用替身。"""
 import unittest
+from unittest import mock
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
@@ -167,6 +168,21 @@ class RoleSyncTest(SyncCase):
         self.run_job()
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='admin_group_small'")
                          .fetchone()[0], 1)
+
+    def test_sync_goes_through_ensure_min_admins(self):
+        from poolsvc import routes_admin
+        self.fs.groups[ADMIN_GRP] = {"ou_a1", "ou_u"}
+        with mock.patch.object(routes_admin, "ensure_min_admins", wraps=routes_admin.ensure_min_admins) as spy:
+            self.run_job()
+        self.assertTrue(spy.called)
+        self.assertEqual(self.person("pa2")[1], "user")
+
+    def test_demotion_that_would_leave_one_admin_rolls_back_whole_batch(self):
+        self.fs.groups[ADMIN_GRP] = {"ou_a1"}
+        self.fs.groups[VIEW_GRP] = {"ou_v", "ou_u", "ou_a2"}      # u 升查看者本应生效，但整批回滚
+        self.run_job()
+        self.assertEqual([self.person(p)[1] for p in ("pa1", "pa2", "pu")], ["admin", "admin", "user"])
+        self.assertEqual(self.audit_actions("role_sync"), [])
 
     def test_groups_not_configured_skips_roles(self):
         self.app.cfg.feishu_admin_group = ""

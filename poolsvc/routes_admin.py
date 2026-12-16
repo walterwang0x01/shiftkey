@@ -21,8 +21,9 @@ DEFAULT_LIMIT, MAX_LIMIT = 100, 500
 RENEW_INTERVAL_SECS = 600   # shortcut: 与 routes_lease.DEFAULT_RENEW_INTERVAL_SECS 同值；该项不可改，集成时若有统一来源再换
 
 # 可改的配置项和各自的类型、下限（下限为开区间外：值必须大于 low，pool_max_users 例外按 >=1）
-WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "alert_pool_low_accounts", "alert_recon_diff")
-READONLY = ("lease_ttl_secs", "grace_secs", "alert_device_offline_secs", "idle_review_days")
+WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "alert_pool_low_threshold",
+            "alert_recon_ratio", "alert_offline_secs")
+READONLY = ("lease_ttl_secs", "grace_secs", "idle_review_days")
 _ROLE_OUT = {"admin": "admin", "viewer": "viewer", "user": "member"}
 
 
@@ -76,14 +77,15 @@ def count_admins(conn) -> int:
     return conn.execute("SELECT COUNT(*) FROM people WHERE role='admin' AND status='active'").fetchone()[0]
 
 
-def ensure_min_admins(conn, removing_person_id: str) -> None:
-    """要把某人从管理员里移掉（或停用）之前调用：移掉后不足 2 个管理员就抛 409。
-    被移的人本来就不是在职管理员时不拦。"""
-    row = conn.execute("SELECT 1 FROM people WHERE id=? AND role='admin' AND status='active'",
-                       (removing_person_id,)).fetchone()
-    if row is None:
+def ensure_min_admins(conn, removing) -> None:
+    """要把某人（或一批人）从管理员里移掉、或停用之前调用：移掉后不足 2 个管理员就抛 409。
+    removing 是一个人员号，或一批人员号；其中本来就不是在职管理员的不算。"""
+    ids = [removing] if isinstance(removing, str) else list(removing)
+    gone = {pid for pid in ids if conn.execute(
+        "SELECT 1 FROM people WHERE id=? AND role='admin' AND status='active'", (pid,)).fetchone()}
+    if not gone:
         return
-    if count_admins(conn) - 1 < MIN_ADMINS:
+    if count_admins(conn) - len(gone) < MIN_ADMINS:
         raise ApiError(409, "invalid_request", "管理员至少要保留 %d 人，不能再移除" % MIN_ADMINS,
                        {"admin_count": count_admins(conn), "min_required": MIN_ADMINS})
 
@@ -232,12 +234,14 @@ def _check_value(key, value):
         if value != int(value) or value < 1:
             raise _invalid("pool_max_users 必须是不小于 1 的整数")
         return int(value)
-    if key == "alert_pool_low_accounts":
+    if key == "alert_pool_low_threshold":
         if value != int(value) or value < 0:
             raise _invalid("%s 必须是不小于 0 的整数" % key)
         return int(value)
     if value <= 0:
         raise _invalid("%s 必须大于 0" % key)
+    if key == "alert_offline_secs":
+        return int(value)
     return float(value)
 
 

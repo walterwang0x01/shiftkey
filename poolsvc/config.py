@@ -33,9 +33,9 @@ class Config:
     pool_max_users: int = 3             # 一个号同时最多几个人
     lease_ttl_secs: int = 7200          # 租约 2 小时
     grace_secs: int = 1800              # 到期后宽限 30 分钟才放名额
-    alert_pool_low_accounts: int = 2    # 可借号少于这个数告警
-    alert_device_offline_secs: int = 3600
-    alert_recon_diff: float = 500.0     # 对账差额超过这个点数告警
+    alert_pool_low_threshold: int = 3   # 可借号少于这个数告警（alerts.py 读）
+    alert_recon_ratio: float = 0.3      # 近 7 天对账差额占已用增量超过这个比例告警
+    alert_offline_secs: int = 7200      # 持有租约的设备这么久没续租告警
     idle_review_days: int = 30          # 多少天没人借进复核名单
     # ---- 外部服务（T04 T05 T10 T11 读；密钥类放环境变量）----
     public_url: str = ""
@@ -65,7 +65,7 @@ class Config:
 
 
 TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "lease_ttl_secs", "grace_secs",
-           "alert_pool_low_accounts", "alert_device_offline_secs", "alert_recon_diff",
+           "alert_pool_low_threshold", "alert_recon_ratio", "alert_offline_secs",
            "idle_review_days")
 
 _FIELDS = {f.name: f for f in dataclasses.fields(Config) if f.name != "extra"}

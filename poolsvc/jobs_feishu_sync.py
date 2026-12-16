@@ -4,22 +4,22 @@
 - 停用：飞书明确说停用的人，吊销他全部设备、收回借出的号、这些号标「需重新登录」、写审计。
 - 飞书出错（单人查询或群成员查询）：这一项什么都不改，写日志和一条告警记录，继续别的项。
   飞书出错绝不当成「停用」，也不当成「不在群里」。
-- 角色：管理员群少于 2 人时不同步任何角色（保留原角色），写告警记录。
+- 角色：同步后管理员会少于 2 人时（routes_admin.ensure_min_admins 判断）不改任何角色，写告警记录。
 飞书客户端取 app.services["feishu"]（测试放替身）；缺了按配置建 FeishuClient。
 """
 from __future__ import annotations
 
 import logging
 
-from . import audit, db, roles, scheduler
+from . import alerts, audit, db, roles, routes_admin, scheduler
+from .auth import ApiError
 from .feishu_client import FeishuClient, FeishuError
 
 log = logging.getLogger("poolsvc")
 
 ACTOR = "system:feishu_sync"
-MIN_ADMINS = 2
-ALERT_FEISHU_FAILED = "feishu_sync_failed"     # 约定表之外的两个告警类型，T11 按需展示
-ALERT_ADMIN_GROUP_SMALL = "admin_group_small"
+ALERT_FEISHU_FAILED = alerts.FEISHU_SYNC_FAILED     # 这两个类型在 T11 的告警表里有文字，由它发出
+ALERT_ADMIN_GROUP_SMALL = alerts.ADMIN_GROUP_SMALL
 
 
 def register(runner):
@@ -44,6 +44,11 @@ def _alert(conn, type_, target, *, now):
                     (type_, target)).fetchone():
         return
     conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (type_, target, now))
+
+
+def _resolve(conn, type_):
+    """这一类告警对应的问题这次没出现：把没处理的标成已处理（T11 不再发）。"""
+    conn.execute("UPDATE alerts SET handled=1 WHERE type=? AND handled=0", (type_,))
 
 
 def revoke_person(conn, person_id: str, *, now: float) -> dict:
@@ -93,25 +98,32 @@ def _sync_roles(conn, client, cfg, now) -> tuple[list, bool]:
         return [], False
     try:
         mapping = roles.all_roles(client, cfg.feishu_admin_group, cfg.feishu_viewer_group)
-        admin_count = sum(1 for r in mapping.values() if r == roles.ADMIN)
     except FeishuError as e:
         log.warning("feishu_sync: group lookup failed type=%s", type(e).__name__)
         return [], True
-    if admin_count < MIN_ADMINS:
-        log.warning("feishu_sync: admin group has %d members, roles kept", admin_count)
-        _alert(conn, ALERT_ADMIN_GROUP_SMALL, cfg.feishu_admin_group, now=now)
-        return [], False
     changed = []
-    with db.tx(conn):
-        for pid, open_id, old in conn.execute("SELECT id, feishu_id, role FROM people "
-                                              "WHERE status='active' AND feishu_id IS NOT NULL "
-                                              "ORDER BY id").fetchall():
-            r = mapping.get(open_id, roles.NORMAL)
-            new = "user" if r == roles.NORMAL else r
-            if new != old:
+    plan = []     # (人员号, 旧角色, 新角色)
+    for pid, open_id, old in conn.execute("SELECT id, feishu_id, role FROM people "
+                                          "WHERE status='active' AND feishu_id IS NOT NULL "
+                                          "ORDER BY id").fetchall():
+        r = mapping.get(open_id, roles.NORMAL)
+        new = "user" if r == roles.NORMAL else r
+        if new != old:
+            plan.append((pid, old, new))
+    try:
+        with db.tx(conn):
+            # 先改成管理员、再移出管理员；移出前问一次最少管理员数，不够就整批回滚
+            for pid, old, new in sorted(plan, key=lambda x: x[1] == "admin"):
+                if old == "admin":
+                    routes_admin.ensure_min_admins(conn, [p for p, o, _ in plan if o == "admin"])
                 conn.execute("UPDATE people SET role=? WHERE id=?", (new, pid))
                 audit.write(conn, ACTOR, "role_sync", pid, before={"role": old}, after={"role": new}, now=now)
                 changed.append(pid)
+    except ApiError:
+        log.warning("feishu_sync: would leave fewer than %d admins, roles kept", routes_admin.MIN_ADMINS)
+        _alert(conn, ALERT_ADMIN_GROUP_SMALL, cfg.feishu_admin_group, now=now)
+        return [], False
+    _resolve(conn, ALERT_ADMIN_GROUP_SMALL)
     return changed, False
 
 
@@ -133,4 +145,6 @@ def sync_all(ctx) -> dict:
     changed, group_failed = _sync_roles(ctx.conn, client, ctx.app.cfg, ctx.now)
     if failed or group_failed:
         _alert(ctx.conn, ALERT_FEISHU_FAILED, "", now=ctx.now)
+    else:
+        _resolve(ctx.conn, ALERT_FEISHU_FAILED)
     return {"revoked": revoked, "role_changed": changed, "lookup_failed": failed, "group_failed": group_failed}

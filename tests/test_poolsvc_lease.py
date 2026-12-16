@@ -39,7 +39,10 @@ class LeaseCase(S.PoolCase):
 
     def account(self, aid, used=0.0, tags=None):
         now = self.clock.now()
-        db.upsert_account(self.conn, self.key, aid, "别名-" + aid, ACCT_SECRET + aid, now=now, tags=tags)
+        # 和 T06 入池时存的格式一致：JSON 令牌包，data_b64 里才是真令牌
+        cred = {"kind": "full", "version": 1,
+                "data_b64": base64.b64encode((ACCT_SECRET + aid).encode()).decode("ascii")}
+        db.upsert_account(self.conn, self.key, aid, "别名-" + aid, json.dumps(cred), now=now, tags=tags)
         db.update_account_usage(self.conn, aid, used=used, quota_limit=5000, overage=0, reset_day=None, read_at=now)
 
     def call(self, dev, method, path, body=None, app=None):
@@ -498,11 +501,28 @@ class UsageHookTest(LeaseCase):
         routes_lease.usage_handler = lambda conn, ident, rep, *, now: self.seen.append(
             (ident.person_id, ident.device_id, rep))
 
-    def test_default_handler_does_nothing(self):
+    def test_default_handler_records_usage_through_t09(self):
         routes_lease.usage_handler = self._saved_handler
-        lid = self.acquire("p1-d1", usage_report={"report_id": "x"})[1]["lease"]["lease_id"]
-        self.assertEqual(self.renew("p1-d1", lid, None, usage_report={"report_id": "y"})[0], 200)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM usage").fetchone()[0], 0)
+        lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
+        rep = {"report_id": "r1", "period_start": "2026-01-01T00:00:00Z", "period_end": "2026-01-01T01:00:00Z",
+               "items": [{"account_id": "a1", "start_at": "2026-01-01T00:00:00Z",
+                          "end_at": "2026-01-01T01:00:00Z", "credit": 7, "turns": 2}]}
+        self.assertEqual(self.renew("p1-d1", lid, None, usage_report=rep)[0], 200)
+        self.assertEqual(self.conn.execute("SELECT person_id, device_id, account_id, credit FROM usage").fetchall(),
+                         [("p1", "p1-d1", "a1", 7.0)])
+
+    def test_default_handler_rejects_bad_report_and_rolls_back(self):
+        routes_lease.usage_handler = self._saved_handler
+        lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
+        st, js = self.renew("p1-d1", lid, self.quota(4000), usage_report={"report_id": "y"})
+        self.assertEqual((st, js["code"]), (400, "invalid_request"))
+        self.assertEqual(self.conn.execute("SELECT used FROM accounts WHERE id='a1'").fetchone()[0], 0.0)
+
+    def test_credential_is_t06_package_not_wrapped_again(self):
+        lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
+        stored = json.loads(db.read_account_token(self.conn, self.key, "a1"))
+        st, js = self.renew("p1-d1", lid, None, credential_version=0)
+        self.assertEqual(js["credential"], {"kind": "full", "version": 1, "data_b64": stored["data_b64"]})
 
     def test_report_passed_through_unchanged_on_acquire_and_renew(self):
         rep = {"report_id": "r1", "items": [{"account_id": "a1", "credit": 3}]}

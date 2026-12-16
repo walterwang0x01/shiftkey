@@ -3,6 +3,7 @@
 用 App.handle 直接打请求（不开端口）。
 """
 import io
+import base64
 import json
 import unittest
 
@@ -38,7 +39,9 @@ class AdminCase(S.PoolCase):
 
     def account(self, aid):
         now = self.clock.now()
-        db.upsert_account(self.conn, self.key, aid, "别名-" + aid, ACCT_SECRET + aid, now=now)
+        cred = {"kind": "full", "version": 1,      # T06 入池时存的令牌包格式
+                "data_b64": base64.b64encode((ACCT_SECRET + aid).encode()).decode("ascii")}
+        db.upsert_account(self.conn, self.key, aid, "别名-" + aid, json.dumps(cred), now=now)
         db.update_account_usage(self.conn, aid, used=100, quota_limit=5000, overage=0, reset_day=None, read_at=now)
 
     def call(self, dev, method, path, body=None):
@@ -139,6 +142,12 @@ class MinAdminsTest(AdminCase):
         self.person("adm3", role="admin")
         routes_admin.ensure_min_admins(self.conn, "adm3")   # 不抛
 
+    def test_batch_removal_counts_all(self):
+        self.person("adm3", role="admin")
+        routes_admin.ensure_min_admins(self.conn, ["adm3", "u1"])          # 剩 2，不抛
+        with self.assertRaises(routes_admin.ApiError):
+            routes_admin.ensure_min_admins(self.conn, ["adm3", "adm1"])    # 剩 1
+
     def test_non_admin_not_blocked(self):
         routes_admin.ensure_min_admins(self.conn, "u1")
         routes_admin.ensure_min_admins(self.conn, "view1")
@@ -167,6 +176,25 @@ class ConfigTest(AdminCase):
         self.assertEqual((rows[0][0], rows[0][2]), ("adm1", "pool_switch_at"))
         self.assertEqual(json.loads(rows[0][3]), {"value": 9500.0})
         self.assertEqual(json.loads(rows[0][4]), {"value": 9400.0})
+
+    def test_alert_keys_readable_writable_and_used_by_alerts(self):
+        from poolsvc import alerts
+        st, js, _ = self.call("view1-d1", "GET", "/api/v1/admin/config")
+        by = {i["key"]: i for i in js["items"]}
+        for key, default in (("alert_pool_low_threshold", 3), ("alert_recon_ratio", 0.3), ("alert_offline_secs", 7200)):
+            self.assertTrue(by[key]["writable"], key)
+            self.assertEqual(by[key]["default"], default, key)
+        st, js, _ = self.put({"alert_pool_low_threshold": 5, "alert_recon_ratio": 0.5, "alert_offline_secs": 600})
+        self.assertEqual(st, 200)
+        self.assertEqual(config.get(self.conn, self.cfg, "alert_pool_low_threshold"), 5)
+        self.assertEqual(config.get(self.conn, self.cfg, "alert_recon_ratio"), 0.5)
+        self.assertEqual(config.get(self.conn, self.cfg, "alert_offline_secs"), 600)
+        # 告警读到的就是改后的值：没有任何账号，可借号 0 < 5
+        cond = alerts._conditions(self.conn, self.app, self.clock.now())
+        self.assertIn((alerts.POOL_LOW, "pool"), cond)
+        self.assertIn("阈值 5", cond[(alerts.POOL_LOW, "pool")])
+        for bad in ({"alert_pool_low_threshold": 2.5}, {"alert_recon_ratio": 0}, {"alert_offline_secs": -1}):
+            self.assertEqual(self.put(bad)[0], 422, bad)
 
     def test_switch_must_be_below_stop(self):
         for changes in ({"pool_switch_at": 10000}, {"pool_switch_at": 10500},

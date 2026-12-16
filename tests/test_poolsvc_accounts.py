@@ -4,10 +4,11 @@ import http.client
 import json
 import logging
 import threading
+from unittest import mock
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
-from poolsvc import audit, config, db, http_app, routes_accounts
+from poolsvc import audit, config, db, http_app, routes_accounts, scheduler
 
 SECRET = "REFRESH-TOKEN-SECRET-abc123XYZ"
 DATA = base64.b64encode(SECRET.encode()).decode()
@@ -178,6 +179,15 @@ class RemoveTest(AccCase):
         self.assertEqual(len(audit.query(self.conn, action="account_remove")), 1)
         # 停用后借不到
         self.assertIsNone(db.claim_lease(self.conn, "acc_1", "pa", now=self.clock.now(), ttl=60))
+
+    def test_remove_uses_the_scheduler_revoke_path(self):
+        self.call("POST", BASE + "/push", body=item())
+        self.lease("acc_1", "pu")
+        with mock.patch.object(scheduler, "revoke_by_account", wraps=scheduler.revoke_by_account) as spy:
+            st, js, _ = self.call("POST", BASE + "/acc_1/remove")
+        self.assertEqual((st, js["revoked_leases"]), (200, 1))
+        self.assertEqual([c.args[1] for c in spy.call_args_list], ["acc_1"])
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM leases WHERE revoked_at IS NULL").fetchone())
 
     def test_remove_is_idempotent_and_404(self):
         self.call("POST", BASE + "/push", body=item())
