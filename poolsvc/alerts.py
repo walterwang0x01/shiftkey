@@ -54,11 +54,13 @@ def _conditions(conn, cfg, now: float) -> dict:
             "SELECT id, alias, used FROM accounts WHERE status='available' AND used >= ?", (stop_at,)):
         out[(ACCOUNT_STOP, aid)] = "号 %s 已用 %g，到停借线 %g，已停借" % (alias, used, stop_at)
     offline = config.get(conn, cfg, "alert_offline_secs")
+    # 「持有租约」= 租约没被撤销。不看 expires_at：默认租约 2 小时、掉线线也是 2 小时，续不上租约就先到期，
+    # 加上到期条件会让默认配置下永远不告警（v8 第 8.2 节：持有租约的设备超过 2 小时没续租）。
     for did, name, last in conn.execute(
             "SELECT d.id, d.name, COALESCE(d.last_renew_at, MIN(l.created_at)) FROM devices d "
             "JOIN lease_devices ld ON ld.device_id=d.id "
-            "JOIN leases l ON l.id=ld.lease_id AND l.revoked_at IS NULL AND l.expires_at > ? "
-            "WHERE d.revoked=0 GROUP BY d.id", (now,)):
+            "JOIN leases l ON l.id=ld.lease_id AND l.revoked_at IS NULL "
+            "WHERE d.revoked=0 GROUP BY d.id"):
         if last is not None and now - last > offline:
             out[(DEVICE_OFFLINE, did)] = "设备 %s 持有租约，已 %d 分钟没续租" % (name or did, (now - last) // 60)
     for aid, alias in conn.execute("SELECT id, alias FROM accounts WHERE status='relogin'"):

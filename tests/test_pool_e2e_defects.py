@@ -66,7 +66,6 @@ class KnownDefects(E2ECase):
         self.server.runner.run_due()
         self.assertGreater(self.server.sql("SELECT COUNT(*) FROM recon")[0][0], 0)
 
-    @known_defect
     def test_s6_defect_device_offline_alert_fires_with_default_settings(self):
         """缺陷 3：默认配置下「设备掉线」告警永远触发不了。
 
