@@ -1,0 +1,187 @@
+"""管理网页 B 的数据接口：人员和设备、审计、报告（接口约定 8.4、8.5、8.6）。
+
+都是只读，查看者和管理员可调。响应里没有令牌、令牌哈希、令牌密文、邮箱：
+SQL 只选名单里的列，审计的前后值读出时再清洗一遍。
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+
+from . import audit, auth, config
+from .auth import ApiError
+from .http_app import json_response, rfc3339
+
+_ROLE_OUT = {"user": "member"}      # 库里叫 user，接口约定叫 member
+_MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
+
+
+def register(app):
+    app.route("GET", "/api/v1/web/people", people, auth.VIEWER)
+    app.route("GET", "/api/v1/web/audit", audit_list, auth.VIEWER)
+    app.route("GET", "/api/v1/web/reports", reports, auth.VIEWER)
+
+
+def _paging(req) -> int:
+    raw = req.query.get("limit", "100")
+    if not raw.isdigit() or not 1 <= int(raw) <= 500:
+        raise ApiError(400, "invalid_request", "limit 要在 1 到 500 之间")
+    return int(raw)
+
+
+def _ts(v):
+    return rfc3339(v) if v is not None else None
+
+
+def _month_bounds(year: int, month: int) -> tuple[float, float]:
+    start = datetime(year, month, 1, tzinfo=timezone.utc)
+    nxt = datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=timezone.utc)
+    return start.timestamp(), nxt.timestamp()
+
+
+# ---------- 人员和设备 ----------
+
+def people(req):
+    conn, now = req.conn, req.now
+    limit = _paging(req)
+    cursor = req.query.get("cursor", "")
+    t = datetime.fromtimestamp(now, timezone.utc)
+    start, end = _month_bounds(t.year, t.month)
+    rows = conn.execute("SELECT id, name, status, role FROM people WHERE id > ? ORDER BY id LIMIT ?",
+                        (cursor, limit + 1)).fetchall()
+    more = len(rows) > limit
+    items = []
+    for pid, name, status, role in rows[:limit]:
+        devices = [{"device_id": did, "name": dname, "os": dos, "revoked": bool(revoked),
+                    "last_report_at": _ts(last)}
+                   for did, dname, dos, revoked, last in conn.execute(
+                       "SELECT d.id, d.name, d.os, d.revoked, "
+                       "(SELECT MAX(u.period_end) FROM usage u WHERE u.device_id = d.id) "
+                       "FROM devices d WHERE d.person_id=? ORDER BY d.id", (pid,))]
+        month_usage = [{"account_id": aid, "alias": alias or aid, "credit": round(credit, 6)}
+                       for aid, alias, credit in conn.execute(
+                           "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u "
+                           "LEFT JOIN accounts a ON a.id = u.account_id "
+                           "WHERE u.person_id=? AND u.period_end >= ? AND u.period_end < ? "
+                           "GROUP BY u.account_id ORDER BY u.account_id", (pid, start, end))]
+        items.append({"person_id": pid, "name": name, "status": status, "role": _ROLE_OUT.get(role, role),
+                      "devices": devices, "month_usage": month_usage})
+    return json_response({"items": items, "next_cursor": items[-1]["person_id"] if more else None})
+
+
+# ---------- 审计 ----------
+
+def _parse_time(req, name: str):
+    raw = req.query.get(name)
+    if raw is None or raw == "":
+        return None
+    try:
+        return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        raise ApiError(400, "invalid_request", "%s 要写成 2026-12-16T09:30:00Z 这样" % name)
+
+
+def _parse_cursor(raw: str):
+    if not raw:
+        return None
+    try:
+        ts, rid = raw.split("|", 1)
+        return float(ts), int(rid)
+    except ValueError:
+        raise ApiError(400, "invalid_request", "cursor 无效")
+
+
+def _obj(raw):
+    if raw is None:
+        return None
+    try:
+        return audit._clean(json.loads(raw))
+    except ValueError:
+        return None
+
+
+def audit_list(req):
+    conn = req.conn
+    limit = _paging(req)
+    where, args = [], []
+    for param, col in (("actor", "a.actor"), ("action", "a.action"), ("target", "a.target")):
+        if req.query.get(param):
+            where.append(col + " = ?")
+            args.append(req.query[param])
+    since, until = _parse_time(req, "from"), _parse_time(req, "to")
+    if since is not None:
+        where.append("a.ts >= ?")
+        args.append(since)
+    if until is not None:
+        where.append("a.ts <= ?")
+        args.append(until)
+    cur = _parse_cursor(req.query.get("cursor", ""))
+    if cur is not None:
+        where.append("(a.ts < ? OR (a.ts = ? AND a.id < ?))")
+        args += [cur[0], cur[0], cur[1]]
+    sql = ("SELECT a.id, a.ts, a.actor, p.name, a.action, a.target, a.before, a.after FROM audit a "
+           "LEFT JOIN people p ON p.id = a.actor")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY a.ts DESC, a.id DESC LIMIT ?"
+    rows = conn.execute(sql, args + [limit + 1]).fetchall()
+    more = len(rows) > limit
+    items = []
+    for rid, ts, actor, actor_name, action, target, before, after in rows[:limit]:
+        items.append({"audit_id": rid, "ts": rfc3339(ts), "actor": audit._clean(actor),
+                      "actor_name": actor_name, "action": action, "target": audit._clean(target),
+                      "before": _obj(before), "after": _obj(after)})
+    nxt = None
+    if more:
+        last = rows[limit - 1]
+        nxt = "%r|%d" % (last[1], last[0])
+    return json_response({"items": items, "next_cursor": nxt})
+
+
+# ---------- 报告 ----------
+
+def reports(req):
+    conn, now = req.conn, req.now
+    raw = req.query.get("month")
+    if raw:
+        m = _MONTH_RE.match(raw)
+        if not m or not 1 <= int(m.group(2)) <= 12:
+            raise ApiError(400, "invalid_request", "month 要写成 2026-12 这样")
+        year, month = int(m.group(1)), int(m.group(2))
+    else:
+        t = datetime.fromtimestamp(now, timezone.utc)
+        year, month = t.year, t.month
+    start, end = _month_bounds(year, month)
+    label = "%04d-%02d" % (year, month)
+    span = "u.period_end >= ? AND u.period_end < ?"
+
+    per_person = [{"person_id": pid, "name": name or pid, "credit": round(c, 6)} for pid, name, c in conn.execute(
+        "SELECT u.person_id, p.name, SUM(u.credit) FROM usage u LEFT JOIN people p ON p.id = u.person_id "
+        "WHERE " + span + " GROUP BY u.person_id ORDER BY u.person_id", (start, end))]
+    per_account = [{"account_id": aid, "alias": alias or aid, "credit": round(c, 6)} for aid, alias, c in conn.execute(
+        "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u LEFT JOIN accounts a ON a.id = u.account_id "
+        "WHERE " + span + " GROUP BY u.account_id ORDER BY u.account_id", (start, end))]
+    total = round(conn.execute("SELECT COALESCE(SUM(u.credit),0) FROM usage u WHERE " + span,
+                               (start, end)).fetchone()[0], 6)
+
+    recon = []
+    for aid, alias, delta, reported in conn.execute(
+            "SELECT r.account_id, a.alias, SUM(r.account_delta), SUM(r.reported_sum) FROM recon r "
+            "LEFT JOIN accounts a ON a.id = r.account_id WHERE r.day >= ? AND r.day < ? "
+            "GROUP BY r.account_id ORDER BY r.account_id",
+            (label + "-01", "%04d-%02d-01" % (year + (month == 12), month % 12 + 1))):
+        diff = delta - reported
+        recon.append({"account_id": aid, "alias": alias or aid, "used_delta": round(delta, 6),
+                      "reported_sum": round(reported, 6), "diff": round(diff, 6),
+                      "diff_ratio": round(diff / delta, 6) if delta else 0.0})
+
+    stop_count = conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_stop' AND ts >= ? AND ts < ?",
+                              (start, end)).fetchone()[0]
+    idle_line = now - config.get(conn, req.app.cfg, "idle_review_days") * 86400
+    # shortcut: 复核名单规则同 T13 账号页（闲置天数没人借），T06 的「保留」落库后再接
+    review = [{"account_id": aid, "alias": alias, "last_borrowed_at": _ts(last)} for aid, alias, last in conn.execute(
+        "SELECT id, alias, last_lease_at FROM accounts WHERE status != 'disabled' "
+        "AND COALESCE(last_lease_at, created_at) < ? ORDER BY id", (idle_line,))]
+    return {"month": label, "pool_usage_total": total, "per_person": per_person, "per_account": per_account,
+            "recon": recon, "stop_count": stop_count, "review_list": review}
