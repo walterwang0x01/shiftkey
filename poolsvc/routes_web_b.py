@@ -9,7 +9,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import audit, auth, config
+from . import audit, auth, jobs_reports
 from .auth import ApiError
 from .http_app import json_response, rfc3339
 
@@ -178,10 +178,6 @@ def reports(req):
 
     stop_count = conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_stop' AND ts >= ? AND ts < ?",
                               (start, end)).fetchone()[0]
-    idle_line = now - config.get(conn, req.app.cfg, "idle_review_days") * 86400
-    # shortcut: 复核名单规则同 T13 账号页（闲置天数没人借），T06 的「保留」落库后再接
-    review = [{"account_id": aid, "alias": alias, "last_borrowed_at": _ts(last)} for aid, alias, last in conn.execute(
-        "SELECT id, alias, last_lease_at FROM accounts WHERE status != 'disabled' "
-        "AND COALESCE(last_lease_at, created_at) < ? ORDER BY id", (idle_line,))]
+    review = jobs_reports.review_list(conn, req.app.cfg, now)    # 规则只此一份，在 T11
     return {"month": label, "pool_usage_total": total, "per_person": per_person, "per_account": per_account,
             "recon": recon, "stop_count": stop_count, "review_list": review}

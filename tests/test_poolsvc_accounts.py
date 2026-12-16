@@ -8,7 +8,7 @@ from unittest import mock
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
-from poolsvc import audit, config, db, http_app, routes_accounts, scheduler
+from poolsvc import audit, config, db, http_app, routes_accounts, scheduler, jobs_reports
 
 SECRET = "REFRESH-TOKEN-SECRET-abc123XYZ"
 DATA = base64.b64encode(SECRET.encode()).decode()
@@ -228,6 +228,18 @@ class LabelsKeepTest(AccCase):
         self.assertEqual(len(audit.query(self.conn, action="account_keep")), 1)
         st, js, _ = self.call("POST", BASE + "/nope/keep")
         self.assertEqual((st, js["code"]), (404, "not_found"))
+
+    def test_keep_takes_account_off_the_idle_review_list_for_30_days(self):
+        self.call("POST", BASE + "/push", body=item())
+        self.clock.advance(31 * 86400)                       # 入池后 31 天没人借
+        cfg = config.load(overrides={"data_dir": self.tmp})
+        self.assertEqual([r["account_id"] for r in jobs_reports.review_list(self.conn, cfg, self.clock.now())],
+                         ["acc_1"])
+        self.call("POST", BASE + "/acc_1/keep")
+        self.assertEqual(jobs_reports.review_list(self.conn, cfg, self.clock.now()), [])
+        self.clock.advance(31 * 86400)                       # 保留到期，又进名单
+        self.assertEqual([r["account_id"] for r in jobs_reports.review_list(self.conn, cfg, self.clock.now())],
+                         ["acc_1"])
 
 
 if __name__ == "__main__":

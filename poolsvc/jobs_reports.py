@@ -6,6 +6,7 @@ shortcut: 停借次数按本月 account_stop 告警记录数算（同号同天�
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from . import alerts, config, notify
@@ -24,7 +25,9 @@ def prev_month(now: float) -> str:
 
 
 def review_list(conn, cfg, now: float) -> list[dict]:
-    """闲置复核名单：最后一次被借已经 >= idle_review_days 天（没借过的从入池算）。"""
+    """闲置复核名单：最后一次被借已经 >= idle_review_days 天（没借过的从入池算）。
+    管理员点了「保留」（T06 写的 config 键 review_until:<号>）且还没到期的号不在名单里。
+    T13 账号页的 in_review 和 T14 报告页的名单都调这个函数，只此一份规则。"""
     days = config.get(conn, cfg, "idle_review_days")
     out = []
     for aid, alias, created, last_lease, max_created in conn.execute(
@@ -32,6 +35,9 @@ def review_list(conn, cfg, now: float) -> list[dict]:
             "(SELECT MAX(created_at) FROM leases WHERE account_id=a.id) FROM accounts a "
             "WHERE a.status != 'disabled' ORDER BY a.id"):
         last = max([t for t in (last_lease, max_created) if t is not None], default=None)
+        kept = conn.execute("SELECT value FROM config WHERE key=?", ("review_until:" + aid,)).fetchone()
+        if kept is not None and float(json.loads(kept[0])) > now:
+            continue
         if now - (last if last is not None else created) >= days * 86400:
             out.append({"account_id": aid, "alias": alias,
                         "last_borrowed_at": rfc3339(last) if last is not None else None})

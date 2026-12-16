@@ -84,6 +84,14 @@ class AccountsDataTest(W.WebBase):
         self.assertEqual({a["account_id"]: a["in_review"] for a in self.items()["items"]},
                          {"a1": True, "a2": True, "a3": False})
 
+    def test_kept_account_is_not_in_review(self):
+        self.add_account("a1")
+        self.clock.advance(31 * DAY)
+        self.assertTrue(self.items()["items"][0]["in_review"])
+        until = self.clock.now() + 30 * DAY             # 和 routes_accounts.keep 写的格式一样
+        self.conn.execute("INSERT INTO config(key, value) VALUES(?,?)", ("review_until:a1", json.dumps(until)))
+        self.assertFalse(self.items()["items"][0]["in_review"])
+
     def test_paging(self):
         for i in range(5):
             self.add_account("a%d" % i)

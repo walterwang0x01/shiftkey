@@ -9,7 +9,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from . import auth, config
+from . import auth, config, jobs_reports
 from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
@@ -119,7 +119,7 @@ def _ts(v):
 def accounts(req):
     conn, now = req.conn, req.now
     limit, cursor = _paging(req)
-    idle_line = now - config.get(conn, req.app.cfg, "idle_review_days") * 86400
+    in_review = {r["account_id"] for r in jobs_reports.review_list(conn, req.app.cfg, now)}
     rows = conn.execute(
         "SELECT id, alias, tags, status, used, quota_limit, overage, reset_day, read_at, last_lease_at, "
         "created_at FROM accounts WHERE id > ? ORDER BY id LIMIT ?", (cursor, limit + 1)).fetchall()
@@ -140,7 +140,6 @@ def accounts(req):
             "used": used, "limit": qlimit, "overage": overage, "reset_at": reset, "reading_at": _ts(read_at),
             "reading_stale": read_at is None or read_at < now - READING_STALE_SECS,
             "last_borrowed_at": _ts(last_lease), "user_count": len(users), "users": list(users.values()),
-            # shortcut: 复核名单由 T11 定，这里先按「闲置天数没人借」算，T06 的「保留」落库后再接
-            "in_review": status != "disabled" and (last_lease if last_lease is not None else created) < idle_line,
+            "in_review": aid in in_review,      # 规则只此一份，在 T11 的 review_list（含 T06 的「保留」）
         })
     return json_response({"items": items, "next_cursor": items[-1]["account_id"] if more else None})

@@ -1,4 +1,5 @@
 """管理网页 B：报告页的数据接口 /api/v1/web/reports 和页面文件。"""
+import json
 import os
 import shutil
 import subprocess
@@ -84,6 +85,11 @@ class ReportsDataTest(P.WebCase):
         d = self.report()
         self.assertEqual([r["account_id"] for r in d["review_list"]], ["acc2"])    # acc3 已停用，acc4 刚建
         self.assertEqual(d["review_list"][0]["last_borrowed_at"], http_app.rfc3339(epoch(2026, 10, 1)))
+
+    def test_review_list_skips_account_kept_by_t06(self):
+        until = self.clock.now() + 30 * 86400            # 和 routes_accounts.keep 写的格式一样
+        self.conn.execute("INSERT INTO config(key, value) VALUES(?,?)", ("review_until:acc2", json.dumps(until)))
+        self.assertEqual(self.report()["review_list"], [])
 
     def test_bad_month(self):
         for q in ("?month=2026-13", "?month=2026-1", "?month=abc", "?month=2026-00"):

@@ -108,6 +108,19 @@ class RevokeTest(AdminCase):
         st, js, _ = self.call("u1-d2", "POST", "/api/v1/leases/%s/renew" % lid, {"quota": None})
         self.assertEqual((st, js.get("code")), (409, "lease_revoked"))
 
+    def test_web_revoke_button_calls_this_interface(self):
+        """T14 人员页的「吊销」按钮请求的方法和路径，必须就是本文件注册的吊销接口。"""
+        import os
+        import re
+        with open(os.path.join(S.ROOT, "poolsvc", "web", "pages", "people.js"), encoding="utf-8") as f:
+            src = f.read()
+        m = re.search(r"api\('(/api/v1/admin/devices/)' \+ encodeURIComponent\(dev\.device_id\) \+ '(/revoke)', "
+                      r"\{ method: '(\w+)' \}", src)
+        self.assertIsNotNone(m, "people.js 里找不到吊销请求")
+        self.borrow("u1-d1")
+        st, js, _ = self.call("adm1-d1", m.group(3), m.group(1) + "u1-d1" + m.group(2))
+        self.assertEqual((st, js["device_id"], js["revoked_leases"]), (200, "u1-d1", 1))
+
     def test_revoke_is_idempotent_and_audited_once(self):
         self.borrow("u1-d1")
         for _ in range(2):
@@ -190,7 +203,7 @@ class ConfigTest(AdminCase):
         self.assertEqual(config.get(self.conn, self.cfg, "alert_recon_ratio"), 0.5)
         self.assertEqual(config.get(self.conn, self.cfg, "alert_offline_secs"), 600)
         # 告警读到的就是改后的值：没有任何账号，可借号 0 < 5
-        cond = alerts._conditions(self.conn, self.app, self.clock.now())
+        cond = alerts._conditions(self.conn, self.cfg, self.clock.now())
         self.assertIn((alerts.POOL_LOW, "pool"), cond)
         self.assertIn("阈值 5", cond[(alerts.POOL_LOW, "pool")])
         for bad in ({"alert_pool_low_threshold": 2.5}, {"alert_recon_ratio": 0}, {"alert_offline_secs": -1}):
