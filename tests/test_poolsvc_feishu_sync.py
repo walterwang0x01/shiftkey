@@ -184,6 +184,15 @@ class RoleSyncTest(SyncCase):
         self.assertEqual([self.person(p)[1] for p in ("pa1", "pa2", "pu")], ["admin", "admin", "user"])
         self.assertEqual(self.audit_actions("role_sync"), [])
 
+    def test_admin_group_small_alert_is_resolved_when_group_is_fine_again(self):
+        self.fs.groups[ADMIN_GRP] = {"ou_a1"}
+        self.run_job()
+        q = "SELECT handled FROM alerts WHERE type='admin_group_small'"
+        self.assertEqual(self.conn.execute(q).fetchall(), [(0,)])
+        self.fs.groups[ADMIN_GRP] = {"ou_a1", "ou_a2"}
+        self.run_job()
+        self.assertEqual(self.conn.execute(q).fetchall(), [(1,)])
+
     def test_groups_not_configured_skips_roles(self):
         self.app.cfg.feishu_admin_group = ""
         self.fs.groups[ADMIN_GRP] = set()
