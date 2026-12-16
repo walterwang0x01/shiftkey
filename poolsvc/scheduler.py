@@ -1,0 +1,364 @@
+"""池服务调度纯逻辑：挑号、占名额、换号线、停借、放回、宽限期、收回。
+
+不碰 HTTP、不读配置文件、不读时钟：数值从 cfg 传入，时间由调用方传 now（epoch 秒）。
+只调用 poolsvc.db；占名额用同一种「一条带条件的 INSERT」，但把宽限期算进名额里
+（db.claim_lease 只数没到期的租约，宽限期要多等 30 分钟，所以这里自带一条）。
+
+错误用异常表示，code 就是接口约定里的错误码：
+    NoAvailableAccount  no_available_account  （全被滤掉；换号时旧租约不动）
+    LeaseMismatch       lease_mismatch        （租约不是你的，或已过宽限期）
+    LeaseRevoked        lease_revoked         （租约已撤销）
+"""
+from __future__ import annotations
+
+import datetime as _dt
+from dataclasses import dataclass, field
+from typing import Iterable, Optional
+
+from . import db
+
+# 默认值照 v8 第 5、6 节；T03 集成时用配置覆盖。键名和 api-contract 第 4 节一致。
+DEFAULT_CFG = {
+    "pool_switch_at": 9500,       # 已用 >= 此数，在用的人换号
+    "pool_stop_at": 10000,        # 已用 >= 此数，停借
+    "pool_max_users": 3,          # 一个号同时最多几个人
+    "lease_ttl_secs": 7200,       # 租约 2 小时，续租从当时起重算
+    "lease_grace_secs": 1800,     # 到期后再等 30 分钟才放名额
+    "renew_interval_secs": 600,   # 建议续租周期
+}
+
+REASON_QUOTA = "quota_at_switch_line"
+REASON_RELOGIN = "account_needs_relogin"
+
+
+class SchedulerError(Exception):
+    code = "error"
+
+    def __init__(self, message: str = ""):
+        super().__init__(message or self.code)
+
+
+class NoAvailableAccount(SchedulerError):
+    code = "no_available_account"
+
+
+class LeaseMismatch(SchedulerError):
+    code = "lease_mismatch"
+
+
+class LeaseRevoked(SchedulerError):
+    code = "lease_revoked"
+
+
+@dataclass
+class Grant:
+    """借号或换号的结果。"""
+    lease: dict                      # 见 lease_view
+    account_id: str
+    reading_stale: bool              # 号的读数是重置日前的旧值，设备借到后要立即读一次
+    reused: bool = False             # True：沿用了这个人已有的租约，没新占名额
+    previous_lease_id: Optional[int] = None   # 换号时填旧租约号
+
+
+@dataclass
+class RenewResult:
+    action: str                      # keep / switch
+    reason: Optional[str]            # action 为 switch 时：REASON_QUOTA 或 REASON_RELOGIN
+    lease: dict
+
+
+def resolve_cfg(cfg: Optional[dict] = None) -> dict:
+    """默认值加覆盖。cfg 里没有的键用默认值，None 的键也用默认值。"""
+    out = dict(DEFAULT_CFG)
+    for k, v in (cfg or {}).items():
+        if k in out and v is not None:
+            out[k] = v
+    return out
+
+
+# ---------- 读数 ----------
+
+def _reset_ts(reset_day) -> Optional[float]:
+    """重置日转 epoch 秒。认 epoch 数字、YYYY-MM-DD（按 UTC 零点）、ISO 时间。认不出返回 None。
+    shortcut: 日期没带时区一律当 UTC 零点，实际 Kiro 重置时刻若不同，最多差几小时；有需要再改。"""
+    if reset_day is None or reset_day == "":
+        return None
+    if isinstance(reset_day, (int, float)):
+        return float(reset_day)
+    s = str(reset_day).strip()
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    try:
+        return _dt.datetime.combine(_dt.date.fromisoformat(s), _dt.time(0), _dt.timezone.utc).timestamp()
+    except ValueError:
+        pass
+    try:
+        d = _dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=_dt.timezone.utc)
+        return d.timestamp()
+    except ValueError:
+        return None
+
+
+def effective_reading(acct: dict, now: float):
+    """返回 (已用, 读数待更新, 读数缺失)。
+
+    已用含超额，直接用 accounts.used。重置日已过而读数早于重置日：旧值作废，按 0 算（放回），
+    并标「读数待更新」。从没读过（read_at 为空）：读数缺失，已用按 0 算，挑号排后。"""
+    if acct.get("read_at") is None:
+        return 0.0, False, True
+    used = float(acct.get("used") or 0)
+    rt = _reset_ts(acct.get("reset_day"))
+    if rt is not None and rt <= now and acct["read_at"] < rt:
+        return 0.0, True, False
+    return used, False, False
+
+
+def _account(conn, account_id: str) -> Optional[dict]:
+    r = conn.execute("SELECT id, alias, tags, status, used, read_at, reset_day, last_lease_at "
+                     "FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return _acct_row(r)
+
+
+def _acct_row(r) -> Optional[dict]:
+    if r is None:
+        return None
+    return {"id": r[0], "alias": r[1], "tags": r[2], "status": r[3], "used": r[4],
+            "read_at": r[5], "reset_day": r[6], "last_lease_at": r[7]}
+
+
+def _tags_ok(tags_json: str, person_groups) -> bool:
+    """账号没标签：谁都能借。有标签：这个人的组里至少有一个在标签里。"""
+    import json
+    try:
+        tags = set(json.loads(tags_json or "[]"))
+    except ValueError:
+        tags = set()
+    if not tags:
+        return True
+    return bool(tags & set(person_groups or ()))
+
+
+# ---------- 名额 ----------
+
+def holder_count(conn, account_id: str, cfg: dict, *, now: float) -> int:
+    """占名额的租约数：没撤销，且（到期时间 + 宽限期）还没过。"""
+    return conn.execute("SELECT COUNT(*) FROM leases WHERE account_id=? AND revoked_at IS NULL "
+                        "AND expires_at + ? > ?", (account_id, cfg["lease_grace_secs"], now)).fetchone()[0]
+
+
+_CLAIM_SQL = """
+INSERT INTO leases(account_id, person_id, expires_at, created_at)
+SELECT ?1, ?2, ?3, ?4
+WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND status = 'available')
+  AND NOT EXISTS (SELECT 1 FROM leases WHERE account_id = ?1 AND person_id = ?2
+                  AND revoked_at IS NULL AND expires_at + ?6 > ?4)
+  AND (SELECT COUNT(*) FROM leases WHERE account_id = ?1
+       AND revoked_at IS NULL AND expires_at + ?6 > ?4) < ?5
+"""
+
+
+def _claim(conn, account_id: str, person_id: str, cfg: dict, *, now: float) -> Optional[int]:
+    """占一个名额。条件和插入在同一条语句里，并发抢最后一个名额只会成一个。
+    返回新租约号；名额满、号不可借、或这个人在这个号上已有租约时返回 None。"""
+    cur = conn.execute(_CLAIM_SQL, (account_id, person_id, now + cfg["lease_ttl_secs"], now,
+                                    int(cfg["pool_max_users"]), cfg["lease_grace_secs"]))
+    if cur.rowcount != 1:
+        return None
+    conn.execute("UPDATE accounts SET last_lease_at=? WHERE id=?", (now, account_id))
+    return cur.lastrowid
+
+
+# ---------- 租约 ----------
+
+def _lease_row(conn, lease_id: int) -> Optional[dict]:
+    r = conn.execute("SELECT id, account_id, person_id, expires_at, created_at, revoked_at "
+                     "FROM leases WHERE id=?", (lease_id,)).fetchone()
+    if r is None:
+        return None
+    return {"id": r[0], "account_id": r[1], "person_id": r[2], "expires_at": r[3],
+            "created_at": r[4], "revoked_at": r[5]}
+
+
+def lease_view(lease: dict, cfg: dict) -> dict:
+    """接口 4.1 的 lease 对象（时间用 epoch 秒，路由自己转字符串）。"""
+    return {"lease_id": lease["id"], "account_id": lease["account_id"],
+            "expires_at": lease["expires_at"],
+            "grace_until": lease["expires_at"] + cfg["lease_grace_secs"],
+            "renew_interval_secs": cfg["renew_interval_secs"],
+            "switch_at": cfg["pool_switch_at"], "stop_at": cfg["pool_stop_at"]}
+
+
+def check_lease(conn, lease_id: int, person_id: str, cfg: dict, *, now: float) -> dict:
+    """核对租约属于这个人且有效（宽限期内也算有效）。
+    不属于、不存在、已过宽限期抛 LeaseMismatch；已撤销抛 LeaseRevoked。"""
+    row = _lease_row(conn, lease_id)
+    if row is None or row["person_id"] != person_id:
+        raise LeaseMismatch("lease not yours")
+    if row["revoked_at"] is not None:
+        raise LeaseRevoked("lease revoked")
+    if row["expires_at"] + cfg["lease_grace_secs"] <= now:
+        raise LeaseMismatch("lease expired past grace")
+    return row
+
+
+def _extend(conn, lease_id: int, cfg: dict, *, now: float) -> bool:
+    """续租：到期后宽限期内也能续，到期时间从 now 起重算。"""
+    cur = conn.execute("UPDATE leases SET expires_at=? WHERE id=? AND revoked_at IS NULL "
+                       "AND expires_at + ? > ?",
+                       (now + cfg["lease_ttl_secs"], lease_id, cfg["lease_grace_secs"], now))
+    return cur.rowcount == 1
+
+
+def _account_state(conn, account_id: str, cfg: dict, *, now: float):
+    """返回 (要不要换号, 原因, 读数待更新)。"""
+    a = _account(conn, account_id)
+    if a is None or a["status"] == "disabled":
+        return True, REASON_RELOGIN, False
+    used, stale, _missing = effective_reading(a, now)
+    if a["status"] == "relogin":
+        return True, REASON_RELOGIN, stale
+    if used >= cfg["pool_switch_at"]:
+        return True, REASON_QUOTA, stale
+    return False, None, stale
+
+
+# ---------- 挑号 ----------
+
+def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: Iterable = (),
+               exclude: Iterable = ()) -> list:
+    """按 v8 6.3 过滤并排好序的候选号（账号 id 列表，第一个最优）。
+
+    过滤：已用 >= stop_at；名额满；状态不是可借；标签不允许；在 exclude 里（刚换下来的号）。
+    排序：离 stop_at 最远（已用最小）-> 当前人数少 -> 最后被借时间最早 -> 账号 id；读数缺失的排在最后。"""
+    skip = set(exclude)
+    rows = conn.execute("SELECT id, alias, tags, status, used, read_at, reset_day, last_lease_at "
+                        "FROM accounts").fetchall()
+    ranked = []
+    for r in rows:
+        a = _acct_row(r)
+        if a["id"] in skip or a["status"] != "available":
+            continue
+        if not _tags_ok(a["tags"], person_groups):
+            continue
+        used, _stale, missing = effective_reading(a, now)
+        if used >= cfg["pool_stop_at"]:
+            continue
+        n = holder_count(conn, a["id"], cfg, now=now)
+        if n >= cfg["pool_max_users"]:
+            continue
+        ranked.append(((1 if missing else 0, used, n, a["last_lease_at"] or 0.0, a["id"]), a["id"]))
+    ranked.sort(key=lambda x: x[0])
+    return [aid for _k, aid in ranked]
+
+
+def pick_account(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterable = (),
+                 exclude: Iterable = ()) -> Optional[str]:
+    """只挑不占。没有可借的返回 None。"""
+    cfg = resolve_cfg(cfg)
+    c = candidates(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=exclude)
+    return c[0] if c else None
+
+
+def _claim_best(conn, person_id: str, cfg: dict, *, now: float, person_groups, exclude) -> Grant:
+    """按顺序试候选号，占名额失败（被别人抢先）就试下一个。都不行抛 NoAvailableAccount。"""
+    for aid in candidates(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=exclude):
+        lid = _claim(conn, aid, person_id, cfg, now=now)
+        if lid is not None:
+            _u, stale, _m = effective_reading(_account(conn, aid), now)
+            return Grant(lease=lease_view(_lease_row(conn, lid), cfg), account_id=aid, reading_stale=stale)
+    raise NoAvailableAccount("no account can be leased")
+
+
+# ---------- 对外：借、续、换、放 ----------
+
+def acquire(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterable = (),
+            exclude: Iterable = ()) -> Grant:
+    """借号（接口 4.2）。这个人已有有效租约且那个号没到换号线、状态可借：沿用并续租，不新占名额。
+    否则新挑号（到线的旧号不再挑）。全滤掉抛 NoAvailableAccount。"""
+    cfg = resolve_cfg(cfg)
+    skip = set(exclude)
+    rows = conn.execute("SELECT id FROM leases WHERE person_id=? AND revoked_at IS NULL "
+                        "AND expires_at + ? > ? ORDER BY id", (person_id, cfg["lease_grace_secs"], now)).fetchall()
+    for (lid,) in rows:
+        lease = _lease_row(conn, lid)
+        need_switch, _reason, stale = _account_state(conn, lease["account_id"], cfg, now=now)
+        if need_switch:
+            skip.add(lease["account_id"])
+            continue
+        if lease["account_id"] in skip:
+            continue
+        if _extend(conn, lid, cfg, now=now):
+            return Grant(lease=lease_view(_lease_row(conn, lid), cfg), account_id=lease["account_id"],
+                         reading_stale=stale, reused=True)
+    return _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=skip)
+
+
+def renew(conn, lease_id: int, person_id: str, cfg=None, *, now: float) -> RenewResult:
+    """续租（接口 4.3）。调用前路由先把设备报的额度写进 accounts（db.update_account_usage）。
+    宽限期内也能续。号已用 >= switch_at 或需重新登录时 action=switch。
+    租约不属于这个人/过宽限期抛 LeaseMismatch，已撤销抛 LeaseRevoked。"""
+    cfg = resolve_cfg(cfg)
+    row = check_lease(conn, lease_id, person_id, cfg, now=now)
+    _extend(conn, lease_id, cfg, now=now)
+    need_switch, reason, _stale = _account_state(conn, row["account_id"], cfg, now=now)
+    view = lease_view(_lease_row(conn, lease_id), cfg)
+    return RenewResult(action="switch" if need_switch else "keep", reason=reason, lease=view)
+
+
+def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_groups: Iterable = (),
+           exclude: Iterable = ()) -> Grant:
+    """换号（接口 4.4）。先给这个人挑新号并占名额，成功后才撤销旧租约；挑不到抛
+    NoAvailableAccount，旧租约保持原样。旧号自动排除（刚换下来的号不再挑给同一个人）。"""
+    cfg = resolve_cfg(cfg)
+    old = check_lease(conn, lease_id, person_id, cfg, now=now)
+    grant = _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups,
+                        exclude=set(exclude) | {old["account_id"]})
+    db.revoke_lease(conn, lease_id, now=now)
+    grant.previous_lease_id = lease_id
+    return grant
+
+
+def release(conn, lease_id: int, person_id: str, cfg=None, *, now: float) -> bool:
+    """释放（接口 4.5）。幂等：本来是这个人的但已不在/已撤销，返回 False；释放成功 True。
+    租约属于别人抛 LeaseMismatch；租约号不存在返回 False。"""
+    row = _lease_row(conn, lease_id)
+    if row is None:
+        return False
+    if row["person_id"] != person_id:
+        raise LeaseMismatch("lease not yours")
+    return db.revoke_lease(conn, lease_id, now=now)
+
+
+# ---------- 收回（T06 T10 T12 调用） ----------
+
+def link_device(conn, lease_id: int, device_id: str) -> None:
+    db.link_lease_device(conn, lease_id, device_id)
+
+
+def revoke_by_person(conn, person_id: str, *, now: float) -> int:
+    """按人收回：这个人的全部有效租约。返回条数。"""
+    return db.revoke_leases_of_person(conn, person_id, now=now)
+
+
+def revoke_by_account(conn, account_id: str, *, now: float) -> int:
+    """按号收回：这个号的全部有效租约。返回条数。"""
+    return db.revoke_leases_of_account(conn, account_id, now=now)
+
+
+def revoke_by_device(conn, device_id: str, *, now: float) -> int:
+    """按设备收回：把设备从它的租约上摘掉；租约上再没有别的设备，就撤销租约。返回撤销的租约数。
+    同人别的设备还在用同一条租约时，租约保留。"""
+    lease_ids = [r[0] for r in conn.execute("SELECT lease_id FROM lease_devices WHERE device_id=?",
+                                            (device_id,)).fetchall()]
+    n = 0
+    for lid in lease_ids:
+        conn.execute("DELETE FROM lease_devices WHERE lease_id=? AND device_id=?", (lid, device_id))
+        left = conn.execute("SELECT COUNT(*) FROM lease_devices ld JOIN devices d ON d.id=ld.device_id "
+                            "WHERE ld.lease_id=? AND d.revoked=0", (lid,)).fetchone()[0]
+        if left == 0 and db.revoke_lease(conn, lid, now=now):
+            n += 1
+    return n
