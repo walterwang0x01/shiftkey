@@ -99,14 +99,36 @@ class PoolCliTests(test_cli.CliCase):
         self.assertEqual(len(lines), 2, lines)
         self.assertIn("pool", lines[1])
 
+    @staticmethod
+    def guard_allows():
+        """换掉守卫：本组用例要验的不是守卫，测试环境默认有多个账号会被真守卫拒绝。"""
+        guard = types.SimpleNamespace(check_single_account=lambda store: (True, ""))
+        return mock.patch.dict(sys.modules, {"pool_guard": guard})
+
     def test_set_pool_sync_and_url_round_trip(self):
-        for argv in (("pool-url", "https://pool.example.com"), ("pool-sync", "on")):
-            code, lines = self.run_cli("set", *argv)
-            self.assertEqual(code, 0, lines)
+        with self.guard_allows():
+            for argv in (("pool-url", "https://pool.example.com"), ("pool-sync", "on")):
+                code, lines = self.run_cli("set", *argv)
+                self.assertEqual(code, 0, lines)
         self.assertEqual(settings.pool_load(self.pool.root),
                          {"pool_sync": True, "pool_url": "https://pool.example.com"})
         code, _ = self.run_cli("set", "pool-sync", "off")
         self.assertEqual(code, 0)
+        self.assertFalse(settings.pool_load(self.pool.root)["pool_sync"])
+
+    def test_refused_guard_fails_set_and_writes_nothing(self):
+        guard = types.SimpleNamespace(check_single_account=lambda store: (False, "本机有多个账号"))
+        with mock.patch.dict(sys.modules, {"pool_guard": guard}):
+            code, lines = self.run_cli("set", "pool-sync", "on")
+        self.assertEqual(code, 1, lines)
+        self.assertIn("本机有多个账号", lines[-1])
+        self.assertEqual(settings.pool_load(self.pool.root), settings.POOL_DEFAULTS)
+
+    def test_real_guard_refuses_when_machine_has_several_accounts(self):
+        self.assertGreater(len(self.store.names()), 1)
+        code, lines = self.run_cli("set", "pool-sync", "on")
+        self.assertEqual(code, 1, lines)
+        self.assertIn("sk export", lines[-1])
         self.assertFalse(settings.pool_load(self.pool.root)["pool_sync"])
 
     def test_bad_pool_values_fail_and_change_nothing(self):
@@ -127,7 +149,8 @@ class PoolCliTests(test_cli.CliCase):
     def test_settings_shows_pool_lines_only_when_on(self):
         _, off_lines = self.run_cli("settings")
         self.assertNotIn("号池", "\n".join(off_lines))
-        self.run_cli("set", "pool-sync", "on")
+        with self.guard_allows():
+            self.run_cli("set", "pool-sync", "on")
         _, on_lines = self.run_cli("settings")
         self.assertEqual(len(on_lines), len(off_lines) + 2, on_lines)
         self.assertIn("号池同步：开", "\n".join(on_lines))
