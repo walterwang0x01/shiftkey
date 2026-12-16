@@ -13,6 +13,8 @@
     python3 cli.py file-key enable | status
     python3 cli.py watch
     python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set amount <正整数>|off | set manual-gate on|off
+    python3 cli.py set pool-sync on|off | set pool-url <https 地址>
+    python3 cli.py pool join|push|import|list|devices|log|revoke
     python3 cli.py rename <旧名> <新名>
     python3 cli.py forget <名字> [--yes]
     python3 cli.py save [名字] | login | export <文件> [名字...] | import <文件>
@@ -295,17 +297,23 @@ def cmd_settings(out):
     out(i18n.t("cli.set_amount", v=amount if amount else i18n.t("cli.off")))
     out(i18n.t("cli.set_manual_gate", v=_on_off(cfg["manual_switch_gate"])))
     out(i18n.t("cli.set_hidden", v=", ".join(cfg["hidden"]) or i18n.t("cli.none")))
+    pool = settings.pool_load(pool_state_instance().root)
+    if pool["pool_sync"]:       # 号池关着时一行都不多打，和 1.9.3 一样
+        out(i18n.t("pool.set_sync", v=_on_off(True)))
+        out(i18n.t("pool.set_url", v=pool["pool_url"] or i18n.t("cli.none")))
     return True, ""
 
 
 # set 后面第一个词 -> settings.json 里的键
 SET_KEYS = {"auto-switch": "auto_switch", "threshold": "threshold", "amount": "threshold_amount",
-            "manual-gate": "manual_switch_gate"}
+            "manual-gate": "manual_switch_gate", "pool-sync": "pool_sync", "pool-url": "pool_url"}
 
 
 def cmd_set(key, value):
     """改一项设置：值先过 settings.validate，再用 settings.save 写盘。"""
     name = SET_KEYS[key]
+    if name in ("pool_sync", "pool_url"):
+        return _set_pool(name, value)
     if name == "threshold":
         try:
             value = int(value)
@@ -329,6 +337,24 @@ def cmd_set(key, value):
         updates, err = settings.validate({name: value})
     if err:
         return False, err
+    settings.save(updates, pool_state_instance().root)
+    return True, i18n.t("cli.set_done")
+
+
+def _set_pool(name, value):
+    """sk set pool-sync / pool-url：pool-sync 要开时先过 pool_guard（本机有多个账号就拒绝）。"""
+    if name == "pool_sync":
+        if value not in ("on", "off"):
+            return False, i18n.t("pool.sync_rule")
+        value = value == "on"
+    updates, err = settings.pool_validate({name: value})
+    if err:
+        return False, err
+    if name == "pool_sync" and value:
+        import pool_guard
+        can, why = pool_guard.check_single_account(store())
+        if not can:
+            return False, i18n.t("pool.sync_refused", why=why)
     settings.save(updates, pool_state_instance().root)
     return True, i18n.t("cli.set_done")
 
@@ -474,6 +500,10 @@ def watch_once(out, was_off=False):
     """查一次，打印一行带时间的日志；返回「开关是不是关着」，下一次用来只提示一回。"""
     stamp = time.strftime("%H:%M:%S")
     auto = auto_instance()
+    if settings.pool_load(auto.root)["pool_sync"]:
+        import pool_agent       # 只在号池同步开着时才导入，关着时一行新代码都不走
+        pool_agent.tick(out)
+        return was_off          # 开着时号由池服务管，不走本机自动切换
     if not settings.load(auto.root)["auto_switch"]:
         if not was_off:
             out(i18n.t("cli.watch_off", time=stamp))
@@ -535,6 +565,9 @@ def run(argv, out=print):
             ok, msg = cmd_forget([a for a in rest if a != "--yes"][0], "--yes" in rest)
         elif cmd == "save" and len(rest) <= 1:
             ok, msg = cmd_save(*rest)
+        elif cmd == "pool":
+            import pool_cmd
+            return pool_cmd.run(rest, out)
         elif cmd == "login" and not rest:
             ok, msg = cmd_login()
         elif cmd == "export" and rest:
@@ -543,6 +576,7 @@ def run(argv, out=print):
             ok, msg = cmd_import(rest[0])
         else:
             out(i18n.t("cli.usage"))
+            out(i18n.t("pool.usage"))
             return 2
     except KeyboardInterrupt:     # 口令提示处按 Ctrl+C：报已取消，不打栈
         out(i18n.t("cli.failed", why=i18n.t("cli.cancelled")))
