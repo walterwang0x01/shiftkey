@@ -29,7 +29,6 @@ CONTRACT_AUDIT_ACTIONS = {"account_push", "account_import", "account_remove", "a
 
 
 class KnownDefects(E2ECase):
-    @known_defect
     def test_s2_defect_credential_made_by_sk_pool_import_can_be_installed_by_agent(self):
         """缺陷 1：sk pool push / import 打的令牌包和设备小代理认的格式对不上。
 

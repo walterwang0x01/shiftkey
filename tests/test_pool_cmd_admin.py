@@ -188,7 +188,7 @@ class PushTests(AdminCase):
         self.assertEqual(body["alias"], "pool-a")
         self.assertEqual(body["labels"], ["team_a", "backup", "x"])
         self.assertEqual(body["credential"]["kind"], "full")
-        files = json.loads(base64.b64decode(body["credential"]["data_b64"]))["files"]
+        files = json.loads(base64.b64decode(body["credential"]["data_b64"]))["accounts"]["pool-a"]
         self.assertEqual(sorted(files), ["auth_kv.tsv", "devreg.hex", "state.tsv", "token.hex", "whoami.json"])
         token_hex = base64.b64decode(files["token.hex"]).decode()
         self.assertEqual(bytes.fromhex(token_hex).decode().strip(), ACCOUNT_TOKEN_TEXT)

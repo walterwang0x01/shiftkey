@@ -44,9 +44,9 @@ def account_id_of(info):
     return "acc_" + hashlib.sha256(f"{key[0]}\n{key[1]}".encode("utf-8")).hexdigest()[:16]
 
 
-def pack_credential(files):
-    """令牌包：files 和 .skex 里一个账号的 files 同形（文件名 -> base64）。服务端不解析。"""
-    raw = json.dumps({"files": files}, sort_keys=True).encode("utf-8")
+def pack_credential(name, files):
+    """令牌包：和设备小代理 pool_agent.pack_credential 同一种格式（{"v":1,"accounts":{名字: files}}，和 .skex 同形）。服务端不解析。"""
+    raw = json.dumps({"v": 1, "accounts": {name: files}}, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return {"kind": "full", "version": 1, "data_b64": base64.b64encode(raw).decode("ascii")}
 
 
@@ -183,7 +183,7 @@ def _push(args, out):
     alias = opts.get("--alias") or _default_alias(account_id)
     if not _alias_ok(alias):
         return _fail(out, i18n.t("pool.admin_bad_alias"))
-    res = _call(out, pool_client.account_push, account_id, alias, pack_credential(files), labels=labels)
+    res = _call(out, pool_client.account_push, account_id, alias, pack_credential(alias, files), labels=labels)
     if res is None:
         return 1
     if not res.ok:
@@ -261,7 +261,7 @@ def _item_of(name, files):
     if account_id is None:
         return None
     alias = name if isinstance(name, str) and _alias_ok(name) else _default_alias(account_id)
-    return {"account_id": account_id, "alias": alias, "labels": [], "credential": pack_credential(files)}
+    return {"account_id": account_id, "alias": alias, "labels": [], "credential": pack_credential(alias, files)}
 
 
 # —— 读列表 ——
