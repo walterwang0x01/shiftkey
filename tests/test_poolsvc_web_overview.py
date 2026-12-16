@@ -178,6 +178,22 @@ class StaticTest(WebBase):
         data = html.split('id="pages-data">')[1].split("</script>")[0]
         self.assertEqual(json.loads(data)[:2], ["overview", "accounts"])
 
+    def test_csp_blocks_inline_style_so_page_uses_external_css(self):
+        st, raw, r = self.call("GET", "/")
+        csp = r.getheader("Content-Security-Policy")
+        self.assertNotIn("unsafe-inline", csp)
+        html = raw.decode()
+        self.assertNotIn("<style", html)
+        self.assertNotIn(" style=", html)
+        self.assertIn('href="/web/app.css"', html)
+        st, css, r = self.call("GET", "/web/app.css")
+        self.assertEqual(st, 200)
+        self.assertTrue(r.getheader("Content-Type").startswith("text/css"))
+        self.assertIn(b"header nav", css)
+        for name in os.listdir(os.path.join(routes_web_a.WEB_DIR, "pages")):
+            with open(os.path.join(routes_web_a.WEB_DIR, "pages", name), encoding="utf-8") as f:
+                self.assertNotIn("style=", f.read(), name)       # 页面脚本里也不写内联样式属性
+
     def test_menu_follows_pages_directory(self):
         web = os.path.join(self.tmp, "web")
         shutil.copytree(routes_web_a.WEB_DIR, web)
