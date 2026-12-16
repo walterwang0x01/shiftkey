@@ -1,0 +1,147 @@
+"""账号池 T17：本机用量读取。库一律是测试里临时建的，不提交二进制。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import unittest
+
+import _support
+from _support import TempCase
+
+import pool_usage
+
+T0 = 1_800_000_000_000  # 毫秒
+
+
+def make_usage_db(path, rows):
+    """rows: [(key, continuation_id, [credit...], updated_at_ms)]，列和 kiro-cli 的一样。"""
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE conversations_v2 (key TEXT, conversation_id TEXT, value TEXT, "
+                 "created_at INTEGER, updated_at INTEGER, PRIMARY KEY (key, conversation_id))")
+    for key, cont, credits, upd in rows:
+        put_row(conn, key, cont, credits, upd)
+    conn.commit()
+    conn.close()
+
+
+def put_row(conn, key, cont, credits, upd):
+    value = json.dumps({"conversation_id": key, "user_turn_metadata": {
+        "continuation_id": cont,
+        "usage_info": [{"value": c, "unit": "credit", "unit_plural": "credits"} for c in credits]}})
+    conn.execute("INSERT OR REPLACE INTO conversations_v2 VALUES (?,?,?,?,?)", (key, key, value, T0, upd))
+
+
+def sha(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+class UsageCase(TempCase):
+    def setUp(self):
+        super().setUp()
+        self.db = os.path.join(self.tmp, "data.sqlite3")
+        self.cur = os.path.join(self.tmp, "pool_usage_cursor.json")
+
+    def total(self, report):
+        return sum(i["credit"] for i in report["items"])
+
+
+class TestReport(UsageCase):
+    def test_total_equals_db_total(self):
+        make_usage_db(self.db, [("a", "c1", [0.5, 0.25], T0 + 1000), ("b", "c2", [1.0, 0.125, 0.125], T0 + 2000)])
+        rep = pool_usage.collect(self.db, self.cur, [(T0, "acc1")])
+        self.assertAlmostEqual(self.total(rep), 2.0)
+        self.assertEqual(rep["items"][0]["turns"], 2)
+        self.assertEqual(set(rep), {"report_id", "period_start", "period_end", "items"})
+        self.assertEqual(set(rep["items"][0]), {"account_id", "start_at", "end_at", "credit", "turns"})
+        self.assertRegex(rep["period_start"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertLessEqual(len(rep["report_id"]), 64)
+
+    def test_split_by_switch_time(self):
+        make_usage_db(self.db, [("a", "c", [1.0], T0 + 1000), ("b", "c", [2.0], T0 + 5000), ("c", "c", [4.0], T0 + 9000)])
+        segs = [(T0, "old"), (T0 + 5000, "new")]  # 恰在换号时刻的轮次归新号
+        rep = pool_usage.collect(self.db, self.cur, segs)
+        got = {i["account_id"]: i["credit"] for i in rep["items"]}
+        self.assertEqual(got, {"old": 1.0, "new": 6.0})
+
+    def test_turn_before_first_segment_is_skipped(self):
+        make_usage_db(self.db, [("a", "c", [1.0], T0 + 1000)])
+        self.assertIsNone(pool_usage.collect(self.db, self.cur, [(T0 + 2000, "acc")]))
+
+
+class TestCursor(UsageCase):
+    def test_failure_resends_same_package_no_loss_no_dup(self):
+        make_usage_db(self.db, [("a", "c", [1.0], T0 + 1000)])
+        segs = [(T0, "acc")]
+        first = pool_usage.collect(self.db, self.cur, segs)
+        # 上报失败：不 commit。这时库里又来了新轮次
+        conn = sqlite3.connect(self.db)
+        put_row(conn, "b", "c", [2.0], T0 + 2000)
+        conn.commit()
+        conn.close()
+        again = pool_usage.collect(self.db, self.cur, segs)
+        self.assertEqual(again, first)  # 同一个包、同一个 report_id
+        self.assertTrue(pool_usage.commit(self.cur, first["report_id"]))
+        second = pool_usage.collect(self.db, self.cur, segs)
+        self.assertEqual(self.total(second), 2.0)  # 只带新增，不重复
+        self.assertNotEqual(second["report_id"], first["report_id"])
+        self.assertTrue(pool_usage.commit(self.cur, second["report_id"]))
+        self.assertIsNone(pool_usage.collect(self.db, self.cur, segs))
+
+    def test_unfinished_turn_reports_only_the_difference(self):
+        make_usage_db(self.db, [("a", "c", [1.0], T0 + 1000)])
+        segs = [(T0, "acc")]
+        r1 = pool_usage.collect(self.db, self.cur, segs)
+        pool_usage.commit(self.cur, r1["report_id"])
+        conn = sqlite3.connect(self.db)
+        put_row(conn, "a", "c", [1.0, 0.5], T0 + 3000)  # 同一轮又多了 0.5
+        conn.commit()
+        conn.close()
+        r2 = pool_usage.collect(self.db, self.cur, segs)
+        self.assertAlmostEqual(self.total(r2), 0.5)
+
+    def test_cursor_survives_restart_and_stale_commit_ignored(self):
+        make_usage_db(self.db, [("a", "c", [1.0], T0 + 1000)])
+        r = pool_usage.collect(self.db, self.cur, [(T0, "acc")])
+        self.assertFalse(pool_usage.commit(self.cur, "not-this-one"))
+        self.assertEqual(pool_usage.collect(self.db, self.cur, [(T0, "acc")]), r)
+
+
+class TestMissing(UsageCase):
+    def test_no_db_or_no_table_means_no_usage(self):
+        self.assertIsNone(pool_usage.collect(os.path.join(self.tmp, "nope.sqlite3"), self.cur, [(T0, "a")]))
+        self.assertIsNone(pool_usage.collect(None, self.cur, [(T0, "a")]))
+        conn = sqlite3.connect(self.db)
+        conn.execute("CREATE TABLE other (x)")
+        conn.commit()
+        conn.close()
+        self.assertIsNone(pool_usage.collect(self.db, self.cur, [(T0, "a")]))
+
+    def test_bad_json_rows_are_ignored(self):
+        make_usage_db(self.db, [("a", "c", [1.0], T0 + 1000)])
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO conversations_v2 VALUES ('x','x','not json',1,?)", (T0 + 2000,))
+        conn.commit()
+        conn.close()
+        rep = pool_usage.collect(self.db, self.cur, [(T0, "acc")])
+        self.assertEqual(self.total(rep), 1.0)
+
+    def test_db_path_none_when_missing(self):
+        self.assertIsNone(pool_usage.db_path(env={}, home=self.tmp))
+
+
+class TestReadOnly(UsageCase):
+    def test_db_file_unchanged(self):
+        make_usage_db(self.db, [("a", "c", [1.0], T0 + 1000)])
+        before = sha(self.db)
+        r = pool_usage.collect(self.db, self.cur, [(T0, "acc")])
+        pool_usage.commit(self.cur, r["report_id"])
+        pool_usage.collect(self.db, self.cur, [(T0, "acc")])
+        self.assertEqual(sha(self.db), before)
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.startswith("data.sqlite3-")], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
