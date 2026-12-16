@@ -4,6 +4,7 @@
 - 停用：飞书明确说停用的人，吊销他全部设备、收回借出的号、这些号标「需重新登录」、写审计。
 - 飞书出错（单人查询或群成员查询）：这一项什么都不改，写日志和一条告警记录，继续别的项。
   飞书出错绝不当成「停用」，也不当成「不在群里」。
+- 恢复：本地已停用、飞书里已在职的人置回 active（写 role_sync 审计，设备要重新 join）。
 - 角色：同步后管理员会少于 2 人时（routes_admin.ensure_min_admins 判断）不改任何角色，写告警记录。
 飞书客户端取 app.services["feishu"]（测试放替身）；缺了按配置建 FeishuClient。
 """
@@ -92,6 +93,28 @@ def _check_disabled(conn, client, now) -> tuple[list, int]:
     return revoked, failed
 
 
+def _reactivate(conn, client, now) -> tuple[list, int]:
+    """本地停用的人，飞书里已经是在职：置回 active、写审计。设备不恢复，要重新 sk pool join。
+    本地只有这个同步任务会把人置成 disabled，所以「飞书在职」就是恢复的充分条件。"""
+    back, failed = [], 0
+    rows = conn.execute("SELECT id, feishu_id FROM people WHERE status='disabled' AND feishu_id IS NOT NULL "
+                        "ORDER BY id").fetchall()
+    for pid, open_id in rows:
+        try:
+            disabled = client.get_user(open_id)["disabled"]
+        except FeishuError as e:
+            failed += 1
+            log.warning("feishu_sync: user lookup failed type=%s person=%s", type(e).__name__, pid)
+            continue
+        if not disabled:
+            with db.tx(conn):
+                conn.execute("UPDATE people SET status='active' WHERE id=?", (pid,))
+                audit.write(conn, ACTOR, "role_sync", pid, before={"status": "disabled"},
+                            after={"status": "active"}, now=now)
+            back.append(pid)
+    return back, failed
+
+
 def _sync_roles(conn, client, cfg, now) -> tuple[list, bool]:
     """返回 (改了角色的人, 是否失败/跳过)。"""
     if not (cfg.feishu_admin_group and cfg.feishu_viewer_group):
@@ -141,10 +164,12 @@ def sync_all(ctx) -> dict:
     if client is None:
         log.warning("feishu_sync: feishu not configured, skipped")
         return {"skipped": True}
+    reactivated, re_failed = _reactivate(ctx.conn, client, ctx.now)
     revoked, failed = _check_disabled(ctx.conn, client, ctx.now)
+    failed += re_failed
     changed, group_failed = _sync_roles(ctx.conn, client, ctx.app.cfg, ctx.now)
     if failed or group_failed:
         _alert(ctx.conn, ALERT_FEISHU_FAILED, "", now=ctx.now)
     else:
         _resolve(ctx.conn, ALERT_FEISHU_FAILED)
-    return {"revoked": revoked, "role_changed": changed, "lookup_failed": failed, "group_failed": group_failed}
+    return {"revoked": revoked, "reactivated": reactivated, "role_changed": changed, "lookup_failed": failed, "group_failed": group_failed}

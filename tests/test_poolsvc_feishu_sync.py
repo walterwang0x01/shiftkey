@@ -114,6 +114,36 @@ class DisabledPersonTest(SyncCase):
         self.assertEqual(self.person("pu")[1], "admin")
 
 
+class ReactivateTest(SyncCase):
+    def test_s5_person_disabled_then_back_in_feishu_is_reactivated_and_audited(self):
+        self.fs.disabled.add("ou_u")
+        self.run_job()
+        self.assertEqual(self.person("pu")[0], "disabled")
+        self.fs.disabled.clear()                       # 重新入职
+        self.run_job()
+        self.assertEqual(self.person("pu")[0], "active")
+        rows = self.conn.execute("SELECT before, after FROM audit WHERE action='role_sync' AND target='pu' "
+                                 "AND before LIKE '%disabled%'").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.device_revoked("d1pu"), 1)           # 旧设备不恢复，要重新 join
+
+    def test_s5_still_disabled_in_feishu_stays_disabled(self):
+        self.fs.disabled.add("ou_u")
+        self.run_job()
+        self.run_job()
+        self.assertEqual(self.person("pu")[0], "disabled")
+
+    def test_s5_lookup_error_keeps_disabled_and_alerts(self):
+        self.fs.disabled.add("ou_u")
+        self.run_job()
+        self.fs.disabled.clear()
+        self.fs.broken_users.add("ou_u")
+        self.run_job()
+        self.assertEqual(self.person("pu")[0], "disabled")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='feishu_sync_failed'"
+                                           ).fetchone()[0], 1)
+
+
 class FeishuErrorTest(SyncCase):
     def test_user_lookup_error_revokes_nobody(self):
         self.lend("pu", "acc1", "d1pu")
