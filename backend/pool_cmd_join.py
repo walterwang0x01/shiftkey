@@ -74,11 +74,13 @@ def _join(out):
         out(i18n.t("cli.failed", why=str(exc)))
         return 1
     data = start.data if isinstance(start.data, dict) else {}
-    if not start.ok or not isinstance(data.get("auth_url"), str) or not isinstance(data.get("poll_code"), str):
+    if not start.ok or not isinstance(data.get("auth_url"), str) or not isinstance(data.get("poll_code"), str) \
+            or not isinstance(data.get("confirm_code"), str):
         return _fail(out, start)
     interval = _int_in(data.get("interval"), MIN_INTERVAL, MAX_INTERVAL, DEFAULT_INTERVAL)
     expires = _int_in(data.get("expires_in"), 1, 3600, DEFAULT_EXPIRES)
-    out(i18n.t("pool.join_open_link", url=data["auth_url"], mins=max(1, expires // 60)))
+    out(i18n.t("pool.join_open_link", url=data["auth_url"], mins=max(1, expires // 60),
+               code=str(data.get("confirm_code") or "")))
     deadline = CLOCK() + expires
     while True:
         SLEEP(interval)

@@ -45,6 +45,7 @@ def _state_of(auth_url):
 class AuthCase(S.PoolCase):
     def setUp(self):
         super().setUp()
+        self.codes = {}
         self.cfg = config.load(overrides={
             "data_dir": self.tmp, "public_url": "https://pool.example.test", "feishu_app_id": "cli_test",
             "feishu_admin_group": "g-admin", "feishu_viewer_group": "g-viewer"})
@@ -82,12 +83,28 @@ class AuthCase(S.PoolCase):
     def start(self, name="mac-1", os_name="darwin"):
         st, js, _r, _ = self.call("POST", "/auth/device/start", {"device_name": name, "os": os_name})
         self.assertEqual(st, 200, js)
+        self.assertRegex(js["confirm_code"], r"^\d{6}$")
+        self.codes[_state_of(js["auth_url"])] = js["confirm_code"]
         return js["poll_code"], _state_of(js["auth_url"])
 
-    def callback(self, state, code="code-a", extra=""):
+    def callback(self, state, code="code-a", extra="", confirm=True):
+        """飞书回调。设备授权成功后默认顺手输入正确的确认码（confirm=False 时停在确认页）。"""
         q = "state=%s&code=%s%s" % (urllib.parse.quote(state), code, extra)
         st, _js, r, raw = self.call("GET", "/auth/feishu/callback?" + q)
+        if confirm and st == 200 and state in self.codes:
+            self.assertEqual(self.confirm(state)[0], 200)
         return st, r, raw.decode("utf-8")
+
+    def confirm(self, state, code=None):
+        code = self.codes[state] if code is None else code
+        data = urllib.parse.urlencode({"state": state, "code": code}).encode()
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("POST", "/auth/device/confirm", body=data,
+                  headers={"Content-Type": "application/x-www-form-urlencoded"})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, raw.decode("utf-8")
 
     def poll(self, poll_code):
         st, js, _r, _ = self.call("POST", "/auth/device/poll", {"poll_code": poll_code})
@@ -124,7 +141,7 @@ class DeviceFlowTest(AuthCase):
         self.assertEqual(self.poll(pc), (200, {"status": "pending"}))
         st, _r, page = self.callback(state)
         self.assertEqual(st, 200)
-        self.assertIn("可以回到设备", page)
+        self.assertIn("确认这是你自己的设备", page)
         st, js = self.poll(pc)
         self.assertEqual(st, 200)
         self.assertEqual(js["status"], "done")
@@ -190,6 +207,71 @@ class DeviceFlowTest(AuthCase):
         self.assertEqual(self.join("code-c")["person"]["role"], "member")
         self.feishu.admins.add("ou_b")                                  # 群变了，下次登录角色随之变
         self.assertEqual(self.join("code-b")["person"]["role"], "admin")
+
+
+class DeviceConfirmTest(AuthCase):
+    """M3：飞书同意后还要输入设备上显示的确认码，对上才批准。"""
+
+    def test_callback_alone_does_not_approve_and_page_shows_device(self):
+        pc, state = self.start("我的笔记本", "linux")
+        st, _r, page = self.callback(state, confirm=False)
+        self.assertEqual(st, 200)
+        self.assertIn("我的笔记本", page)
+        self.assertIn("linux", page)
+        self.assertIn('name="code"', page)
+        self.assertEqual(self.poll(pc), (200, {"status": "pending"}))       # 没确认前拿不到令牌
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0], 0)
+
+    def test_right_code_approves(self):
+        pc, state = self.start()
+        self.callback(state, confirm=False)
+        st, page = self.confirm(state)
+        self.assertEqual(st, 200)
+        self.assertIn("授权完成", page)
+        self.assertEqual(self.poll(pc)[1]["status"], "done")
+
+    def test_wrong_code_three_times_voids_the_request(self):
+        pc, state = self.start()
+        self.callback(state, confirm=False)
+        st, page = self.confirm(state, "000000" if self.codes[state] != "000000" else "111111")
+        self.assertEqual(st, 400)
+        self.assertIn("还能再试 2 次", page)
+        self.assertEqual(self.confirm(state, "abcdef")[0], 400)
+        st, page = self.confirm(state, "")
+        self.assertEqual(st, 403)
+        self.assertIn("已作废", page)
+        self.assertEqual(self.confirm(state)[0], 400)                        # 作废后正确码也不行
+        st, js = self.poll(pc)
+        self.assertEqual((st, js["code"]), (403, "access_denied"))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0], 0)
+
+    def test_wrong_then_right_still_approves(self):
+        pc, state = self.start()
+        self.callback(state, confirm=False)
+        self.confirm(state, "x")
+        self.assertEqual(self.confirm(state)[0], 200)
+        self.assertEqual(self.poll(pc)[1]["status"], "done")
+
+    def test_confirm_needs_the_feishu_step_first(self):
+        pc, state = self.start()
+        st, _page = self.confirm(state)                                      # 没经过飞书回调，不能直接确认
+        self.assertEqual(st, 400)
+        self.assertEqual(self.poll(pc), (200, {"status": "pending"}))
+
+    def test_confirm_rejects_unknown_state_and_expired_request(self):
+        self.assertEqual(self.confirm("nope", "123456")[0], 400)
+        pc, state = self.start()
+        self.callback(state, confirm=False)
+        self.clock.advance(601)
+        self.assertEqual(self.confirm(state)[0], 400)
+
+    def test_code_is_stored_only_as_hash(self):
+        pc, state = self.start()
+        self.assertNotIn(self.codes[state].encode(), self.db_bytes())
+
+    def test_web_login_needs_no_code(self):
+        st, _js, r, _ = self.call("GET", "/auth/web/login")
+        self.assertEqual(self.callback(_state_of(r.getheader("Location")))[0], 302)
 
 
 class CallbackStateTest(AuthCase):

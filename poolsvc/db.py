@@ -119,11 +119,13 @@ CREATE TABLE IF NOT EXISTS config (
 CREATE TABLE IF NOT EXISTS device_auth (   -- 设备授权申请（T05 用）
   device_code_hash TEXT PRIMARY KEY,        -- 轮询码只存哈希
   user_code TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',   -- pending / approved / used / denied
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending / confirming / approved / used / denied
   person_id TEXT,
   device_name TEXT NOT NULL DEFAULT '',
   device_os TEXT NOT NULL DEFAULT '',
   token_cipher BLOB,                        -- 批准后待取走的设备令牌（密文，取走即清空）
+  confirm_hash TEXT,                        -- 设备端显示的 6 位确认码的哈希（设备授权用）
+  confirm_tries INTEGER NOT NULL DEFAULT 0, -- 确认码已输错的次数
   created_at REAL NOT NULL,
   expires_at REAL NOT NULL
 );
@@ -149,6 +151,10 @@ def connect(path: str) -> sqlite3.Connection:
 def init_db(conn: sqlite3.Connection) -> None:
     """建全部表。可重复调用。"""
     conn.executescript(_SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(device_auth)")}
+    for col, ddl in (("confirm_hash", "TEXT"), ("confirm_tries", "INTEGER NOT NULL DEFAULT 0")):
+        if col not in have:         # 旧库补列
+            conn.execute("ALTER TABLE device_auth ADD COLUMN %s %s" % (col, ddl))
     conn.execute("PRAGMA user_version=%d" % SCHEMA_VERSION)
 
 

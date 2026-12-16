@@ -1,7 +1,7 @@
 """号池 join 文案（英文）：归 T16，键都以 pool. 开头。"""
 EN = {
     "pool.join_usage": "Usage: pool join (no arguments)",
-    "pool.join_open_link": "Open this Feishu link in a browser and approve it (valid for {mins} min):\n{url}\nWaiting for approval; press Ctrl+C to cancel...",
+    "pool.join_open_link": "Open this Feishu link in a browser and approve it (valid for {mins} min):\n{url}\nAfter approving, the page asks for a confirmation code. Enter: {code}\nWaiting for approval; press Ctrl+C to cancel...",
     "pool.join_ok": "Joined the pool as: {name}",
     "pool.join_timeout": "Timed out; the authorization expired. Run pool join again",
     "pool.join_denied": "You denied the request on Feishu; not joined",

@@ -233,7 +233,7 @@ def health(**kw):
 
 
 def device_start(device_name, os_name, **kw):
-    """3.2 POST /auth/device/start（不带令牌）。成功 data：auth_url、poll_code、expires_in、interval。"""
+    """3.2 POST /auth/device/start（不带令牌）。成功 data：auth_url、poll_code、confirm_code、expires_in、interval。"""
     return request("POST", "/auth/device/start", {"device_name": device_name, "os": os_name}, auth=False, **kw)
 
 

@@ -18,7 +18,7 @@ import settings
 DEV_TOKEN = "dtok_Zk3Qx9aB7mN2pLw8"
 START = ("POST", "/auth/device/start")
 POLL = ("POST", "/auth/device/poll")
-START_OK = (200, {"auth_url": "https://open.feishu.example/auth?x=1", "poll_code": "pc_1",
+START_OK = (200, {"auth_url": "https://open.feishu.example/auth?x=1", "poll_code": "pc_1", "confirm_code": "482913",
                   "expires_in": 600, "interval": 5}, {})
 DONE = (200, {"status": "done", "device_token": DEV_TOKEN, "device_id": "d1",
               "person": {"person_id": "p1", "name": "张三", "role": "member"}}, {})
@@ -88,11 +88,17 @@ class JoinFlowTests(JoinCase):
         wb.assert_not_called()
         self.assertIn("https://open.feishu.example/auth?x=1", self.text())
         self.assertIn("张三", self.text())
+        self.assertIn("482913", self.text())                 # M3：确认码打印在设备上
         self.assertEqual(self.sleeps, [5, 5, 5])
         self.assertEqual(pool_client.load_token(), DEV_TOKEN)
         self.assertEqual(os.stat(pool_client.token_path()).st_mode & 0o777, 0o600)
         self.assertNotIn(DEV_TOKEN, self.text())
         self.assertIn("poll_code", json.loads(self.pool.requests[1]["body"]))
+
+    def test_m3_missing_confirm_code_is_a_failure(self):
+        self.pool.responses[START] = (200, {k: v for k, v in START_OK[1].items() if k != "confirm_code"}, {})
+        self.assertEqual(self.join(), 1)
+        self.assertFalse(os.path.exists(pool_client.token_path()))
 
     def test_token_only_in_token_file(self):
         self.pool.responses[START] = START_OK

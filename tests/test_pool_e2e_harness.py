@@ -273,6 +273,11 @@ class Device:
             status = self.env.http("GET", "/auth/feishu/callback?state=%s&code=%s"
                                    % (urllib.parse.quote(state), code))[0]
             assert status == 200, status
+            shown = re.search(r"\b(\d{6})\b", "\n".join(out)).group(1)       # 设备上显示的确认码，本人在确认页输入
+            form = urllib.parse.urlencode({"state": state, "code": shown})
+            status = self.env.http("POST", "/auth/device/confirm", body=form,
+                                   headers={"Content-Type": "application/x-www-form-urlencoded"})[0]
+            assert status == 200, status
             clicked.append(1)
 
         with self.active(), mock.patch.object(pool_cmd_join, "SLEEP", sleep), \
@@ -363,7 +368,7 @@ class E2ECase(unittest.TestCase):
             h["Authorization"] = "Bearer " + token
         if cookie:
             h["Cookie"] = "pool_session=" + cookie
-        data = None if body is None else json.dumps(body).encode("utf-8")
+        data = None if body is None else (body.encode("utf-8") if isinstance(body, str) else json.dumps(body).encode("utf-8"))
         try:
             c.request(method, path, body=data, headers=h)
             r = c.getresponse()

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hmac
 import html
 import secrets
 import urllib.parse
@@ -17,6 +18,7 @@ from .auth import ApiError
 from .feishu_client import FeishuClient, FeishuError
 from .http_app import Response, html_response, redirect, rfc3339, cookie_header
 
+CONFIRM_MAX_TRIES = 3     # 设备短码最多输错几次，用完这次申请作废
 POLL_TTL_SECS = 600
 POLL_INTERVAL_SECS = 5
 RENEW_INTERVAL_SECS = 600
@@ -30,6 +32,7 @@ def register(app):
     app.route("POST", "/auth/device/start", device_start, auth.PUBLIC)
     app.route("POST", "/auth/device/poll", device_poll, auth.PUBLIC)
     app.route("GET", CALLBACK_PATH, feishu_callback, auth.PUBLIC)
+    app.route("POST", "/auth/device/confirm", device_confirm, auth.PUBLIC, max_body=1024)
     app.route("GET", "/auth/web/login", web_login, auth.PUBLIC)
     app.route("POST", "/auth/web/logout", web_logout, auth.WEB)
     app.route("GET", "/api/v1/me", me, auth.DEVICE)
@@ -60,13 +63,15 @@ def _auth_url(req, state: str) -> str:
     return AUTHORIZE_URL + "?" + q
 
 
-def _new_request(conn, *, name: str, os_name: str, now: float) -> tuple[str, str]:
-    """建一条授权申请，返回 (轮询码, state)。同时顺手清掉过期行。"""
+def _new_request(conn, *, name: str, os_name: str, now: float, confirm_code: str | None = None) -> tuple[str, str]:
+    """建一条授权申请，返回 (轮询码, state)。同时顺手清掉过期行。
+    confirm_code 是设备授权的 6 位短码，库里只存哈希；网页登录不用。"""
     conn.execute("DELETE FROM device_auth WHERE expires_at < ?", (now - 3600,))
     poll_code, state = crypto.new_token(), crypto.new_token()
     conn.execute("INSERT INTO device_auth(device_code_hash, user_code, status, device_name, device_os, "
-                 "created_at, expires_at) VALUES(?,?,?,?,?,?,?)",
-                 (crypto.hash_token(poll_code), state, "pending", name, os_name, now, now + POLL_TTL_SECS))
+                 "created_at, expires_at, confirm_hash) VALUES(?,?,?,?,?,?,?,?)",
+                 (crypto.hash_token(poll_code), state, "pending", name, os_name, now, now + POLL_TTL_SECS,
+                  crypto.hash_token(confirm_code) if confirm_code else None))
     return poll_code, state
 
 
@@ -84,8 +89,9 @@ def device_start(req):
     name, os_name = body.get("device_name"), body.get("os")
     if not isinstance(name, str) or not (1 <= len(name) <= 64) or os_name not in OS_NAMES:
         raise ApiError(400, "invalid_request", "device_name 要 1 到 64 个字，os 是 darwin、linux 或 windows")
-    poll_code, state = _new_request(req.conn, name=name, os_name=os_name, now=req.now)
-    return {"auth_url": _auth_url(req, state), "poll_code": poll_code,
+    confirm_code = "%06d" % secrets.randbelow(10 ** 6)
+    poll_code, state = _new_request(req.conn, name=name, os_name=os_name, now=req.now, confirm_code=confirm_code)
+    return {"auth_url": _auth_url(req, state), "poll_code": poll_code, "confirm_code": confirm_code,
             "expires_in": POLL_TTL_SECS, "interval": POLL_INTERVAL_SECS}
 
 
@@ -104,7 +110,7 @@ def device_poll(req):
     if row is None or row[4] <= now or row[0] == "used":
         raise _gone()
     status, person_id, dev_name, dev_os = row[0], row[1], row[2], row[3]
-    if status == "pending":
+    if status in ("pending", "confirming"):       # confirming：本人已在飞书同意，还没输入设备短码
         return {"status": "pending"}
     if status == "denied":
         conn.execute("UPDATE device_auth SET status='used' WHERE device_code_hash=?", (h,))
@@ -179,9 +185,10 @@ def feishu_callback(req):
         with db.tx(conn):
             person_id = _upsert_person(req, conn, identity, role)
             # state 只能用一次，并且这一行只绑给这个人：别的申请行不受影响
+            # 设备授权这里只到「待本人确认短码」，不直接批准
             claimed = conn.execute("UPDATE device_auth SET status=?, person_id=? "
                                    "WHERE device_code_hash=? AND status='pending'",
-                                   ("used" if is_web else "approved", person_id, key)).rowcount
+                                   ("used" if is_web else "confirming", person_id, key)).rowcount
             if claimed != 1:
                 raise ApiError(400, "invalid_state", "登录链接已用过")
             token = auth.create_web_session(conn, person_id, now=now, ttl=req.app.cfg.web_session_secs) \
@@ -196,7 +203,54 @@ def feishu_callback(req):
         raise
     if is_web:
         return redirect("/", headers={"Set-Cookie": cookie_header(token, req.app.cfg.web_session_secs)})
-    return _page(200, "授权完成", "可以回到设备了。")
+    return _confirm_page(conn, state)
+
+
+def _confirm_page(conn, state: str, status: int = 200, note: str = "") -> Response:
+    """确认页：写出设备名和系统，要求输入设备上显示的 6 位短码。"""
+    row = conn.execute("SELECT device_name, device_os FROM device_auth WHERE user_code=?", (state,)).fetchone()
+    name, os_name = (row[0], row[1]) if row else ("", "")
+    tail = "<p>%s</p>" % html.escape(note) if note else ""
+    body = ("<!doctype html><meta charset=\"utf-8\"><title>确认设备</title><h1>确认这是你自己的设备</h1>"
+            "<p>设备名：%s</p><p>系统：%s</p><p>请输入这台设备上显示的 6 位确认码。不是你自己发起的请求，请直接关闭本页。</p>%s"
+            "<form method=\"post\" action=\"/auth/device/confirm\">"
+            "<input type=\"hidden\" name=\"state\" value=\"%s\">"
+            "<input name=\"code\" inputmode=\"numeric\" pattern=\"[0-9]{6}\" maxlength=\"6\" required autocomplete=\"off\">"
+            "<button type=\"submit\">确认</button></form>"
+            % (html.escape(name), html.escape(os_name), tail, html.escape(state)))
+    return html_response(body, status)
+
+
+def device_confirm(req):
+    """本人在确认页输入设备短码。对上才批准；错满 3 次这次申请作废。"""
+    try:
+        form = urllib.parse.parse_qs(req.body.decode("utf-8"), keep_blank_values=True)
+    except UnicodeDecodeError:
+        form = {}
+    state, code = (form.get("state") or [""])[0], (form.get("code") or [""])[0]
+    conn, now = req.conn, req.now
+    bad = _page(400, "确认失败", "确认链接无效或已过期，请回到设备重新申请。", "invalid_state")
+    if not state:
+        return bad
+    with db.tx(conn):
+        row = conn.execute("SELECT device_code_hash, confirm_hash, confirm_tries, expires_at FROM device_auth "
+                           "WHERE user_code=? AND status='confirming' AND device_os<>?", (state, WEB)).fetchone()
+        if row is None or row[3] <= now or not row[1]:
+            return bad
+        key, want, tries = row[0], row[1], row[2]
+        if hmac.compare_digest(crypto.hash_token(code), want):
+            conn.execute("UPDATE device_auth SET status='approved' WHERE device_code_hash=?", (key,))
+            ok = True
+        else:
+            tries += 1
+            conn.execute("UPDATE device_auth SET confirm_tries=?, status=? WHERE device_code_hash=?",
+                         (tries, "denied" if tries >= CONFIRM_MAX_TRIES else "confirming", key))
+            ok = False
+    if ok:
+        return _page(200, "授权完成", "可以回到设备了。")
+    if tries >= CONFIRM_MAX_TRIES:
+        return _page(403, "已作废", "确认码错误次数过多，这次申请已作废，请回到设备重新申请。", "access_denied")
+    return _confirm_page(conn, state, 400, "确认码不对，还能再试 %d 次。" % (CONFIRM_MAX_TRIES - tries))
 
 
 # ---------- 网页登录、退出 ----------
