@@ -15,10 +15,11 @@ from datetime import datetime, timezone
 
 from . import audit, auth, config, db, scheduler
 from .auth import ApiError
-from .http_app import rfc3339
+from .http_app import log, rfc3339
 
 SWITCH_REASONS = ("quota_line", "login_failed", "manual")
 DEFAULT_RENEW_INTERVAL_SECS = 600
+FUTURE_READ_SLACK_SECS = 60   # read_at 晚于服务器现在超过这么多秒，改用服务器现在
 ALERT_DEDUP_SECS = 3600     # 同类告警在这段时间内只记一条（没处理的前提下）
 
 
@@ -148,12 +149,20 @@ def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
     reset = quota.get("reset_at")
     if reset is not None and not isinstance(reset, str):
         raise ApiError(400, "invalid_request", "quota.reset_at 必须是字符串")
-    row = conn.execute("SELECT used, read_at FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if read_at > now + FUTURE_READ_SLACK_SECS:      # 设备时钟快或有人填未来时间：改用服务器现在，不让读数被钉住
+        read_at = now
+    row = conn.execute("SELECT used, read_at, reset_day FROM accounts WHERE id=?", (account_id,)).fetchone()
     if row is None:
         return
-    prev_used, prev_read = row
+    prev_used, prev_read, prev_reset = row
     if prev_read is not None and read_at < prev_read:
         return
+    if used < (prev_used or 0):
+        # 已用变小只在重置日已过、或读数里的重置日变了时才可信，否则忽略（不报错，不影响续租）
+        rt = scheduler._reset_ts(prev_reset)
+        if not ((rt is not None and rt <= now) or (reset is not None and reset != prev_reset)):
+            log.warning("ignored lower reading account=%s", account_id)
+            return
     db.update_account_usage(conn, account_id, used=used, quota_limit=limit, overage=overage,
                             reset_day=reset, read_at=read_at)
     db.add_used_delta(conn, account_id, prev_used or 0, used, now)

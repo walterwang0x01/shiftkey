@@ -384,6 +384,49 @@ class RenewTest(LeaseCase):
         st, js = self.renew("p1-d1", lid, None)
         self.assertEqual(js["lease"]["expires_at"], http_app.rfc3339(self.clock.now() + 600))
 
+    def used_of(self):
+        return self.conn.execute("SELECT used FROM accounts WHERE id='a1'").fetchone()[0]
+
+    def test_m2_future_read_at_is_replaced_by_server_now(self):
+        lid = self.lease_of("p1")
+        future = http_app.rfc3339(self.clock.now() + 10 * 365 * 86400)
+        self.renew("p1-d1", lid, self.quota(100, read_at=future))
+        read_at = self.conn.execute("SELECT read_at FROM accounts WHERE id='a1'").fetchone()[0]
+        self.assertEqual(read_at, self.clock.now())
+        self.clock.advance(60)
+        self.renew("p1-d1", lid, self.quota(900))          # 之后的真实读数没有被钉住
+        self.assertEqual(self.used_of(), 900.0)
+
+    def test_m2_small_clock_skew_within_60s_is_kept(self):
+        lid = self.lease_of("p1")
+        near = http_app.rfc3339(self.clock.now() + 30)
+        self.renew("p1-d1", lid, self.quota(100, read_at=near))
+        read_at = self.conn.execute("SELECT read_at FROM accounts WHERE id='a1'").fetchone()[0]
+        self.assertEqual(read_at, self.clock.now() + 30)
+
+    def test_m2_lower_used_without_reset_is_ignored(self):
+        lid = self.lease_of("p1")
+        self.renew("p1-d1", lid, self.quota(9990))
+        self.clock.advance(10)
+        st, _ = self.renew("p1-d1", lid, self.quota(0))
+        self.assertEqual(st, 200)                            # 不报错
+        self.assertEqual(self.used_of(), 9990.0)
+
+    def test_m2_lower_used_accepted_when_reset_day_passed(self):
+        lid = self.lease_of("p1")
+        past = http_app.rfc3339(self.clock.now() - 2 * 86400)[:10]
+        self.renew("p1-d1", lid, self.quota(3000, reset_at=past))
+        self.clock.advance(10)
+        self.renew("p1-d1", lid, self.quota(50, reset_at=past))      # 重置日没变，但已过
+        self.assertEqual(self.used_of(), 50.0)
+
+    def test_m2_lower_used_accepted_when_reset_day_changed(self):
+        lid = self.lease_of("p1")
+        self.renew("p1-d1", lid, self.quota(3000, reset_at="2999-01-01"))
+        self.clock.advance(10)
+        self.renew("p1-d1", lid, self.quota(50, reset_at="2999-02-01"))
+        self.assertEqual(self.used_of(), 50.0)
+
 
 class SwitchTest(LeaseCase):
     def setUp(self):
