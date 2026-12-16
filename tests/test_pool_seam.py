@@ -59,12 +59,22 @@ class WatchHookTests(test_cli_watch.WatchCase):
         self.assertEqual(lines, ["tick"])
         self.assertFalse(off)
 
-    def test_real_empty_shell_tick_is_harmless(self):
+    def test_real_tick_without_pool_url_says_not_ready_and_changes_nothing(self):
         self.auto()
         settings.save({"pool_sync": True}, self.root)
-        off, lines = self.tick()
-        self.assertEqual(lines, [])
-        self.assertIn("pool_agent", sys.modules)
+        allow = types.SimpleNamespace(check_single_account=lambda store: (True, ""))
+        with mock.patch.dict(sys.modules, {"pool_guard": allow}):
+            off, lines = self.tick()
+            self.assertIn("pool_agent", sys.modules)
+        self.assertIn("号池地址", "\n".join(lines))
+
+    def test_real_tick_with_refusing_guard_prints_reason_and_stops(self):
+        self.auto()
+        settings.save({"pool_sync": True}, self.root)
+        deny = types.SimpleNamespace(check_single_account=lambda store: (False, "本机有多个账号"))
+        with mock.patch.dict(sys.modules, {"pool_guard": deny}):
+            off, lines = self.tick()
+        self.assertIn("本机有多个账号", "\n".join(lines))
 
 
 class PoolCliTests(test_cli.CliCase):
@@ -82,11 +92,18 @@ class PoolCliTests(test_cli.CliCase):
             self.assertEqual(code, 2, lines)
             self.assertIn("pool join", "\n".join(lines))
 
-    def test_known_subcommands_reach_their_shells(self):
-        for sub in ("join", "push", "import", "list", "devices", "log", "revoke"):
+    def test_known_subcommands_reach_real_code(self):
+        # 没设号池地址时：要连服务的子命令一律报「还没设号池地址」；缺参数的子命令报用法（2）
+        need_url = ("join", "push", "list", "devices", "log")
+        need_arg = ("import", "revoke")
+        for sub in need_url:
             code, lines = self.run_cli("pool", sub)
             self.assertEqual(code, 1, (sub, lines))
-            self.assertIn("还没实现", lines[-1])
+            self.assertIn("号池地址", lines[-1], sub)
+        for sub in need_arg:
+            code, lines = self.run_cli("pool", sub)
+            self.assertEqual(code, 2, (sub, lines))
+            self.assertIn("pool import", lines[-1], sub)
 
     def test_ordinary_commands_do_not_import_pool_modules(self):
         for argv in (("settings",), ("set", "threshold", "80"), ("boom",)):

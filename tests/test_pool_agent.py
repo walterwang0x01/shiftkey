@@ -176,7 +176,9 @@ class BorrowTests(AgentCase):
         name = pool_agent._local_name(self.store, {"borrowed": []}, "a", "acct_aaaaaa111111")
         self.add(name, "TOKEN-OWN", EMAIL_MINE)
         self.pool.responses[ACQUIRE] = self.grant("srcA")
-        self.tick()
+        # 本机有两个自己的号，真守卫会拒；这条只验同名不覆盖，守卫行为在 test_pool_guard 里验
+        with mock.patch.object(pool_guard, "check_single_account", return_value=(True, "")):
+            self.tick()
         st = pool_agent.load_state()
         self.assertNotIn(name, st["borrowed"])
         self.assertIn(name, self.names())
