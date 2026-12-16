@@ -18,6 +18,8 @@ from .auth import ApiError
 from .feishu_client import FeishuClient, FeishuError
 from .http_app import Response, html_response, redirect, rfc3339, cookie_header
 
+CONFIRM_COOKIE = "pool_confirm"      # 飞书回调发给本人浏览器，确认时必须带
+CONFIRM_PATH = "/auth/device/confirm"
 CONFIRM_MAX_TRIES = 3     # 设备短码最多输错几次，用完这次申请作废
 POLL_TTL_SECS = 600
 POLL_INTERVAL_SECS = 5
@@ -190,9 +192,11 @@ def feishu_callback(req):
             person_id = _upsert_person(req, conn, identity, role)
             # state 只能用一次，并且这一行只绑给这个人：别的申请行不受影响
             # 设备授权这里只到「待本人确认短码」，不直接批准
-            claimed = conn.execute("UPDATE device_auth SET status=?, person_id=? "
+            confirm_cookie = None if is_web else crypto.new_token()
+            claimed = conn.execute("UPDATE device_auth SET status=?, person_id=?, confirm_cookie_hash=? "
                                    "WHERE device_code_hash=? AND status='pending'",
-                                   ("used" if is_web else "confirming", person_id, key)).rowcount
+                                   ("used" if is_web else "confirming", person_id,
+                                    crypto.hash_token(confirm_cookie) if confirm_cookie else None, key)).rowcount
             if claimed != 1:
                 raise ApiError(400, "invalid_state", "登录链接已用过")
             token = auth.create_web_session(conn, person_id, now=now, ttl=req.app.cfg.web_session_secs) \
@@ -207,7 +211,11 @@ def feishu_callback(req):
         raise
     if is_web:
         return redirect("/", headers={"Set-Cookie": cookie_header(token, req.app.cfg.web_session_secs)})
-    return _confirm_page(conn, state)
+    page = _confirm_page(conn, state)
+    # 只有走完飞书登录的这个浏览器拿得到这个 Cookie；发起人没有它，提交确认码也不通过
+    page.headers["Set-Cookie"] = "%s=%s; Path=%s; Max-Age=%d; Secure; HttpOnly; SameSite=Strict" % (
+        CONFIRM_COOKIE, confirm_cookie, CONFIRM_PATH, max(1, int(row[2] - now)))
+    return page
 
 
 def _confirm_page(conn, state: str, status: int = 200, note: str = "") -> Response:
@@ -237,12 +245,15 @@ def device_confirm(req):
     if not state:
         return bad
     with db.tx(conn):
-        row = conn.execute("SELECT device_code_hash, confirm_hash, confirm_tries, expires_at FROM device_auth "
-                           "WHERE user_code=? AND status='confirming' AND device_os<>?", (state, WEB)).fetchone()
-        if row is None or row[3] <= now or not row[1]:
+        row = conn.execute("SELECT device_code_hash, confirm_hash, confirm_tries, expires_at, confirm_cookie_hash "
+                           "FROM device_auth WHERE user_code=? AND status='confirming' AND device_os<>?",
+                           (state, WEB)).fetchone()
+        if row is None or row[3] <= now or not row[1] or not row[4]:
             return bad
         key, want, tries = row[0], row[1], row[2]
-        if hmac.compare_digest(crypto.hash_token(code), want):
+        cookie_ok = hmac.compare_digest(crypto.hash_token(req.cookies.get(CONFIRM_COOKIE, "")), row[4])
+        code_ok = hmac.compare_digest(crypto.hash_token(code), want)
+        if cookie_ok and code_ok:
             conn.execute("UPDATE device_auth SET status='approved' WHERE device_code_hash=?", (key,))
             ok = True
         else:

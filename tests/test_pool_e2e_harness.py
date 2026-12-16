@@ -270,13 +270,15 @@ class Device:
                 return
             url = re.search(r"https://\S+", "\n".join(out)).group(0)
             state = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["state"][0]
-            status = self.env.http("GET", "/auth/feishu/callback?state=%s&code=%s"
-                                   % (urllib.parse.quote(state), code))[0]
+            status, _js, hdrs, _raw = self.env.http("GET", "/auth/feishu/callback?state=%s&code=%s"
+                                                    % (urllib.parse.quote(state), code))
             assert status == 200, status
+            browser_cookie = re.search(r"pool_confirm=([^;]+)", hdrs["set-cookie"]).group(1)   # 本人浏览器收到的
             shown = re.search(r"\b(\d{6})\b", "\n".join(out)).group(1)       # 设备上显示的确认码，本人在确认页输入
             form = urllib.parse.urlencode({"state": state, "code": shown})
             status = self.env.http("POST", "/auth/device/confirm", body=form,
-                                   headers={"Content-Type": "application/x-www-form-urlencoded"})[0]
+                                   headers={"Content-Type": "application/x-www-form-urlencoded",
+                                            "Cookie": "pool_confirm=" + browser_cookie})[0]
             assert status == 200, status
             clicked.append(1)
 

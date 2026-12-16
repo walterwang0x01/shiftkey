@@ -441,12 +441,41 @@ class RenewTest(LeaseCase):
         self.renew("p1-d1", lid, self.quota(50, reset_at=past))      # 重置日没变，但已过
         self.assertEqual(self.used_of(), 50.0)
 
-    def test_m2_lower_used_accepted_when_reset_day_changed(self):
+    def reset_day_of(self):
+        return self.conn.execute("SELECT reset_day FROM accounts WHERE id='a1'").fetchone()[0]
+
+    def test_t37_lower_used_ignored_when_reset_day_is_any_different_future_day(self):
         lid = self.lease_of("p1")
-        self.renew("p1-d1", lid, self.quota(3000, reset_at="2999-01-01"))
+        self.renew("p1-d1", lid, self.quota(9990, reset_at="2999-01-01"))
+        for later in ("2999-01-02", "2999-02-01", "2998-12-31"):
+            self.clock.advance(10)
+            st, _ = self.renew("p1-d1", lid, self.quota(0, reset_at=later))
+            self.assertEqual(st, 200)
+            self.assertEqual(self.used_of(), 9990.0, later)
+            self.assertEqual(self.reset_day_of(), "2999-01-01")
+
+    def test_t37_lower_used_accepted_after_stored_reset_day_passed_with_new_reset_day(self):
+        lid = self.lease_of("p1")
+        past = http_app.rfc3339(self.clock.now() - 2 * 86400)[:10]
+        self.renew("p1-d1", lid, self.quota(3000, reset_at=past))
         self.clock.advance(10)
-        self.renew("p1-d1", lid, self.quota(50, reset_at="2999-02-01"))
-        self.assertEqual(self.used_of(), 50.0)
+        self.renew("p1-d1", lid, self.quota(40, reset_at="2999-01-01"))
+        self.assertEqual((self.used_of(), self.reset_day_of()), (40.0, "2999-01-01"))
+
+    def test_t37_first_reading_and_reset_day_from_none_are_accepted(self):
+        lid = self.lease_of("p1")
+        self.renew("p1-d1", lid, self.quota(100))
+        self.assertEqual((self.used_of(), self.reset_day_of()), (100.0, None))
+        self.clock.advance(10)
+        self.renew("p1-d1", lid, self.quota(200, reset_at="2999-01-01"))
+        self.assertEqual((self.used_of(), self.reset_day_of()), (200.0, "2999-01-01"))
+
+    def test_t37_report_without_reset_at_keeps_stored_reset_day(self):
+        lid = self.lease_of("p1")
+        self.renew("p1-d1", lid, self.quota(100, reset_at="2999-01-01"))
+        self.clock.advance(10)
+        self.renew("p1-d1", lid, self.quota(300))
+        self.assertEqual((self.used_of(), self.reset_day_of()), (300.0, "2999-01-01"))
 
 
 class SwitchTest(LeaseCase):

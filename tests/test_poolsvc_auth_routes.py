@@ -46,6 +46,7 @@ class AuthCase(S.PoolCase):
     def setUp(self):
         super().setUp()
         self.codes = {}
+        self.browser = {}
         self.cfg = config.load(overrides={
             "data_dir": self.tmp, "public_url": "https://pool.example.test", "feishu_app_id": "cli_test",
             "feishu_admin_group": "g-admin", "feishu_viewer_group": "g-viewer"})
@@ -91,16 +92,25 @@ class AuthCase(S.PoolCase):
         """飞书回调。设备授权成功后默认顺手输入正确的确认码（confirm=False 时停在确认页）。"""
         q = "state=%s&code=%s%s" % (urllib.parse.quote(state), code, extra)
         st, _js, r, raw = self.call("GET", "/auth/feishu/callback?" + q)
+        sc = r.getheader("Set-Cookie")
+        if st == 200 and sc and sc.startswith("pool_confirm="):    # 本人浏览器收到的确认 Cookie
+            self.browser[state] = sc.split(";")[0].split("=", 1)[1]
         if confirm and st == 200 and state in self.codes:
             self.assertEqual(self.confirm(state)[0], 200)
         return st, r, raw.decode("utf-8")
 
-    def confirm(self, state, code=None):
+    NO_COOKIE = object()
+
+    def confirm(self, state, code=None, cookie=None):
+        """本人浏览器提交确认码。cookie 默认用这条申请回调时发的；NO_COOKIE 表示不带（发起人直接提交）。"""
         code = self.codes[state] if code is None else code
+        cookie = self.browser.get(state) if cookie is None else cookie
         data = urllib.parse.urlencode({"state": state, "code": code}).encode()
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        c.request("POST", "/auth/device/confirm", body=data,
-                  headers={"Content-Type": "application/x-www-form-urlencoded"})
+        h = {"Content-Type": "application/x-www-form-urlencoded"}
+        if cookie and cookie is not self.NO_COOKIE:
+            h["Cookie"] = "pool_confirm=" + cookie
+        c.request("POST", "/auth/device/confirm", body=data, headers=h)
         r = c.getresponse()
         raw = r.read()
         c.close()
@@ -264,6 +274,58 @@ class DeviceConfirmTest(AuthCase):
         self.callback(state, confirm=False)
         self.clock.advance(601)
         self.assertEqual(self.confirm(state)[0], 400)
+
+    def test_t37_callback_sets_strict_httponly_cookie_bound_to_expiry(self):
+        pc, state = self.start()
+        _st, r, _page = self.callback(state, confirm=False)
+        sc = r.getheader("Set-Cookie")
+        self.assertRegex(sc, r"^pool_confirm=[^;]+; Path=/auth/device/confirm; Max-Age=600; Secure; HttpOnly; SameSite=Strict$")
+        value = self.browser[state]
+        self.assertEqual(self.conn.execute("SELECT confirm_cookie_hash FROM device_auth WHERE user_code=?",
+                                           (state,)).fetchone()[0], crypto.hash_token(value))
+        self.assertNotIn(value.encode(), self.db_bytes())               # 库里只存哈希
+
+    def test_t37_initiator_without_cookie_is_rejected(self):
+        """T36 M3 复现：发起人拿自己的 state 和确认码直接提交，不经受害者浏览器。"""
+        pc, state = self.start()
+        self.callback(state, confirm=False)                              # 受害者只在飞书里同意
+        st, _page = self.confirm(state, cookie=self.NO_COOKIE)
+        self.assertEqual(st, 400)                                        # 对的码也不行
+        self.assertEqual(self.poll(pc), (200, {"status": "pending"}))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0], 0)
+
+    def test_t37_victim_browser_with_cookie_and_right_code_passes(self):
+        pc, state = self.start()
+        self.callback(state, confirm=False)
+        self.assertEqual(self.confirm(state)[0], 200)
+        self.assertEqual(self.poll(pc)[1]["status"], "done")
+
+    def test_t37_cookie_of_another_request_is_rejected(self):
+        pc_a, state_a = self.start("mac-a")
+        pc_b, state_b = self.start("mac-b")
+        self.callback(state_a, confirm=False)
+        self.callback(state_b, "code-b", confirm=False)
+        st, _page = self.confirm(state_a, cookie=self.browser[state_b])
+        self.assertEqual(st, 400)
+        self.assertEqual(self.poll(pc_a), (200, {"status": "pending"}))
+        self.assertEqual(self.confirm(state_a)[0], 200)                  # 自己的 Cookie 仍可
+
+    def test_t37_missing_or_wrong_cookie_counts_as_a_try_and_three_void(self):
+        pc, state = self.start()
+        self.callback(state, confirm=False)
+        self.assertEqual(self.confirm(state, cookie=self.NO_COOKIE)[0], 400)
+        self.assertEqual(self.confirm(state, cookie="forged")[0], 400)
+        st, page = self.confirm(state, cookie=self.NO_COOKIE)
+        self.assertEqual(st, 403)
+        self.assertIn("已作废", page)
+        self.assertEqual(self.confirm(state)[0], 400)                    # 作废后真 Cookie 加对的码也不行
+        st, js = self.poll(pc)
+        self.assertEqual((st, js["code"]), (403, "access_denied"))
+
+    def test_t37_web_login_sets_no_confirm_cookie(self):
+        st, _js, r, _ = self.call("GET", "/auth/web/login")
+        _st, r2, _page = self.callback(_state_of(r.getheader("Location")))
+        self.assertNotIn("pool_confirm", r2.getheader("Set-Cookie") or "")
 
     def test_code_is_stored_only_as_hash(self):
         pc, state = self.start()
