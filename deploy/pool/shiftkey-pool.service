@@ -1,0 +1,23 @@
+# ShiftKey 池服务（systemd 单进程）。安装位置：/etc/systemd/system/shiftkey-pool.service
+# 数据目录、密钥文件、证书等路径都在 /etc/shiftkey-pool/pool.env 里用 POOL_* 变量设置，
+# 这个文件不写死它们。代码目录默认 /opt/shiftkey，改了要同步改下面两行。
+[Unit]
+Description=ShiftKey account pool service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=shiftkey-pool
+Group=shiftkey-pool
+WorkingDirectory=/opt/shiftkey
+EnvironmentFile=/etc/shiftkey-pool/pool.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m poolsvc.main serve --data-dir ${POOL_DATA_DIR}
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
