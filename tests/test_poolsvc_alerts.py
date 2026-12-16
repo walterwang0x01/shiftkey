@@ -1,6 +1,7 @@
 """T11 五类告警：各触发一次、同日不重发、恢复、发送失败补发、地址不外露。"""
 import io
 import logging
+import time
 import unittest
 
 import _support  # noqa: F401  整进程防护
@@ -87,6 +88,26 @@ class FiveAlertsTest(AlertCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn("停借", self.sent[0])
         self.assertEqual(self.rows(), [(alerts.ACCOUNT_STOP, "ok0", 1, 0)])
+
+    def test_s6_reset_day_passed_is_not_stopped_and_counts_as_borrowable(self):
+        now = self.clock.now()
+        past = time.strftime("%Y-%m-%d", time.gmtime(now - 2 * DAY))
+        for aid in ("ok0", "ok1", "ok2"):               # 原始读数在线上，但重置日已过：调度当 0 用
+            db.update_account_usage(self.conn, aid, used=10000, quota_limit=10000, overage=0,
+                                    reset_day=past, read_at=now - 5 * DAY)
+        self.run_alerts()
+        self.assertEqual(self.rows(), [])                # 既没有停借告警，也没有池快空（可借 4 个）
+
+    def test_s6_grace_period_still_holds_slots_for_pool_low(self):
+        now = self.clock.now()
+        for i in range(3):
+            db.add_person(self.conn, "m%d" % i, "成员", now=now)
+        for aid in ("ok0", "ok1", "ok2"):
+            for i in range(3):
+                self.assertIsNotNone(db.claim_lease(self.conn, aid, "m%d" % i, now=now, ttl=60))
+        self.clock.advance(100)                          # 到期但在宽限期内：名额仍满，可借只剩 1 个
+        self.run_alerts()
+        self.assertEqual(self.rows(alerts.POOL_LOW), [(alerts.POOL_LOW, "pool", 1, 0)])
 
     def test_just_below_stop_line_no_alert(self):
         db.update_account_usage(self.conn, "ok0", used=9999, quota_limit=10000, overage=0,

@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import unittest
 
 import _support  # noqa: F401  整进程防护
@@ -112,6 +113,18 @@ class OverviewTest(WebBase):
         config.set_value(self.conn, "pool_stop_at", 500)
         d = self.get_json("/api/v1/web/overview")
         self.assertEqual((d["available_accounts"], d["stopped_accounts"]), (0, 1))
+
+    def test_s6_reset_day_passed_and_grace_follow_the_scheduler(self):
+        now = self.clock.now()
+        past = time.strftime("%Y-%m-%d", time.gmtime(now - 2 * 86400))
+        self.add_account("a1", used=10000, reset_day=past, read_at=now - 5 * 86400)   # 重置日已过：不算停借
+        self.add_account("a2", used=10)
+        for i in range(3):
+            db.add_person(self.conn, "m%d" % i, "成员", now=now)
+            self.assertIsNotNone(db.claim_lease(self.conn, "a2", "m%d" % i, now=now, ttl=60))
+        self.clock.advance(100)          # 租约已到期但还在宽限期内，仍占名额
+        d = self.get_json("/api/v1/web/overview")
+        self.assertEqual((d["available_accounts"], d["stopped_accounts"]), (1, 0))
 
     def test_empty_pool(self):
         d = self.get_json("/api/v1/web/overview")

@@ -9,7 +9,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from . import auth, config, jobs_reports
+from . import alerts as alerts_mod, auth, config, jobs_reports
 from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
@@ -82,19 +82,8 @@ def _month_start(now: float) -> float:
 
 def overview(req):
     conn, now, cfg = req.conn, req.now, req.app.cfg
-    stop_at = config.get(conn, cfg, "pool_stop_at")
-    max_users = config.get(conn, cfg, "pool_max_users")
-    available = stopped = relogin = 0
-    for _id, status, used, leases in conn.execute(
-            "SELECT a.id, a.status, a.used, (SELECT COUNT(*) FROM leases l WHERE l.account_id=a.id "
-            "AND l.revoked_at IS NULL AND l.expires_at > ?) FROM accounts a", (now,)):
-        if status == "relogin":
-            relogin += 1
-        elif status == "available":
-            if used >= stop_at:
-                stopped += 1
-            elif leases < max_users:
-                available += 1
+    counts = alerts_mod.pool_counts(conn, cfg, now)       # 和调度、告警同一个口径
+    available, stopped, relogin = counts["available"], counts["stopped"], counts["relogin"]
     online = conn.execute("SELECT COUNT(*) FROM devices WHERE revoked=0 AND last_renew_at > ?",
                           (now - ONLINE_SECS,)).fetchone()[0]
     total = conn.execute("SELECT COALESCE(SUM(credit),0) FROM usage WHERE period_end >= ?",
