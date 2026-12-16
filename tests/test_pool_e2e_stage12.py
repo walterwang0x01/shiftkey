@@ -3,6 +3,7 @@
 用例名里 s<阶段>_<条号> 对应 v8 第 14 节「各阶段验收」的条目。服务是真起的（本机 HTTPS、临时库、假时钟），
 设备是多台假设备（各自数据目录、HOME、假钥匙串），飞书和 Kiro 额度是替身。
 """
+import base64
 import datetime
 import json
 import os
@@ -47,7 +48,9 @@ class Stage1(E2ECase):
             cipher = conn.execute("SELECT token_cipher FROM accounts WHERE id=?", (acc.id,)).fetchone()[0]
         finally:
             conn.close()
-        self.assertEqual(plain["data_b64"], cred_b64)
+        # 令牌包里带 exported_at（真实时钟，整秒），两次打包可能差 1 秒，所以比账号文件本身
+        self.assertEqual(json.loads(base64.b64decode(plain["data_b64"]))["accounts"],
+                         json.loads(base64.b64decode(cred_b64))["accounts"])
         self.assertNotIn(b"data_b64", bytes(cipher))
         # 设备令牌只存哈希
         hashes = [r[0] for r in self.server.sql("SELECT token_hash FROM devices")]
