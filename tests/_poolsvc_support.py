@@ -44,7 +44,7 @@ if ROOT not in sys.path:
 
 import _support  # noqa: E402,F401  进程级 HOME 改向和钥匙串防护
 
-from poolsvc import crypto, db  # noqa: E402
+from poolsvc import crypto, db, scheduler  # noqa: E402
 
 _TMP_DIRS: list[str] = []
 
@@ -88,6 +88,14 @@ def make_key_file(directory: str) -> tuple[str, bytes]:
 
 def open_db(path: str):
     return db.connect(path)
+
+
+def claim_lease(conn, account_id: str, person_id: str, *, now: float, ttl: float, max_users: int = 3):
+    """测试造数据用：给某人在某号上占一个租约，不看宽限期；这个人已有有效租约就返回那条。
+    占名额的 SQL 和服务实际用的是同一条（scheduler._claim）。"""
+    lid = scheduler._claim(conn, account_id, person_id,
+                           {"lease_ttl_secs": ttl, "pool_max_users": max_users, "lease_grace_secs": 0}, now=now)
+    return lid if lid is not None else db.get_active_lease(conn, account_id, person_id, now=now)
 
 
 class PoolCase(unittest.TestCase):

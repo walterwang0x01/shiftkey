@@ -4,6 +4,7 @@ import os
 import unittest
 
 import _support  # noqa: F401  整进程防护
+import _poolsvc_support as S
 import test_poolsvc_web_overview as W
 from poolsvc import auth, db, routes_web_a
 
@@ -18,7 +19,7 @@ class AccountsDataTest(W.WebBase):
         now = self.clock.now()
         self.add_account("a1", used=1234.5, limit=10000, overage=12.5, reset_day="2027-01-01",
                          tags=["team_a", "backup"], read_at=now - 60)
-        db.claim_lease(self.conn, "a1", "pa", now=now - 300, ttl=7200)
+        S.claim_lease(self.conn, "a1", "pa", now=now - 300, ttl=7200)
         d = self.items()
         self.assertIsNone(d["next_cursor"])
         a = d["items"][0]
@@ -33,10 +34,10 @@ class AccountsDataTest(W.WebBase):
         now = self.clock.now()
         self.add_account("a1")
         db.add_device(self.conn, "dev-pa2", "pa", "tok-pa2", now=now, name="第二台")
-        lid = db.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
+        lid = S.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
         db.link_lease_device(self.conn, lid, "dev-pa")
         db.link_lease_device(self.conn, lid, "dev-pa2")
-        lid2 = db.claim_lease(self.conn, "a1", "pv", now=now, ttl=7200)
+        lid2 = S.claim_lease(self.conn, "a1", "pv", now=now, ttl=7200)
         db.link_lease_device(self.conn, lid2, "dev-pv")
         a = self.items()["items"][0]
         self.assertEqual(a["user_count"], 2)
@@ -47,8 +48,8 @@ class AccountsDataTest(W.WebBase):
     def test_revoked_and_expired_leases_not_counted(self):
         now = self.clock.now()
         self.add_account("a1")
-        lid = db.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
-        db.claim_lease(self.conn, "a1", "pv", now=now, ttl=60)
+        lid = S.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
+        S.claim_lease(self.conn, "a1", "pv", now=now, ttl=60)
         db.revoke_lease(self.conn, lid, now=now)
         self.clock.advance(120)
         a = self.items()["items"][0]
@@ -76,7 +77,7 @@ class AccountsDataTest(W.WebBase):
         self.add_account("a1")
         self.add_account("a2")
         self.add_account("a3", status="disabled")
-        db.claim_lease(self.conn, "a2", "pa", now=now, ttl=7200)
+        S.claim_lease(self.conn, "a2", "pa", now=now, ttl=7200)
         self.clock.advance(29 * DAY)
         self.assertEqual({a["account_id"]: a["in_review"] for a in self.items()["items"]},
                          {"a1": False, "a2": False, "a3": False})
@@ -118,7 +119,7 @@ class AccountsDataTest(W.WebBase):
     def test_no_token_in_response(self):
         now = self.clock.now()
         self.add_account("a1")
-        lid = db.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
+        lid = S.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
         db.link_lease_device(self.conn, lid, "dev-pa")
         raw = self.call("GET", "/api/v1/web/accounts", "pa")[1].decode()
         for secret in (W.ACCT_TOKEN, self.sessions["pa"], self.tokens["pa"]):

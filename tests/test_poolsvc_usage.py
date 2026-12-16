@@ -29,9 +29,9 @@ class UsageCase(S.PoolCase):
         for aid in ("acc1", "acc2", "acc3"):
             db.upsert_account(self.conn, self.key, aid, "别名" + aid, "T", now=now)
         # pa 借过 acc1、acc2；pb 借过 acc1；acc3 谁也没借
-        db.claim_lease(self.conn, "acc1", "pa", now=now, ttl=7200)
-        db.claim_lease(self.conn, "acc2", "pa", now=now, ttl=7200)
-        db.claim_lease(self.conn, "acc1", "pb", now=now, ttl=7200)
+        S.claim_lease(self.conn, "acc1", "pa", now=now, ttl=7200)
+        S.claim_lease(self.conn, "acc2", "pa", now=now, ttl=7200)
+        S.claim_lease(self.conn, "acc1", "pb", now=now, ttl=7200)
 
     def accept(self, person, rep):
         return routes_usage.accept_usage_report(self.conn, person, "dev-" + person, rep)

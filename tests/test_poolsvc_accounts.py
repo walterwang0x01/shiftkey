@@ -55,7 +55,7 @@ class AccCase(S.PoolCase):
         return r.status, json.loads(raw), raw
 
     def lease(self, aid, pid, ttl=3600):
-        return db.claim_lease(self.conn, aid, pid, now=self.clock.now(), ttl=ttl)
+        return S.claim_lease(self.conn, aid, pid, now=self.clock.now(), ttl=ttl)
 
 
 class PushTest(AccCase):
@@ -178,7 +178,7 @@ class RemoveTest(AccCase):
         self.assertEqual(len(audit.query(self.conn, action="lease_revoke")), 2)
         self.assertEqual(len(audit.query(self.conn, action="account_remove")), 1)
         # 停用后借不到
-        self.assertIsNone(db.claim_lease(self.conn, "acc_1", "pa", now=self.clock.now(), ttl=60))
+        self.assertIsNone(S.claim_lease(self.conn, "acc_1", "pa", now=self.clock.now(), ttl=60))
 
     def test_remove_uses_the_scheduler_revoke_path(self):
         self.call("POST", BASE + "/push", body=item())

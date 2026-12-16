@@ -49,7 +49,7 @@ class SyncCase(S.PoolCase):
 
     def lend(self, person, account, device):
         now = self.clock.now()
-        lid = db.claim_lease(self.conn, account, person, now=now, ttl=7200, max_users=3)
+        lid = S.claim_lease(self.conn, account, person, now=now, ttl=7200, max_users=3)
         db.link_lease_device(self.conn, lid, device)
         return lid
 

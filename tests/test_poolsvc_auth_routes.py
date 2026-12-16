@@ -436,7 +436,7 @@ class MeTest(AuthCase):
         js = self.join("code-c")
         now = self.clock.now()
         db.upsert_account(self.conn, self.key, "acc1", "alias-1", "SECRET-ACCOUNT-TOKEN", now=now)
-        lid = db.claim_lease(self.conn, "acc1", js["person"]["person_id"], now=now, ttl=7200)
+        lid = S.claim_lease(self.conn, "acc1", js["person"]["person_id"], now=now, ttl=7200)
         st, me, _r, raw = self.call("GET", "/api/v1/me", token=js["device_token"])
         self.assertEqual(st, 200)
         lease = me["active_lease"]

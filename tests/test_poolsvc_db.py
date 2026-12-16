@@ -78,7 +78,7 @@ class LeaseTest(S.PoolCase):
             db.add_person(self.conn, "p%d" % i, "人%d" % i, now=self.now)
 
     def claim(self, person, **kw):
-        return db.claim_lease(self.conn, "acc1", person, now=self.clock.now(), ttl=7200, **kw)
+        return S.claim_lease(self.conn, "acc1", person, now=self.clock.now(), ttl=7200, **kw)
 
     def test_max_three_users(self):
         ids = [self.claim("p%d" % i) for i in range(5)]
@@ -110,14 +110,7 @@ class LeaseTest(S.PoolCase):
         self.assertIsNone(self.claim("p0"))
         db.set_account_status(self.conn, "acc1", "disabled", now=self.now)
         self.assertIsNone(self.claim("p0"))
-        self.assertIsNone(db.claim_lease(self.conn, "no-such", "p0", now=self.now, ttl=1))
-
-    def test_renew_only_while_valid(self):
-        lid = self.claim("p0")
-        self.clock.advance(3600)
-        self.assertTrue(db.renew_lease(self.conn, lid, now=self.clock.now(), ttl=7200))
-        self.clock.advance(7201)
-        self.assertFalse(db.renew_lease(self.conn, lid, now=self.clock.now(), ttl=7200))
+        self.assertIsNone(S.claim_lease(self.conn, "no-such", "p0", now=self.now, ttl=1))
 
     def test_revoke_by_account_and_person(self):
         for i in range(3):
@@ -140,7 +133,7 @@ class LeaseTest(S.PoolCase):
             conn = S.open_db(self.db_path)             # 每个线程自己的连接
             try:
                 barrier.wait(timeout=10)
-                r = db.claim_lease(conn, "acc1", pid, now=self.now, ttl=7200, max_users=3)
+                r = S.claim_lease(conn, "acc1", pid, now=self.now, ttl=7200, max_users=3)
                 with lock:
                     results.append(r)
             except Exception as e:                      # noqa: BLE001
@@ -171,7 +164,7 @@ class LeaseTest(S.PoolCase):
             conn = S.open_db(self.db_path)
             try:
                 barrier.wait(timeout=10)
-                r = db.claim_lease(conn, "acc1", pid, now=self.now, ttl=7200, max_users=1)
+                r = S.claim_lease(conn, "acc1", pid, now=self.now, ttl=7200, max_users=1)
                 with lock:
                     results.append(r)
             finally:

@@ -36,7 +36,7 @@ class AlertCase(S.PoolCase):
     def lease_device(self, did="dev1", account="ok0", renew_ago=0):
         now = self.clock.now()
         db.add_device(self.conn, did, "pa", "tok-" + did, now=now, name="本机")
-        lid = db.claim_lease(self.conn, account, "pa", now=now, ttl=3 * DAY)
+        lid = S.claim_lease(self.conn, account, "pa", now=now, ttl=3 * DAY)
         db.link_lease_device(self.conn, lid, did)
         self.conn.execute("UPDATE devices SET last_renew_at=? WHERE id=?", (now - renew_ago, did))
 
@@ -104,7 +104,7 @@ class FiveAlertsTest(AlertCase):
             db.add_person(self.conn, "m%d" % i, "成员", now=now)
         for aid in ("ok0", "ok1", "ok2"):
             for i in range(3):
-                self.assertIsNotNone(db.claim_lease(self.conn, aid, "m%d" % i, now=now, ttl=60))
+                self.assertIsNotNone(S.claim_lease(self.conn, aid, "m%d" % i, now=now, ttl=60))
         self.clock.advance(100)                          # 到期但在宽限期内：名额仍满，可借只剩 1 个
         self.run_alerts()
         self.assertEqual(self.rows(alerts.POOL_LOW), [(alerts.POOL_LOW, "pool", 1, 0)])

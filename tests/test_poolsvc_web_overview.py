@@ -86,7 +86,7 @@ class OverviewTest(WebBase):
         self.add_account("a6", used=9999)                      # 没到线，可借
         for i in range(3):
             db.add_person(self.conn, "m%d" % i, "成员", now=now)
-            self.assertIsNotNone(db.claim_lease(self.conn, "a5", "m%d" % i, now=now, ttl=HOUR))
+            self.assertIsNotNone(S.claim_lease(self.conn, "a5", "m%d" % i, now=now, ttl=HOUR))
         self.conn.execute("UPDATE devices SET last_renew_at=? WHERE id='dev-pa'", (now - 60,))
         self.conn.execute("UPDATE devices SET last_renew_at=? WHERE id='dev-pv'", (now - 3 * HOUR,))
         self.conn.execute("UPDATE devices SET last_renew_at=?, revoked=1 WHERE id='dev-pu'", (now - 60,))
@@ -121,7 +121,7 @@ class OverviewTest(WebBase):
         self.add_account("a2", used=10)
         for i in range(3):
             db.add_person(self.conn, "m%d" % i, "成员", now=now)
-            self.assertIsNotNone(db.claim_lease(self.conn, "a2", "m%d" % i, now=now, ttl=60))
+            self.assertIsNotNone(S.claim_lease(self.conn, "a2", "m%d" % i, now=now, ttl=60))
         self.clock.advance(100)          # 租约已到期但还在宽限期内，仍占名额
         d = self.get_json("/api/v1/web/overview")
         self.assertEqual((d["available_accounts"], d["stopped_accounts"]), (1, 0))

@@ -13,7 +13,6 @@ import sqlite3
 from . import crypto
 
 SCHEMA_VERSION = 1
-DEFAULT_MAX_USERS = 3
 
 ACCOUNT_STATUSES = ("available", "relogin", "disabled")   # 可借、需重新登录、停用
 PERSON_STATUSES = ("active", "disabled")                  # 在职、停用
@@ -270,38 +269,6 @@ def get_active_lease(conn, account_id: str, person_id: str, *, now: float) -> in
     row = conn.execute("SELECT id FROM leases WHERE account_id=? AND person_id=? AND revoked_at IS NULL "
                        "AND expires_at > ? ORDER BY id LIMIT 1", (account_id, person_id, now)).fetchone()
     return row[0] if row else None
-
-
-# 占名额：一条带条件的 INSERT。条件在同一条语句里判断，SQLite 对写语句整体加写锁，
-# 所以「数一数再插入」不会被别的连接插进来。不要拆成先查后插。
-_CLAIM_SQL = """
-INSERT INTO leases(account_id, person_id, expires_at, created_at)
-SELECT ?1, ?2, ?3, ?4
-WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND status = 'available')
-  AND NOT EXISTS (SELECT 1 FROM leases WHERE account_id = ?1 AND person_id = ?2
-                  AND revoked_at IS NULL AND expires_at > ?4)
-  AND (SELECT COUNT(*) FROM leases WHERE account_id = ?1
-       AND revoked_at IS NULL AND expires_at > ?4) < ?5
-"""
-
-
-def claim_lease(conn, account_id: str, person_id: str, *, now: float, ttl: float,
-                max_users: int = DEFAULT_MAX_USERS) -> int | None:
-    """借号。返回租约 id，或 None（号不可借，或名额已满）。
-
-    同一个人在同一个号上已有有效租约时，不新建，直接返回那条的 id（一人多台设备只占 1 个名额）。"""
-    cur = conn.execute(_CLAIM_SQL, (account_id, person_id, now + ttl, now, int(max_users)))
-    if cur.rowcount == 1:
-        conn.execute("UPDATE accounts SET last_lease_at=? WHERE id=?", (now, account_id))
-        return cur.lastrowid
-    return get_active_lease(conn, account_id, person_id, now=now)
-
-
-def renew_lease(conn, lease_id: int, *, now: float, ttl: float) -> bool:
-    """续租。已撤销或已过期的不能续（返回 False）。"""
-    cur = conn.execute("UPDATE leases SET expires_at=? WHERE id=? AND revoked_at IS NULL AND expires_at > ?",
-                       (now + ttl, lease_id, now))
-    return cur.rowcount == 1
 
 
 def revoke_lease(conn, lease_id: int, *, now: float) -> bool:
