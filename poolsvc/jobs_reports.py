@@ -2,7 +2,7 @@
 
 build_report 的返回值字段见 api-contract 8.6（T14 的报告页直接调用）。
 月按 UTC 切；用量按上报包 period_end 落在哪个月算。
-shortcut: 停借次数按本月 account_stop 告警记录数算（同号同天一条），没有单独的停借事件表；要精确再加表。
+shortcut: 停借次数按本月 account_stopped 告警记录数算（同号同天一条），没有单独的停借事件表；要精确再加表。
 """
 from __future__ import annotations
 

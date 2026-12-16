@@ -3,8 +3,8 @@
 判断全部从库里读；同一对象同一类型一天（UTC）只记一条、只发一次；条件消失后把该对象的
 未处理告警标成已处理（恢复）。发送失败的告警保持「未发」，下一轮重发，不会多记一条。
 
-类型：pool_low 池快空 / account_stop 号到线停借 / device_offline 设备掉线 /
-      token_invalid 令牌失效 / recon_diff 对账差额过大。
+类型（名字和 api-contract 第 7 节一致）：pool_low 池快空 / account_stopped 号到线停借 / device_offline 设备掉线 /
+      token_invalid 令牌失效 / recon_diff_high 对账差额过大。
 另有两类由飞书同步任务（jobs_feishu_sync）记进告警表：feishu_sync_failed、admin_group_small。
 它们的恢复由同步任务做（下次同步正常就标已处理），这里只负责发出和不误判恢复。
 阈值键（api-contract 6.5）：alert_pool_low_threshold、alert_recon_ratio、alert_offline_secs。
@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from . import config, notify
 
 POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF = (
-    "pool_low", "account_stop", "device_offline", "token_invalid", "recon_diff")
+    "pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high")
 FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL = "feishu_sync_failed", "admin_group_small"
 TYPES = (POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF, FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL)
 EXTERNAL_TEXT = {   # 由别的任务记进表的类型 -> 告警文字（不含人名、邮箱、令牌）

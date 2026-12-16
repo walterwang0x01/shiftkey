@@ -365,6 +365,18 @@ class RenewTest(LeaseCase):
         n = self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='account_stopped'").fetchone()[0]
         self.assertEqual(n, 1)
 
+    def test_s1_stop_line_gives_one_alert_row_with_contract_name_after_alert_check(self):
+        from poolsvc import alerts
+        lid = self.lease_of("p1")
+        self.renew("p1-d1", lid, self.quota(10050))          # 路由写 account_stopped
+        sent = []
+        app = http_app.App(self.cfg, self.key, clock=self.clock.now, services={"alert_sender": sent.append})
+        alerts.check_alerts(self.conn, app, self.clock.now())
+        rows = self.conn.execute("SELECT type, target, sent, handled FROM alerts WHERE type LIKE 'account_stop%'"
+                                 ).fetchall()
+        self.assertEqual(rows, [("account_stopped", "a1", 1, 0)])      # 同一次停借只有一行，且已发
+        self.assertEqual(len([t for t in sent if "停借" in t]), 1)
+
     def test_credential_only_when_device_version_is_older(self):
         lid = self.lease_of("p1")
         self.assertNotIn("credential", self.renew("p1-d1", lid, None, credential_version=1)[1])

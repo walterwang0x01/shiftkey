@@ -321,7 +321,7 @@ class Stage6(E2ECase):
             conn.close()
         self.server.runner.run_now("alerts")
         types = {r[0] for r in self.server.sql("SELECT type FROM alerts WHERE handled=0")}
-        self.assertEqual(types, {"pool_low", "account_stop", "device_offline", "token_invalid", "recon_diff"})
+        self.assertEqual(types, {"pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high"})
         msgs = [m for m in self.server.sent if m.startswith("[号池告警]")]
         # 掉线告警每台持有租约的设备一条（Carl 和 Dan 各一条），其余四类各一条
         for word, count in (("池快空", 1), ("已停借", 1), ("没续租", 2), ("令牌失效", 1), ("对账差额", 1)):
