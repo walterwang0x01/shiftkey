@@ -33,6 +33,7 @@ import settings
 STATE_FILE = "pool-agent.json"
 CURSOR_FILE = "pool-usage-cursor.json"
 NAME_PREFIX = "pool-"
+DROP_REPORT_CODES = frozenset({"invalid_request", "account_not_leased"})   # 带用量包时收到这两种拒绝，丢掉待发包
 KEEP_SEGMENTS = 50     # shortcut: 换号时间段只留最近这些，老于它的轮次已在更早的周期报完；要更稳就按游标时间清理
 
 
@@ -210,6 +211,11 @@ class _Tick:
 
     def failed(self, res):
         """连不上或被拒：号不动、状态不动，只说一声。"""
+        if self.report and res.kind == pool_client.REJECTED and res.code in DROP_REPORT_CODES:
+            # 服务端整包拒绝（例如备份恢复后号对不上租约）：丢掉这个待发包，否则每个周期都带着它再被拒
+            pool_usage.commit(self.cursor, self.report["report_id"])
+            self.report = None
+            self.say("pool.agent_report_dropped", code=res.code)
         if res.kind == pool_client.UNREACHABLE:
             self.say("pool.agent_unreachable")
         elif res.code == "no_available_account":

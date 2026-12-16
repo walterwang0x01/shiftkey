@@ -10,6 +10,7 @@ ZH = {
     "pool.agent_not_yours": "[{time}] 号池说租约不是你的（{code}），已删本机借来的号，下个周期重新借",
     "pool.agent_no_account": "[{time}] 号池现在没有可借的号，下个周期再试",
     "pool.agent_rejected": "[{time}] 号池拒绝了请求（{code}），号没动",
+    "pool.agent_report_dropped": "[{time}] 号池拒绝了用量包（{code}），已丢掉这个包，下个周期不带它重试",
     "pool.agent_install_failed": "[{time}] 导入或切换借来的号失败：{why}",
     "pool.agent_bad_grant": "号池返回的租约或令牌包格式不对",
     "pool.agent_write_failed": "写不进本机账号备份",

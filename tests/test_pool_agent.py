@@ -433,6 +433,34 @@ class UsageTests(AgentCase):
         self.tick()
         self.assertIsNone(json.loads(self.calls(RENEW1)[0]["body"]).get("usage_report"))   # 成功后已提交
 
+    def test_m1_report_rejected_by_server_is_dropped_and_not_resent(self):
+        self.borrow()
+        self.with_usage_db()
+        st = pool_agent.load_state()
+        st["segments"] = [[NOW * 1000 - 3_600_000, "acct_aaaaaa111111"]]
+        pool_agent.save_state(st)
+        self.err(RENEW1, 403, "account_not_leased")
+        self.tick()
+        self.assertIsNotNone(json.loads(self.calls(RENEW1)[0]["body"]).get("usage_report"))
+        self.assertTrue(any("丢掉" in line for line in self.lines))
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease()})
+        self.pool.requests.clear()
+        self.tick()
+        self.assertIsNone(json.loads(self.calls(RENEW1)[0]["body"]).get("usage_report"))   # 下个周期不带旧包
+
+    def test_m1_other_rejection_keeps_the_report(self):
+        self.borrow()
+        self.with_usage_db()
+        st = pool_agent.load_state()
+        st["segments"] = [[NOW * 1000 - 3_600_000, "acct_aaaaaa111111"]]
+        pool_agent.save_state(st)
+        self.err(RENEW1, 429, "rate_limited")
+        self.tick()
+        first = json.loads(self.calls(RENEW1)[0]["body"]).get("usage_report")
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease()})
+        self.tick()
+        self.assertEqual(json.loads(self.calls(RENEW1)[1]["body"])["usage_report"]["report_id"], first["report_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ EN = {
     "pool.agent_not_yours": "[{time}] Pool says the lease is not yours ({code}); deleted the borrowed account, will borrow again next cycle",
     "pool.agent_no_account": "[{time}] No account to borrow right now, retry next cycle",
     "pool.agent_rejected": "[{time}] Pool rejected the request ({code}); accounts untouched",
+    "pool.agent_report_dropped": "[{time}] Pool rejected the usage report ({code}); dropped it, next cycle retries without it",
     "pool.agent_install_failed": "[{time}] Could not import or switch to the borrowed account: {why}",
     "pool.agent_bad_grant": "The lease or credential from the pool is malformed",
     "pool.agent_write_failed": "Cannot write the local account backup",
