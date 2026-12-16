@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import os
+import socket
 import ssl
 import threading
 import unittest
@@ -177,6 +178,23 @@ class ErrorShapeTest(AppCase):
         self.assertEqual((st, js["code"]), (413, "payload_too_large"))
         st, js, _ = self.call("POST", "/api/v1/t/admin", token=self.tokens["pa"], body=b"[1]")
         self.assertEqual((st, js["code"]), (400, "invalid_request"))
+
+    def test_s3_early_errors_with_unread_body_close_the_connection(self):
+        st, _js, r = self.call("POST", "/nope", body=b"{}")                      # 404，体没读
+        self.assertEqual((st, r.getheader("Connection")), (404, "close"))
+        st, _js, r = self.call("POST", "/api/v1/t/admin", token=self.tokens["pa"], body=b"x" * 70000)   # 413
+        self.assertEqual((st, r.getheader("Connection")), (413, "close"))
+        st, _js, r = self.call("GET", "/health")                                  # 正常请求不关
+        self.assertEqual((st, r.getheader("Connection")), (200, None))
+        st, _js, r = self.call("POST", "/api/v1/t/admin", token=self.tokens["pa"], body={"a": 1})
+        self.assertEqual((st, r.getheader("Connection")), (200, None))
+
+    def test_s3_idle_connection_is_dropped_after_handler_timeout(self):
+        self.assertEqual(self.srv.RequestHandlerClass.timeout, 30)
+        self.srv.RequestHandlerClass.timeout = 0.3                                # 只改这个测试用的类
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(s.close)
+        self.assertEqual(s.recv(10), b"")                                         # 服务端到时关掉，不一直占线程
 
     def test_unhandled_error_is_generic_500(self):
         st, js, r = self.call("GET", "/api/v1/t/boom", token=TOKEN + "zz")

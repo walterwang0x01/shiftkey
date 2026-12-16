@@ -224,6 +224,7 @@ class App:
         path = parts.path
         req = None
         status = 500
+        unread = content_length > 0      # 请求体还没读就返回错误时，长连接上遗留的体会被当成下一个请求
         try:
             route, params = self._match(method.upper(), path)
             if route is None:
@@ -232,6 +233,7 @@ class App:
             if content_length > limit:
                 raise ApiError(413, "payload_too_large", "请求体太大")
             body = rfile.read(content_length) if content_length > 0 else b""
+            unread = False
             query = {k: v[0] for k, v in urllib.parse.parse_qs(parts.query, keep_blank_values=True).items()}
             req = Request(self, method.upper(), path, query, headers, body, params, self.now(), request_id)
             req.identity = auth.authenticate(req, route.access)
@@ -249,6 +251,8 @@ class App:
             if req is not None:
                 req.close()
         status = resp.status
+        if unread:
+            resp.headers["Connection"] = "close"
         resp.headers["X-Request-Id"] = request_id
         log.info("%s %s %d rid=%s %dms", method, path, status, request_id, int((time.monotonic() - started) * 1000))
         return resp
@@ -279,6 +283,7 @@ def _health(req) -> dict:
 def _handler_class(app: App):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 30         # 连上不发数据的连接 30 秒后断开，不一直占线程
 
         def _serve(self):
             try:
@@ -287,6 +292,7 @@ def _handler_class(app: App):
                 length = -1
             if length < 0:
                 resp = _error_response(400, "invalid_request", "Content-Length 无效", {}, "r_none")
+                resp.headers["Connection"] = "close"
             else:
                 resp = app.handle(self.command, self.path, self.headers, length, self.rfile)
             self.send_response(resp.status)
