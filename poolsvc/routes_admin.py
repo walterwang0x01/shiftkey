@@ -1,0 +1,270 @@
+"""管理路由（T12）：设备列表、人员列表、吊销设备、审计查询、配置读写、管理员人数检查。
+
+接口 18 到 24，见 api-contract.md 第 6 节。读接口给查看者，改动接口只给管理员（框架进门时校验）。
+所有改动写审计（动作名见接口约定第 7 节），审计里没有令牌和邮箱。
+没有任何接口返回设备令牌或账号令牌：库里本来就只有设备令牌的哈希。
+
+最少 2 个管理员：角色来自飞书群，本文件不改角色。提供 ensure_min_admins 给会移除管理员的
+调用方（T10 同步群成员）用；role-check 接口只报告人数。
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+from . import audit, auth, config, db
+from .auth import ApiError
+from .http_app import rfc3339
+
+MIN_ADMINS = 2
+DEFAULT_LIMIT, MAX_LIMIT = 100, 500
+RENEW_INTERVAL_SECS = 600   # shortcut: 与 routes_lease.DEFAULT_RENEW_INTERVAL_SECS 同值；该项不可改，集成时若有统一来源再换
+
+# 可改的配置项和各自的类型、下限（下限为开区间外：值必须大于 low，pool_max_users 例外按 >=1）
+WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "alert_pool_low_accounts", "alert_recon_diff")
+READONLY = ("lease_ttl_secs", "grace_secs", "alert_device_offline_secs", "idle_review_days")
+_ROLE_OUT = {"admin": "admin", "viewer": "viewer", "user": "member"}
+
+
+def register(app):
+    app.route("GET", "/api/v1/admin/devices", devices, auth.VIEWER)
+    app.route("GET", "/api/v1/admin/people", people, auth.VIEWER)
+    app.route("POST", "/api/v1/admin/devices/{device_id}/revoke", revoke_device, auth.ADMIN)
+    app.route("GET", "/api/v1/admin/audit", audit_list, auth.VIEWER)
+    app.route("GET", "/api/v1/admin/config", config_get, auth.VIEWER)
+    app.route("PUT", "/api/v1/admin/config", config_put, auth.ADMIN)
+    app.route("GET", "/api/v1/admin/role-check", role_check, auth.VIEWER)
+
+
+# ---------- 小工具 ----------
+
+def _limit(req) -> int:
+    raw = req.query.get("limit")
+    if raw in (None, ""):
+        return DEFAULT_LIMIT
+    try:
+        n = int(raw)
+    except ValueError:
+        raise ApiError(400, "invalid_request", "limit 必须是整数")
+    if n < 1 or n > MAX_LIMIT:
+        raise ApiError(400, "invalid_request", "limit 范围 1 到 %d" % MAX_LIMIT)
+    return n
+
+
+def _iso(ts):
+    return None if ts is None else rfc3339(ts)
+
+
+def _parse_time(value: str, field: str) -> float:
+    try:
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ApiError(400, "invalid_request", "%s 不是有效时间" % field)
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.timestamp()
+
+
+def _page(rows: list, limit: int, cursor_of):
+    """rows 多取了 1 行：多出来说明还有下一页。"""
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return rows, (cursor_of(rows[-1]) if more and rows else None)
+
+
+def count_admins(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM people WHERE role='admin' AND status='active'").fetchone()[0]
+
+
+def ensure_min_admins(conn, removing_person_id: str) -> None:
+    """要把某人从管理员里移掉（或停用）之前调用：移掉后不足 2 个管理员就抛 409。
+    被移的人本来就不是在职管理员时不拦。"""
+    row = conn.execute("SELECT 1 FROM people WHERE id=? AND role='admin' AND status='active'",
+                       (removing_person_id,)).fetchone()
+    if row is None:
+        return
+    if count_admins(conn) - 1 < MIN_ADMINS:
+        raise ApiError(409, "invalid_request", "管理员至少要保留 %d 人，不能再移除" % MIN_ADMINS,
+                       {"admin_count": count_admins(conn), "min_required": MIN_ADMINS})
+
+
+# ---------- 读 ----------
+
+def devices(req):
+    conn, limit = req.conn, _limit(req)
+    where, args = [], []
+    if req.query.get("person_id"):
+        where.append("d.person_id = ?"); args.append(req.query["person_id"])
+    if req.query.get("include_revoked", "false").lower() != "true":
+        where.append("d.revoked = 0")
+    if req.query.get("cursor"):
+        where.append("d.id > ?"); args.append(req.query["cursor"])
+    sql = ("SELECT d.id, d.name, d.os, d.person_id, p.name, d.revoked, d.last_renew_at, "
+           "(SELECT MAX(period_end) FROM usage u WHERE u.device_id = d.id) "
+           "FROM devices d JOIN people p ON p.id = d.person_id")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY d.id LIMIT ?"
+    rows = conn.execute(sql, args + [limit + 1]).fetchall()
+    rows, nxt = _page(rows, limit, lambda r: r[0])
+    items = []
+    for r in rows:
+        lease = conn.execute(
+            "SELECT l.id, l.account_id, a.alias FROM lease_devices ld JOIN leases l ON l.id = ld.lease_id "
+            "JOIN accounts a ON a.id = l.account_id WHERE ld.device_id = ? AND l.revoked_at IS NULL "
+            "AND l.expires_at > ? ORDER BY l.id DESC LIMIT 1", (r[0], req.now)).fetchone()
+        items.append({"device_id": r[0], "name": r[1], "os": r[2], "person_id": r[3], "person_name": r[4],
+                      "revoked": bool(r[5]), "last_renew_at": _iso(r[6]), "last_report_at": _iso(r[7]),
+                      "lease_id": str(lease[0]) if lease else None,
+                      "account_id": lease[1] if lease else None, "alias": lease[2] if lease else None})
+    return {"items": items, "next_cursor": nxt}
+
+
+def people(req):
+    conn, limit = req.conn, _limit(req)
+    args = []
+    sql = ("SELECT p.id, p.name, p.status, p.role, "
+           "(SELECT COUNT(*) FROM devices d WHERE d.person_id = p.id AND d.revoked = 0), "
+           "(SELECT MAX(d.last_renew_at) FROM devices d WHERE d.person_id = p.id) FROM people p")
+    if req.query.get("cursor"):
+        sql += " WHERE p.id > ?"; args.append(req.query["cursor"])
+    sql += " ORDER BY p.id LIMIT ?"
+    rows = conn.execute(sql, args + [limit + 1]).fetchall()
+    rows, nxt = _page(rows, limit, lambda r: r[0])
+    return {"items": [{"person_id": r[0], "name": r[1], "status": r[2], "role": _ROLE_OUT.get(r[3], r[3]),
+                       "device_count": r[4], "last_renew_at": _iso(r[5])} for r in rows],
+            "next_cursor": nxt}
+
+
+def audit_list(req):
+    conn, limit, q = req.conn, _limit(req), req.query
+    where, args = [], []
+    for name, col in (("actor", "a.actor"), ("action", "a.action"), ("target", "a.target")):
+        if q.get(name):
+            where.append(col + " = ?"); args.append(q[name])
+    if q.get("from"):
+        where.append("a.ts >= ?"); args.append(_parse_time(q["from"], "from"))
+    if q.get("to"):
+        where.append("a.ts <= ?"); args.append(_parse_time(q["to"], "to"))
+    if q.get("cursor"):
+        try:
+            c_ts, c_id = q["cursor"].split(":", 1)
+            c_ts, c_id = float(c_ts), int(c_id)
+        except ValueError:
+            raise ApiError(400, "invalid_request", "cursor 无效")
+        where.append("(a.ts < ? OR (a.ts = ? AND a.id < ?))"); args += [c_ts, c_ts, c_id]
+    sql = ("SELECT a.id, a.ts, a.actor, p.name, a.action, a.target, a.before, a.after "
+           "FROM audit a LEFT JOIN people p ON p.id = a.actor")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY a.ts DESC, a.id DESC LIMIT ?"
+    rows = conn.execute(sql, args + [limit + 1]).fetchall()
+    rows, nxt = _page(rows, limit, lambda r: "%r:%d" % (r[1], r[0]))
+    return {"items": [{"audit_id": str(r[0]), "ts": rfc3339(r[1]), "actor": r[2], "actor_name": r[3],
+                       "action": r[4], "target": r[5],
+                       "before": json.loads(r[6]) if r[6] is not None else None,
+                       "after": json.loads(r[7]) if r[7] is not None else None} for r in rows],
+            "next_cursor": nxt}
+
+
+def role_check(req):
+    conn = req.conn
+    n = count_admins(conn)
+    v = conn.execute("SELECT COUNT(*) FROM people WHERE role='viewer' AND status='active'").fetchone()[0]
+    return {"admin_count": n, "min_required": MIN_ADMINS, "ok": n >= MIN_ADMINS, "viewer_count": v}
+
+
+# ---------- 吊销 ----------
+
+def revoke_device(req):
+    conn, who, now = req.conn, req.identity, req.now
+    device_id = req.params["device_id"]
+    with db.tx(conn):
+        row = conn.execute("SELECT revoked FROM devices WHERE id=?", (device_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "没有这台设备")
+        lease_ids = [r[0] for r in conn.execute(
+            "SELECT l.id FROM lease_devices ld JOIN leases l ON l.id = ld.lease_id "
+            "WHERE ld.device_id = ? AND l.revoked_at IS NULL", (device_id,)).fetchall()]
+        accounts, revoked = [], 0
+        for lid in lease_ids:
+            acct = conn.execute("SELECT account_id FROM leases WHERE id=?", (lid,)).fetchone()[0]
+            if db.revoke_lease(conn, lid, now=now):
+                revoked += 1
+                audit.write(conn, who.person_id, "lease_revoke", str(lid),
+                            {"revoked": False}, {"revoked": True, "by": "device_revoke"}, now=now)
+                if acct not in accounts:
+                    accounts.append(acct)
+        for acct in accounts:
+            status = conn.execute("SELECT status FROM accounts WHERE id=?", (acct,)).fetchone()
+            if status is not None and status[0] == "available":
+                db.set_account_status(conn, acct, "relogin", now=now)
+        if not row[0]:
+            conn.execute("UPDATE devices SET revoked=1 WHERE id=?", (device_id,))
+            audit.write(conn, who.person_id, "device_revoke", device_id,
+                        {"revoked": False}, {"revoked": True, "revoked_leases": revoked,
+                                             "accounts_marked_relogin": accounts}, now=now)
+    return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": accounts}
+
+
+# ---------- 配置 ----------
+
+def _default(key):
+    return getattr(config.Config(), key)
+
+
+def config_get(req):
+    items = []
+    for key in WRITABLE + READONLY:
+        items.append({"key": key, "value": config.get(req.conn, req.app.cfg, key),
+                      "writable": key in WRITABLE, "default": _default(key)})
+    return {"items": items}
+
+
+def _invalid(msg):
+    return ApiError(422, "invalid_config", msg)
+
+
+def _check_value(key, value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _invalid("%s 必须是数字" % key)
+    if key == "pool_max_users":
+        if value != int(value) or value < 1:
+            raise _invalid("pool_max_users 必须是不小于 1 的整数")
+        return int(value)
+    if key == "alert_pool_low_accounts":
+        if value != int(value) or value < 0:
+            raise _invalid("%s 必须是不小于 0 的整数" % key)
+        return int(value)
+    if value <= 0:
+        raise _invalid("%s 必须大于 0" % key)
+    return float(value)
+
+
+def config_put(req):
+    body = req.json()
+    changes = body.get("changes")
+    if not isinstance(changes, dict) or not changes:
+        raise ApiError(400, "invalid_request", "changes 必须是非空对象")
+    new = {}
+    for key, value in changes.items():
+        if key not in WRITABLE:
+            raise _invalid("%s 不存在或不可改" % key)
+        new[key] = _check_value(key, value)
+    conn, cfg, who, now = req.conn, req.app.cfg, req.identity, req.now
+    with db.tx(conn):
+        before = {k: config.get(conn, cfg, k) for k in WRITABLE}
+        merged = dict(before)
+        merged.update(new)
+        if not merged["pool_switch_at"] < merged["pool_stop_at"]:
+            raise _invalid("pool_switch_at 必须小于 pool_stop_at")
+        changed = []
+        for key, value in new.items():
+            if value == before[key]:
+                continue
+            config.set_value(conn, key, value)
+            after = config.get(conn, cfg, key)
+            changed.append({"key": key, "before": before[key], "after": after})
+            audit.write(conn, who.person_id, "config_update", key,
+                        {"value": before[key]}, {"value": after}, now=now)
+    return {"changed": changed}
