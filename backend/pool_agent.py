@@ -1,7 +1,338 @@
-"""号池设备小代理（空壳，归 T18）。"""
+"""号池设备小代理（T18）：每个周期读额度、续租、换号、上报用量、删借来的号。
+
+sk watch 在 pool_sync 开着时每轮调一次 tick(out)。设备对服务的返回只有两种反应：
+继续用，或删本机「借来的」号。动作表见 api-contract.md 第 4.6 节：
+
+  连不上（unreachable）  继续用当前号，不删号，游标不前移，下个周期再试
+  不是你的（not_yours）  只删本机借来的号（名字记在 pool-agent.json 里），不动用户自己的号
+  其他拒绝（rejected）   不删号，写一行日志；no_available_account 保留租约，下周期再试
+  租约到期               不在本地判断、不删号：到期与否只由服务端说了算
+
+账号令牌包 credential.data_b64 = base64(JSON)，JSON 是导出文件里 accounts 那一段的格式：
+{"v": 1, "accounts": {<名字>: {<文件名>: <base64>}}}，只含一个账号；设备按自己定的名字落地。
+"""
 from __future__ import annotations
 
+import base64
+import json
+import os
+import re
+import tempfile
+import time
 
-def tick(out):
-    """sk watch 每轮在 pool_sync 开着时调一次：续租、换号、上报。T18 在这里填。"""
-    return None
+import account_store
+import export_import
+import i18n
+import manual_switch
+import pool_client
+import pool_guard
+import pool_state
+import pool_usage
+import settings
+
+STATE_FILE = "pool-agent.json"
+CURSOR_FILE = "pool-usage-cursor.json"
+NAME_PREFIX = "pool-"
+KEEP_SEGMENTS = 50     # shortcut: 换号时间段只留最近这些，老于它的轮次已在更早的周期报完；要更稳就按游标时间清理
+
+
+# —— 本机状态文件 ——
+
+def _root(root):
+    return root or pool_state.ROOT
+
+
+def _blank():
+    return {"lease": None, "borrowed": [], "segments": [], "login_failed": False}
+
+
+def load_state(root=None):
+    try:
+        with open(os.path.join(_root(root), STATE_FILE), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return _blank()
+    out = _blank()
+    if isinstance(data, dict):
+        if isinstance(data.get("lease"), dict):
+            out["lease"] = data["lease"]
+        if isinstance(data.get("borrowed"), list):
+            out["borrowed"] = [n for n in data["borrowed"] if isinstance(n, str)]
+        if isinstance(data.get("segments"), list):
+            out["segments"] = [s for s in data["segments"] if isinstance(s, list) and len(s) == 2]
+        out["login_failed"] = bool(data.get("login_failed"))
+    return out
+
+
+def save_state(state, root=None):
+    base = _root(root)
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=base, prefix=".pool-agent-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, os.path.join(base, STATE_FILE))
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+# —— 令牌包 ——
+
+def pack_credential(store, name):
+    """把本机一个账号备份打成令牌包的 data_b64（和导出文件同一种格式，不加密）。"""
+    payload = export_import.ExportImport(store).build_payload([name])
+    return base64.b64encode(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).decode("ascii")
+
+
+def _unpack(credential):
+    """令牌包 -> 那个账号的 files；格式不对返回 None。"""
+    try:
+        data = json.loads(base64.b64decode(credential["data_b64"], validate=True))
+        accounts = data["accounts"]
+        if not isinstance(accounts, dict) or len(accounts) != 1:
+            return None
+        files = next(iter(accounts.values()))
+        return files if isinstance(files, dict) and files else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+# —— 默认依赖（测试可换）——
+
+def _default_store():
+    import cli
+    return cli.store()
+
+
+def _default_read_quota():
+    import cli
+    return cli.credits_instance().read_current()
+
+
+def _quota(read_quota, clock):
+    """读当前号额度 -> 接口约定的 quota 对象；读不到返回 None。"""
+    try:
+        ok, _why, reading = read_quota()
+    except Exception:
+        return None
+    if not ok or not isinstance(reading, dict):
+        return None
+    return {"used": reading.get("used"), "limit": reading.get("limit"),
+            "overage": reading.get("overage_used"), "reset_at": reading.get("resets") or None,
+            "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock()))}
+
+
+# —— 本地账号动作 ——
+
+def _local_name(store, state, alias, account_id):
+    """借来的号在本机叫什么：pool- 加别名加号指纹末 6 位，同一个号永远同名；撞上用户自己的名字就另取一个。"""
+    clean = re.sub(r"[^A-Za-z0-9._-]", "-", str(alias or ""))[:20].strip("-.") or "acct"
+    tail = re.sub(r"[^A-Za-z0-9]", "", str(account_id or ""))[-6:] or "x"
+    base = f"{NAME_PREFIX}{clean}-{tail}"
+    return store.unique_name(base) if store.exists(base) and base not in state["borrowed"] else base
+
+
+def _drop_borrowed(store, state, root, keep=None):
+    """删本机借来的号（只删记在 borrowed 里的，用户自己的号一个都不碰）。keep 是要留的那个名字。"""
+    left = []
+    for name in state["borrowed"]:
+        if name == keep:
+            left.append(name)
+            continue
+        if store.exists(name):
+            ok, _msg = store.remove_account(name)
+            if not ok:
+                left.append(name)
+                continue
+            settings.follow_account(name, None, root)
+    state["borrowed"] = left
+
+
+def _install(store, state, root, grant, now_ms):
+    """把服务给的号落地：写备份、切过去、核对、删旧副本。成功返回 (True, 空)，失败返回 (False, 原因)。"""
+    lease, cred = grant.get("lease"), grant.get("credential")
+    if not isinstance(lease, dict) or not isinstance(cred, dict) or not lease.get("lease_id"):
+        return False, i18n.t("pool.agent_bad_grant")
+    files = _unpack(cred)
+    if files is None:
+        return False, i18n.t("pool.agent_bad_grant")
+    name = _local_name(store, state, lease.get("alias"), lease.get("account_id"))
+    fresh = not store.exists(name)
+    if not export_import._write_account(store, name, files):
+        return False, i18n.t("pool.agent_write_failed")
+    ok, msg, _reverted = manual_switch.use_account_checked(store, name)
+    if not ok:
+        if fresh:
+            store.remove_account(name)
+        return False, str(msg)
+    if name not in state["borrowed"]:
+        state["borrowed"].append(name)
+    _drop_borrowed(store, state, root, keep=name)       # 换号后旧令牌副本被删
+    state["lease"] = {"lease_id": lease["lease_id"], "account_id": lease.get("account_id", ""),
+                      "alias": lease.get("alias", ""), "local_name": name,
+                      "expires_at": lease.get("expires_at"), "grace_until": lease.get("grace_until"),
+                      "switch_at": lease.get("switch_at"), "stop_at": lease.get("stop_at"),
+                      "cred_version": cred.get("version")}
+    state["login_failed"] = False
+    state["segments"].append([now_ms, lease.get("account_id", "")])
+    state["segments"] = state["segments"][-KEEP_SEGMENTS:]
+    return True, ""
+
+
+# —— 一个周期 ——
+
+class _Tick:
+    def __init__(self, out, root, context, store, read_quota, clock):
+        self.out, self.root, self.context, self.clock = out, root, context, clock
+        self.store = store or _default_store()
+        self.read_quota = read_quota or _default_read_quota
+        self.state = load_state(root)
+        self.cursor = os.path.join(_root(root), CURSOR_FILE)
+        self.report = None
+
+    def say(self, key, **params):
+        self.out(i18n.t(key, time=time.strftime("%H:%M:%S", time.localtime(self.clock())), **params))
+
+    def call(self, fn, *args, **kw):
+        return fn(*args, root=self.root, context=self.context, **kw)
+
+    def not_yours(self, res):
+        """服务明确说不是你的：删本机借来的号，下个周期重新借。"""
+        _drop_borrowed(self.store, self.state, self.root)
+        self.state["lease"] = None
+        self.state["login_failed"] = False
+        save_state(self.state, self.root)
+        self.say("pool.agent_not_yours", code=res.code)
+
+    def failed(self, res):
+        """连不上或被拒：号不动、状态不动，只说一声。"""
+        if res.kind == pool_client.UNREACHABLE:
+            self.say("pool.agent_unreachable")
+        elif res.code == "no_available_account":
+            self.say("pool.agent_no_account")
+        else:
+            self.say("pool.agent_rejected", code=res.code)
+
+    def settle(self, res):
+        """统一处理一次返回。返回 True 表示 2xx，可以往下走。"""
+        if res.kind == pool_client.NOT_YOURS:
+            self.not_yours(res)
+            return False
+        if res.kind != pool_client.OK:
+            self.failed(res)
+            return False
+        return True
+
+    def collect(self):
+        """本机新增用量的上报包；没有库、没有新用量、读不了都返回 None，不影响续租。"""
+        db = pool_usage.db_path()
+        if not db:
+            return None
+        try:
+            return pool_usage.collect(db, self.cursor, self.state["segments"])
+        except Exception:
+            return None
+
+    def committed(self):
+        if self.report:
+            pool_usage.commit(self.cursor, self.report["report_id"])
+
+    def grant(self, data, key):
+        ok, why = _install(self.store, self.state, self.root, data, int(self.clock() * 1000))
+        save_state(self.state, self.root)
+        if ok:
+            self.say(key, alias=self.state["lease"]["alias"])
+        else:
+            self.say("pool.agent_install_failed", why=why)
+            # 服务端已经给了租约：记下来，下次续租带上 login_error，让服务端换号（不然会一直拿到同一个坏包）
+            new = data.get("lease") if isinstance(data.get("lease"), dict) else {}
+            if new.get("lease_id"):
+                self.state["lease"] = {"lease_id": new["lease_id"], "account_id": new.get("account_id", ""),
+                                       "alias": new.get("alias", ""), "local_name": "", "cred_version": None}
+            self.state["login_failed"] = True
+            save_state(self.state, self.root)
+        return ok
+
+    def acquire(self):
+        res = self.call(pool_client.lease_acquire, usage_report=self.report)
+        if not self.settle(res):
+            return
+        self.committed()
+        if not self.grant(res.data or {}, "pool.agent_borrowed"):
+            return
+        if (res.data or {}).get("reading_stale"):     # 借到后立即读一次真实额度，到线再换
+            quota = _quota(self.read_quota, self.clock)
+            line = self.state["lease"].get("switch_at")
+            if quota and isinstance(line, (int, float)) and isinstance(quota["used"], (int, float)) \
+                    and quota["used"] >= line:
+                self.say("pool.agent_stale_over")
+                self.switch("quota_line", quota)
+
+    def switch(self, reason, quota):
+        lease = self.state["lease"]
+        self.report = self.collect()
+        res = self.call(pool_client.lease_switch, lease["lease_id"], reason, quota=quota, usage_report=self.report)
+        if not self.settle(res):
+            return
+        self.committed()
+        self.grant(res.data or {}, "pool.agent_switched")
+
+    def renew(self):
+        lease = self.state["lease"]
+        quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
+        login_error = {"kind": "login_failed"} if self.state["login_failed"] else None
+        res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
+                        login_error=login_error, credential_version=lease.get("cred_version"))
+        if not self.settle(res):
+            return
+        self.committed()
+        data = res.data or {}
+        if isinstance(data.get("lease"), dict):
+            for key in ("expires_at", "grace_until", "switch_at", "stop_at"):
+                if key in data["lease"]:
+                    lease[key] = data["lease"][key]
+            save_state(self.state, self.root)
+        if data.get("action") == "switch":
+            reason = "login_failed" if data.get("reason") == "account_needs_relogin" else "quota_line"
+            self.switch(reason, quota)
+            return
+        if isinstance(data.get("credential"), dict) and lease.get("local_name"):
+            # 服务端令牌更新了：覆盖本机这一份并重新切过去
+            lease["cred_version"] = data["credential"].get("version", lease.get("cred_version"))
+            files = _unpack(data["credential"])
+            if files and export_import._write_account(self.store, lease["local_name"], files):
+                manual_switch.use_account_checked(self.store, lease["local_name"])
+        self.state["login_failed"] = False
+        save_state(self.state, self.root)
+        self.say("pool.agent_keep", alias=lease.get("alias", ""))
+
+    def run(self):
+        # 上次崩在换号半路留下的、已不是当前租约的借来的号，先清掉（只清记在册的）。
+        # 没有租约、或导入失败等换号时不清：不在服务没答话时凭空删号，等下次借到号落地时一起清。
+        cur = (self.state["lease"] or {}).get("local_name")
+        if self.state["lease"] and not self.state["login_failed"] \
+                and any(n != cur for n in self.state["borrowed"]):
+            _drop_borrowed(self.store, self.state, self.root, keep=cur)
+            save_state(self.state, self.root)
+        self.report = self.collect()
+        if self.state["lease"] is not None:
+            self.renew()
+            return
+        # 守卫只在开始借号前问：已经借到之后本机会有「自己的号加借来的号」，不能因此停掉续租
+        ok, why = pool_guard.check_single_account(self.store)
+        if not ok:
+            self.say("pool.agent_guard", why=why)
+            return
+        self.acquire()
+
+
+def tick(out, root=None, context=None, store=None, read_quota=None, clock=time.time):
+    """sk watch 每轮在 pool_sync 开着时调一次。root、context、store、read_quota、clock 给测试用。"""
+    try:
+        _Tick(out, root, context, store, read_quota, clock).run()
+    except pool_client.PoolClientError as exc:
+        out(i18n.t("pool.agent_not_ready", why=str(exc)))
