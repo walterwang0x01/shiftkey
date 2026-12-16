@@ -1,0 +1,833 @@
+{
+ "defaults": {
+  "auto_switch": false,
+  "feishu": {},
+  "full_use": [],
+  "hidden": [],
+  "language": "auto",
+  "manual_switch_gate": false,
+  "order": [],
+  "pick": "order",
+  "pinned_tools": [
+   "save",
+   "import",
+   "export"
+  ],
+  "skip": [],
+  "threshold": 95,
+  "threshold_amount": null,
+  "ui_lang": "zh",
+  "update_check": true
+ },
+ "export_import": {
+  "again": {
+   "code": 1,
+   "lines": [
+    "失败：文件已经存在，不会覆盖：<TMP>/out.skex"
+   ]
+  },
+  "empty_pass": {
+   "code": 1,
+   "lines": [
+    "失败：口令是空的，或两次输入不一样"
+   ]
+  },
+  "export": {
+   "code": 0,
+   "lines": [
+    "成功：已导出到 <TMP>/out.skex"
+   ]
+  },
+  "import": {
+   "code": 0,
+   "lines": [
+    "成功：导入了 1 个账号"
+   ]
+  },
+  "import_again": {
+   "code": 0,
+   "lines": [
+    "成功：导入了 0 个账号，还有 1 个这台已经有了，没再导入：acct；同名的要换新的，先删掉这台那份过期的"
+   ]
+  },
+  "import_missing": {
+   "code": 1,
+   "lines": [
+    "失败：读不到这个文件"
+   ]
+  },
+  "import_wrong": {
+   "code": 1,
+   "lines": [
+    "失败：密码不对，或者文件被改过"
+   ]
+  },
+  "names": [
+   "acct"
+  ],
+  "shape": {
+   "header": {
+    "cipher": "AES-256-GCM",
+    "kdf": "scrypt",
+    "n": 32768,
+    "nonce": 24,
+    "p": 1,
+    "r": 8,
+    "salt": 32,
+    "v": 1
+   },
+   "magic": "SHIFTKEY1\n",
+   "mode": "0o600",
+   "payload": {
+    "accounts": {
+     "acct": {
+      "auth_kv.tsv": "a2lyb2NsaTpvZGljOnRva2VuCTU0NEY0QjQ1NEUyRDQxCmtpcm9jbGk6b2RpYzpkZXZpY2UtcmVnaXN0cmF0aW9uCTQ0NDU1NjUyNDU0NzJENDk0RTJENDQ0MgpraXJvY2xpOmF1dGg6bGFzdC1mb3JjZWQtcmVmcmVzaC1hdAkzMTM3MzAzMDMwMzAzMDMwMzAzMAo=",
+      "devreg.hex": "N2IyMjY0NjU3NjIyM2EyMjc4MjI3ZDBh",
+      "state.tsv": "YXBpLmNvZGV3aGlzcGVyZXIucHJvZmlsZQloZXg6N0IyMjYxNzI2RTIyM0EyMDIyNjE3MjZFM0E2MTc3NzMzQTYzNkY2NDY1Nzc2ODY5NzM3MDY1NzI2NTcyM0E3NTczMkQ2NTYxNzM3NDJEMzEzQTMxMzIzMzM0MzUzNjM3MzgzOTMwMzEzMjNBNzA3MjZGNjY2OTZDNjUyRjU1NTM1MDUyNEY0NjQ5NEM0NTMwMzEyMjJDMjAyMjcwNzI2RjY2Njk2QzY1NUY2RTYxNkQ2NTIyM0EyMDIyNEI2OTcyNkY1MDcyNkY2NjY5NkM2NTJENzU3MzJENjU2MTczNzQyRDMxMjIyQzIwMjI2NDY1NzY2OTYzNjU1RjYzNkY2NDY1NUY2NDY5NzM2MTYyNkM2NTY0MjIzQTIwNjY2MTZDNzM2NTdECmF1dGguaWRjLnJlZ2lvbgloZXg6MjI3NTczMkQ2NTYxNzM3NDJEMzEyMgphdXRoLmlkYy5zdGFydC11cmwJaGV4OjY4NzQ3NDcwNzMzQTJGMkY2NDJEMzEzMjMzMzQzNTM2MzczODM5MzAyRTYxNzc3MzYxNzA3MDczMkU2MzZGNkQyRjczNzQ2MTcyNzQyRgpkZXNrdG9wLmF1dGgtd2F0Y2hlci5sb2dnZWQtaW4JaGV4Ojc0NzI3NTY1Cg==",
+      "token.hex": "N2IyMjc0NmY2YjY1NmUyMjNhMjI2MTYyNjMyMjdkMGE=",
+      "whoami.json": "eyJhY2NvdW50VHlwZSI6IklhbUlkZW50aXR5Q2VudGVyIiwic3RhcnRVcmwiOiJodHRwczovL2QtMTIzNDU2Nzg5MC5hd3NhcHBzLmNvbS9zdGFydC8iLCJyZWdpb24iOiJ1cy1lYXN0LTEiLCJlbWFpbCI6InRlc3QudXNlckBleGFtcGxlLmNvbSJ9CgpQcm9maWxlOgpLaXJvUHJvZmlsZS11cy1lYXN0LTEKYXJuOmF3czpjb2Rld2hpc3BlcmVyOnVzLWVhc3QtMToxMjM0NTY3ODkwMTI6cHJvZmlsZS9VU1BST0ZJTEUwMQ=="
+     }
+    },
+    "v": 1
+   }
+  },
+  "unknown": {
+   "code": 1,
+   "lines": [
+    "失败：没有这些备份：nobody"
+   ]
+  }
+ },
+ "forget": {
+  "bad": {
+   "code": 1,
+   "lines": [
+    "失败：账号名只能用字母、数字、点、减号、下划线，最长40字符"
+   ]
+  },
+  "missing": {
+   "code": 1,
+   "lines": [
+    "失败：没有叫「nosuch」的备份"
+   ]
+  },
+  "names_a": [
+   "acct",
+   "other"
+  ],
+  "names_b": [
+   "other"
+  ],
+  "no_yes": {
+   "code": 1,
+   "lines": [
+    "失败：没有确认，没有删除。要删请加 --yes，或在终端里输入 y"
+   ]
+  },
+  "saved": {
+   "auto_switch": false,
+   "feishu": {},
+   "full_use": [],
+   "hidden": [],
+   "language": "auto",
+   "manual_switch_gate": false,
+   "order": [],
+   "pick": "order",
+   "pinned_tools": [
+    "save",
+    "import",
+    "export"
+   ],
+   "skip": [],
+   "threshold": 95,
+   "threshold_amount": null,
+   "ui_lang": "zh",
+   "update_check": true
+  },
+  "yes": {
+   "code": 0,
+   "lines": [
+    "成功：已删除备份「acct」（不影响当前登录）"
+   ]
+  }
+ },
+ "list": {
+  "cached": {
+   "code": 0,
+   "lines": [
+    "账号\t邮箱\t区域\t已用\t超额",
+    "acct\ttest.user@example.com\t美国 us-east-1\t40%\t没超额",
+    "other（当前）\tother@example.com\t欧洲 eu-central-1\t105%\t超额 5",
+    "成功：共 2 个账号"
+   ]
+  },
+  "list": {
+   "code": 0,
+   "lines": [
+    "账号\t邮箱\t区域\t已用\t超额",
+    "acct\ttest.user@example.com\t美国 us-east-1\t40%\t没超额",
+    "other（当前）\tother@example.com\t欧洲 eu-central-1\t105%\t超额 5",
+    "成功：共 2 个账号"
+   ]
+  }
+ },
+ "refresh": {
+  "busy": {
+   "code": 0,
+   "lines": [
+    "别处正在读额度，下面用已存的读数",
+    "acct\t美国 us-east-1\t已用 40\t剩余 60\t上限 100\t没超额",
+    "other\t欧洲 eu-central-1\t已用 105\t剩余 0\t上限 100\t超额 5",
+    "成功：读到 2 格，共 2 格"
+   ]
+  },
+  "refresh": {
+   "code": 0,
+   "lines": [
+    "acct\t美国 us-east-1\t已用 40\t剩余 60\t上限 100\t没超额",
+    "other\t欧洲 eu-central-1\t已用 105\t剩余 0\t上限 100\t超额 5",
+    "成功：读到 2 格，共 2 格"
+   ]
+  }
+ },
+ "rename": {
+  "names": [
+   "other",
+   "work"
+  ],
+  "rename acct work": {
+   "code": 0,
+   "lines": [
+    "成功：已改名为「work」"
+   ]
+  },
+  "rename nosuch x": {
+   "code": 1,
+   "lines": [
+    "失败：没有叫「nosuch」的备份"
+   ]
+  },
+  "rename work ../bad": {
+   "code": 1,
+   "lines": [
+    "失败：新名字只能用字母、数字、点、减号、下划线，不能以点开头，最长40字符"
+   ]
+  },
+  "rename work other": {
+   "code": 1,
+   "lines": [
+    "失败：已经有叫「other」的备份了"
+   ]
+  },
+  "saved": {
+   "auto_switch": false,
+   "feishu": {},
+   "full_use": [],
+   "hidden": [],
+   "language": "auto",
+   "manual_switch_gate": false,
+   "order": [],
+   "pick": "order",
+   "pinned_tools": [
+    "save",
+    "import",
+    "export"
+   ],
+   "skip": [],
+   "threshold": 95,
+   "threshold_amount": null,
+   "ui_lang": "zh",
+   "update_check": true
+  }
+ },
+ "save": {
+  "again": {
+   "code": 0,
+   "lines": [
+    "成功：已更新备份「mine」"
+   ]
+  },
+  "bad": {
+   "code": 1,
+   "lines": [
+    "失败：账号名只能用字母、数字、点、减号、下划线，最长40字符"
+   ]
+  },
+  "names": [
+   "acct",
+   "mine",
+   "other"
+  ],
+  "new": {
+   "code": 0,
+   "lines": [
+    "成功：已备份为「mine」"
+   ]
+  }
+ },
+ "save_not_logged_in": {
+  "names": [
+   "acct",
+   "other"
+  ],
+  "run": {
+   "code": 1,
+   "lines": [
+    "失败：当前似乎没有登录，先在终端 kiro-cli login 再备份"
+   ]
+  }
+ },
+ "set": {
+  "set amount 0": {
+   "run": {
+    "code": 1,
+    "lines": [
+     "失败：threshold_amount 要是 1 到 1000000 的整数，或 null（关闭）"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": 10000,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set amount 10000": {
+   "run": {
+    "code": 0,
+    "lines": [
+     "成功：已保存"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": 10000,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set amount off": {
+   "run": {
+    "code": 0,
+    "lines": [
+     "成功：已保存"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set auto-switch maybe": {
+   "run": {
+    "code": 1,
+    "lines": [
+     "失败：值只能是 on 或 off"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 95,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set auto-switch off": {
+   "run": {
+    "code": 0,
+    "lines": [
+     "成功：已保存"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 95,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set auto-switch on": {
+   "run": {
+    "code": 0,
+    "lines": [
+     "成功：已保存"
+    ]
+   },
+   "saved": {
+    "auto_switch": true,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 95,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set manual-gate off": {
+   "run": {
+    "code": 0,
+    "lines": [
+     "成功：已保存"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set manual-gate on": {
+   "run": {
+    "code": 0,
+    "lines": [
+     "成功：已保存"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": true,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set manual-gate x": {
+   "run": {
+    "code": 1,
+    "lines": [
+     "失败：值只能是 on 或 off"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set threshold 5": {
+   "run": {
+    "code": 1,
+    "lines": [
+     "失败：threshold 要是 10 到 99 的整数"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set threshold 50": {
+   "run": {
+    "code": 0,
+    "lines": [
+     "成功：已保存"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "set threshold abc": {
+   "run": {
+    "code": 1,
+    "lines": [
+     "失败：threshold 要是 10 到 99 的整数"
+    ]
+   },
+   "saved": {
+    "auto_switch": false,
+    "feishu": {},
+    "full_use": [],
+    "hidden": [],
+    "language": "auto",
+    "manual_switch_gate": false,
+    "order": [],
+    "pick": "order",
+    "pinned_tools": [
+     "save",
+     "import",
+     "export"
+    ],
+    "skip": [],
+    "threshold": 50,
+    "threshold_amount": null,
+    "ui_lang": "zh",
+    "update_check": true
+   }
+  },
+  "settings_after": {
+   "code": 0,
+   "lines": [
+    "自动切换：关",
+    "阈值：50%",
+    "固定用量线：关",
+    "手动切换门禁：关",
+    "隐藏的账号：无",
+    "成功"
+   ]
+  }
+ },
+ "settings": {
+  "defaults_run": {
+   "code": 0,
+   "lines": [
+    "自动切换：关",
+    "阈值：95%",
+    "固定用量线：关",
+    "手动切换门禁：关",
+    "隐藏的账号：无",
+    "成功"
+   ]
+  },
+  "saved": {
+   "auto_switch": false,
+   "feishu": {},
+   "full_use": [],
+   "hidden": [],
+   "language": "auto",
+   "manual_switch_gate": false,
+   "order": [],
+   "pick": "order",
+   "pinned_tools": [
+    "save",
+    "import",
+    "export"
+   ],
+   "skip": [],
+   "threshold": 95,
+   "threshold_amount": null,
+   "ui_lang": "zh",
+   "update_check": true
+  }
+ },
+ "status": {
+  "cached": {
+   "code": 0,
+   "lines": [
+    "现在用的是：other（欧洲 eu-central-1）",
+    "还剩 0（用了 105 / 100）",
+    "成功"
+   ]
+  },
+  "status": {
+   "code": 0,
+   "lines": [
+    "现在用的是：other（欧洲 eu-central-1）",
+    "还剩 0（用了 105 / 100）",
+    "成功"
+   ]
+  }
+ },
+ "status_not_logged_in": {
+  "code": 1,
+  "lines": [
+   "失败：kiro-cli 现在没有登录，或者没选 Kiro 区域"
+  ]
+ },
+ "usage": {
+  "empty_en": {
+   "code": 2,
+   "lines": [
+    "usage: python3 cli.py list [--cached] | refresh | use <name> | use-slot <name> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|amount|manual-gate <value> | save [NAME] | login | export <FILE> [NAME...] | import <FILE> | rename <OLD> <NEW> | forget <NAME> [--yes]"
+   ]
+  },
+  "empty_zh": {
+   "code": 2,
+   "lines": [
+    "用法：python3 cli.py list [--cached] | refresh | use <名字> | use-slot <名字> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|amount|manual-gate <值> | save [名字] | login | export <文件> [名字...] | import <文件> | rename <旧名> <新名> | forget <名字> [--yes]"
+   ]
+  },
+  "unknown_en": {
+   "code": 2,
+   "lines": [
+    "usage: python3 cli.py list [--cached] | refresh | use <name> | use-slot <name> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|amount|manual-gate <value> | save [NAME] | login | export <FILE> [NAME...] | import <FILE> | rename <OLD> <NEW> | forget <NAME> [--yes]"
+   ]
+  },
+  "unknown_zh": {
+   "code": 2,
+   "lines": [
+    "用法：python3 cli.py list [--cached] | refresh | use <名字> | use-slot <名字> <arn> | status [--cached] | file-key enable|status | watch | settings | set auto-switch|threshold|amount|manual-gate <值> | save [名字] | login | export <文件> [名字...] | import <文件> | rename <旧名> <新名> | forget <名字> [--yes]"
+   ]
+  }
+ },
+ "use": {
+  "use_acct": {
+   "code": 0,
+   "lines": [
+    "成功：已切到「acct」，原先用的是other@example.com"
+   ]
+  },
+  "use_missing": {
+   "code": 1,
+   "lines": [
+    "失败：没切到「nosuch」：没有叫「nosuch」的备份（原先用的是test.user@example.com）"
+   ]
+  },
+  "who": "test.user@example.com"
+ },
+ "use_gate": {
+  "use": {
+   "code": 1,
+   "lines": [
+    "失败：已用 40.5%，低于切换线 95%，没有切"
+   ]
+  },
+  "use_at_line": {
+   "code": 0,
+   "lines": [
+    "成功：已切到「acct」，原先用的是other@example.com"
+   ]
+  },
+  "use_slot": {
+   "code": 1,
+   "lines": [
+    "失败：已用 40.5%，低于切换线 95%，没有切"
+   ]
+  },
+  "who": "test.user@example.com"
+ },
+ "use_slot": {
+  "already": {
+   "code": 0,
+   "lines": [
+    "成功：已经是这一格了：other 欧洲 eu-central-1"
+   ]
+  },
+  "outside": {
+   "code": 1,
+   "lines": [
+    "失败：没切成「acct」欧洲 eu-central-1：这一格不在账号池里（原先用的是test.user@example.com）"
+   ]
+  },
+  "switch": {
+   "code": 0,
+   "lines": [
+    "成功：已切到「acct」美国 us-east-1，原先用的是other@example.com"
+   ]
+  },
+  "who": "test.user@example.com"
+ },
+ "watch_amount_line": {
+  "state": {
+   "detail": "所有账号和区域的额度都快用完了，没有可切的",
+   "status": "all_full"
+  },
+  "tick": {
+   "lines": [
+    "[00:00:00] all_full：所有账号和区域的额度都快用完了，没有可切的"
+   ],
+   "off": false
+  },
+  "who": "test.user@example.com"
+ },
+ "watch_busy_terminal": {
+  "tick": {
+   "lines": [
+    "[00:00:00] switched：没等空下来，已切换到「acct」美国 us-east-1，已用 40%"
+   ],
+   "off": false
+  },
+  "who": "test.user@example.com"
+ },
+ "watch_off": {
+  "first": {
+   "lines": [
+    "[00:00:00] 自动切换没打开，只看着，不会切。要切请先在设置里打开自动切换",
+    "[00:00:00] 额度：已用 105 / 上限 100，剩余 0"
+   ],
+   "off": true
+  },
+  "second": {
+   "lines": [
+    "[00:00:00] 额度：已用 105 / 上限 100，剩余 0"
+   ],
+   "off": true
+  },
+  "who": "other@example.com"
+ },
+ "watch_on_below_line": {
+  "state": {
+   "detail": "已用 40%，不用切",
+   "status": "ok"
+  },
+  "tick": {
+   "lines": [
+    "[00:00:00] ok：已用 40%，不用切"
+   ],
+   "off": false
+  },
+  "who": "test.user@example.com"
+ },
+ "watch_on_over_line": {
+  "state": {
+   "detail": "已切换到「acct」美国 us-east-1，已用 40%",
+   "status": "switched"
+  },
+  "tick": {
+   "lines": [
+    "[00:00:00] switched：已切换到「acct」美国 us-east-1，已用 40%"
+   ],
+   "off": false
+  },
+  "who": "test.user@example.com"
+ }
+}
