@@ -1,0 +1,224 @@
+# 池服务部署手册
+
+照着做。每一步开头写了在哪台机器执行。
+
+三台机器：
+
+| 名字 | 是什么 |
+|---|---|
+| 你的 Mac | 打代码包、传文件 |
+| 池服务器 | 测试服务器（Ubuntu 24.04），跑池服务 |
+| 备份机 | 另一台机器，放数据库备份 |
+
+下面用到的尖括号内容要换成真实值：`<池服务器>` 是池服务器的地址，`<备份机>` 是备份机的地址。
+
+## 1. 取代码包
+
+在你的 Mac 上执行，目录是 ShiftKey 仓库：
+
+```bash
+cd <ShiftKey 仓库目录>
+git archive --format=tar.gz --prefix=shiftkey/ -o /tmp/shiftkey-pool.tar.gz HEAD poolsvc deploy/pool
+scp /tmp/shiftkey-pool.tar.gz ubuntu@<池服务器>:/tmp/
+```
+
+成功：`scp` 打印传输完成，没有报错。
+
+## 2. 装环境
+
+在池服务器上执行：
+
+```bash
+sudo apt-get install -y python3 python3-cryptography sqlite3
+sudo mkdir -p /opt
+sudo tar -xzf /tmp/shiftkey-pool.tar.gz -C /opt
+python3 -c "import cryptography; print('cryptography ok')"
+```
+
+成功：最后一行打印 `cryptography ok`。
+
+建服务用户和目录：
+
+```bash
+sudo useradd --system --home-dir /var/lib/shiftkey-pool --shell /usr/sbin/nologin shiftkey-pool
+sudo mkdir -p /etc/shiftkey-pool/tls
+sudo mkdir -p /var/lib/shiftkey-pool
+sudo chown shiftkey-pool:shiftkey-pool /var/lib/shiftkey-pool
+sudo chmod 700 /var/lib/shiftkey-pool
+```
+
+成功：没有输出。
+
+## 3. 写配置
+
+在池服务器上执行：
+
+```bash
+sudo cp /opt/shiftkey/deploy/pool/pool.env.example /etc/shiftkey-pool/pool.env
+sudo chmod 600 /etc/shiftkey-pool/pool.env
+sudoedit /etc/shiftkey-pool/pool.env
+```
+
+在编辑器里填写空着的值（飞书应用密钥、告警群机器人地址等）。密钥只在编辑器里填，不要写进命令行。
+
+只看有哪些键，不看值：
+
+```bash
+sudo cut -d= -f1 /etc/shiftkey-pool/pool.env
+```
+
+成功：打印 10 个键名，从 `POOL_DATA_DIR` 到 `POOL_ALERT_WEBHOOK`。
+
+## 4. 放证书
+
+在你的 Mac 上执行，把公司内网证书传到池服务器：
+
+```bash
+scp server.crt server.key ubuntu@<池服务器>:/tmp/
+```
+
+在池服务器上执行：
+
+```bash
+sudo mv /tmp/server.crt /etc/shiftkey-pool/tls/server.crt
+sudo mv /tmp/server.key /etc/shiftkey-pool/tls/server.key
+sudo chown shiftkey-pool:shiftkey-pool /etc/shiftkey-pool/tls/server.crt /etc/shiftkey-pool/tls/server.key
+sudo chmod 600 /etc/shiftkey-pool/tls/server.key
+```
+
+成功：没有输出。
+
+## 5. 初始化
+
+在池服务器上执行：
+
+```bash
+cd /opt/shiftkey
+sudo -u shiftkey-pool env POOL_DATA_DIR=/var/lib/shiftkey-pool python3 -m poolsvc.main init
+```
+
+成功：打印两行，`已生成密钥文件（0600）：/var/lib/shiftkey-pool/pool.key。...` 和 `数据库已就绪：/var/lib/shiftkey-pool/pool.db`。重复执行时第一行变成「密钥文件已存在，保持不动」，不会覆盖。
+
+马上把密钥文件另存两处离线保管。备份不带它，丢了它，库里的令牌就解不开。
+
+在池服务器上执行，看权限：
+
+```bash
+sudo ls -l /var/lib/shiftkey-pool/pool.key
+```
+
+成功：权限显示 `-rw-------`，属主 `shiftkey-pool`。用公司批准的方式把这个文件存到两处离线位置。
+
+## 6. 启动
+
+在池服务器上执行：
+
+```bash
+sudo cp /opt/shiftkey/deploy/pool/shiftkey-pool.service /etc/systemd/system/shiftkey-pool.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now shiftkey-pool
+sudo systemctl status shiftkey-pool --no-pager
+```
+
+成功：状态行是 `active (running)`。
+
+## 7. 查健康
+
+在池服务器上执行：
+
+```bash
+curl --cacert /etc/shiftkey-pool/tls/server.crt https://localhost:8443/health
+```
+
+成功：返回 `{"status": "ok", "version": ..., "time": ...}`，状态码 200。如果证书名和 `localhost` 对不上，把地址换成证书上的域名。
+
+看日志，确认没有令牌：
+
+```bash
+sudo journalctl -u shiftkey-pool -n 20 --no-pager
+```
+
+成功：有 `serve 0.0.0.0:8443`，没有报错。
+
+## 8. 每天备份
+
+先在池服务器上手动备份一次。
+
+先让池服务器能免密码登录备份机（只做一次）。在池服务器上执行：
+
+```bash
+sudo ssh-keygen -t ed25519 -f /root/.ssh/id_ed25519_pool_backup -N ""
+sudo ssh-copy-id -i /root/.ssh/id_ed25519_pool_backup.pub backup@<备份机>
+```
+
+在备份机上先建目录：
+
+```bash
+mkdir -p /srv/shiftkey-pool-backup
+```
+
+在池服务器上执行：
+
+```bash
+sudo env POOL_DATA_DIR=/var/lib/shiftkey-pool BACKUP_DIR=/var/backups/shiftkey-pool BACKUP_REMOTE=backup@<备份机>:/srv/shiftkey-pool-backup bash /opt/shiftkey/deploy/pool/backup.sh
+```
+
+成功：打印 `已备份：/var/backups/shiftkey-pool/pool-<时间>.db` 和 `已拷到另一台机器：...`。
+
+确认备份机上有文件，在备份机上执行：
+
+```bash
+ls -l /srv/shiftkey-pool-backup
+```
+
+成功：看到 `pool-<时间>.db`，且没有 `pool.key`。
+
+每天自动跑。在池服务器上执行：
+
+```bash
+sudo crontab -e
+```
+
+加一行：
+
+```text
+17 3 * * * POOL_DATA_DIR=/var/lib/shiftkey-pool BACKUP_DIR=/var/backups/shiftkey-pool BACKUP_REMOTE=backup@<备份机>:/srv/shiftkey-pool-backup /opt/shiftkey/deploy/pool/backup.sh
+```
+
+成功：第二天 `ls -l /srv/shiftkey-pool-backup` 多一份。超过 30 份时最旧的自动清掉。
+
+## 9. 恢复演练（上线前一次，之后每季度一次）
+
+在一台不是正式池服务器的机器上演练，或在池服务器上先停服务。下面按池服务器写。
+
+先取回最近一份备份。在池服务器上执行：
+
+```bash
+mkdir -p /tmp/restore-drill
+scp backup@<备份机>:/srv/shiftkey-pool-backup/pool-*.db /tmp/restore-drill/
+ls -1 /tmp/restore-drill
+```
+
+成功：列出备份文件。
+
+恢复，需要第 5 步另存的密钥文件副本，下面假设放在 `/root/pool.key.offline`。在池服务器上执行：
+
+```bash
+sudo env POOL_DATA_DIR=/var/lib/shiftkey-pool BACKUP_DIR=/tmp/restore-drill bash /opt/shiftkey/deploy/pool/restore.sh /root/pool.key.offline
+```
+
+成功：打印 `已恢复：/var/lib/shiftkey-pool/pool.db（来自 /tmp/restore-drill/pool-<时间>.db）`。脚本会停服务、放回密钥文件和最近一份库、再启动。如果密钥文件和现有的不一样，脚本报「已存在且和你给的密钥文件不同，不覆盖」并停下，这时先核对密钥。
+
+再查一次健康：
+
+```bash
+curl --cacert /etc/shiftkey-pool/tls/server.crt https://localhost:8443/health
+```
+
+成功：返回 `"status": "ok"`。设备下次续租会自动恢复。
+
+演练完删临时文件：
+
+```bash
+rm -rf /tmp/restore-drill
+```
