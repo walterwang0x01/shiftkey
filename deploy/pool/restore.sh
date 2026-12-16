@@ -60,6 +60,9 @@ if [ ! -f "${POOL_KEY_PATH}" ]; then
   cp "${key_src}" "${POOL_KEY_PATH}"
 fi
 chmod 600 "${POOL_KEY_PATH}"
+if [ "$(id -u)" = "0" ] && id shiftkey-pool >/dev/null 2>&1; then
+  chown shiftkey-pool:shiftkey-pool "${POOL_KEY_PATH}"      # 密钥不在数据目录时，服务用户也要读得到
+fi
 
 rm -f "${POOL_DB_PATH}-wal" "${POOL_DB_PATH}-shm"
 cp "${backup}" "${POOL_DB_PATH}.restoring"

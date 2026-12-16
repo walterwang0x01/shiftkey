@@ -16,6 +16,7 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 -m poolsvc.main serve --data-dir ${POOL_DATA_DIR}
 Restart=on-failure
 RestartSec=10
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 

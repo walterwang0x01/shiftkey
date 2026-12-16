@@ -146,6 +146,18 @@ class PoolDeployFilesTest(unittest.TestCase):
         self.assertIn("${POOL_DATA_DIR}", text)
         self.assertNotIn("/var/lib/shiftkey-pool", re.sub(r"(?m)^#.*$", "", text))
 
+    def test_s4_service_umask_and_key_not_in_data_dir(self):
+        with open(os.path.join(DEPLOY, "shiftkey-pool.service"), encoding="utf-8") as f:
+            self.assertIn("UMask=0077", f.read())
+        with open(os.path.join(DEPLOY, "pool.env.example"), encoding="utf-8") as f:
+            env = dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line)
+        self.assertEqual(env["POOL_KEY_PATH"], "/etc/shiftkey-pool/pool.key")
+        self.assertFalse(env["POOL_KEY_PATH"].startswith(env["POOL_DATA_DIR"]))
+        with open(os.path.join(DEPLOY, "DEPLOY.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("/etc/shiftkey-pool/pool.key", text)
+        self.assertNotIn("/var/lib/shiftkey-pool/pool.key", text)
+
     def test_deploy_md_has_no_trailing_comments_or_secret_args(self):
         with open(os.path.join(DEPLOY, "DEPLOY.md"), encoding="utf-8") as f:
             text = f.read()

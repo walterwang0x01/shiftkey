@@ -33,6 +33,7 @@ def cmd_init(cfg: config.Config) -> int:
         db.init_db(conn)
     finally:
         conn.close()
+    os.chmod(cfg.db_path, 0o600)        # 不靠 umask：库里有加密令牌和人员信息
     print("数据库已就绪：%s" % cfg.db_path)
     return 0
 

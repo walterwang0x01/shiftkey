@@ -93,18 +93,23 @@ sudo chmod 600 /etc/shiftkey-pool/tls/server.key
 在池服务器上执行：
 
 ```bash
+sudo chown root:shiftkey-pool /etc/shiftkey-pool
+sudo chmod 770 /etc/shiftkey-pool
 cd /opt/shiftkey
-sudo -u shiftkey-pool env POOL_DATA_DIR=/var/lib/shiftkey-pool python3 -m poolsvc.main init
+sudo -u shiftkey-pool env POOL_DATA_DIR=/var/lib/shiftkey-pool POOL_KEY_PATH=/etc/shiftkey-pool/pool.key python3 -m poolsvc.main init
+sudo chmod 750 /etc/shiftkey-pool
 ```
 
-成功：打印两行，`已生成密钥文件（0600）：/var/lib/shiftkey-pool/pool.key。...` 和 `数据库已就绪：/var/lib/shiftkey-pool/pool.db`。重复执行时第一行变成「密钥文件已存在，保持不动」，不会覆盖。
+密钥文件放在 `/etc/shiftkey-pool/`，和数据库不在同一个目录，按目录做的备份或快照不会把两者一起带走。上面前两条和最后一条只是让服务用户在 init 时能写入，init 完把目录收回 750。
+
+成功：打印两行，`已生成密钥文件（0600）：/etc/shiftkey-pool/pool.key。...` 和 `数据库已就绪：/var/lib/shiftkey-pool/pool.db`。重复执行时第一行变成「密钥文件已存在，保持不动」，不会覆盖。
 
 马上把密钥文件另存两处离线保管。备份不带它，丢了它，库里的令牌就解不开。
 
 在池服务器上执行，看权限：
 
 ```bash
-sudo ls -l /var/lib/shiftkey-pool/pool.key
+sudo ls -l /etc/shiftkey-pool/pool.key
 ```
 
 成功：权限显示 `-rw-------`，属主 `shiftkey-pool`。用公司批准的方式把这个文件存到两处离线位置。
@@ -204,7 +209,7 @@ ls -1 /tmp/restore-drill
 恢复，需要第 5 步另存的密钥文件副本，下面假设放在 `/root/pool.key.offline`。在池服务器上执行：
 
 ```bash
-sudo env POOL_DATA_DIR=/var/lib/shiftkey-pool BACKUP_DIR=/tmp/restore-drill bash /opt/shiftkey/deploy/pool/restore.sh /root/pool.key.offline
+sudo env POOL_DATA_DIR=/var/lib/shiftkey-pool POOL_KEY_PATH=/etc/shiftkey-pool/pool.key BACKUP_DIR=/tmp/restore-drill bash /opt/shiftkey/deploy/pool/restore.sh /root/pool.key.offline
 ```
 
 成功：打印 `已恢复：/var/lib/shiftkey-pool/pool.db（来自 /tmp/restore-drill/pool-<时间>.db）`。脚本会停服务、放回密钥文件和最近一份库、再启动。如果密钥文件和现有的不一样，脚本报「已存在且和你给的密钥文件不同，不覆盖」并停下，这时先核对密钥。

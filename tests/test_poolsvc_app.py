@@ -294,6 +294,15 @@ class MainTest(unittest.TestCase):
         self.assertTrue(conn.execute("SELECT name FROM sqlite_master WHERE name='leases'").fetchone())
         conn.close()
 
+    def test_s4_init_makes_db_0600_even_with_open_umask(self):
+        d = S.make_tmp_dir()
+        old = os.umask(0o022)
+        try:
+            self.assertEqual(main.run(["init", "--data-dir", d]), 0)
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(os.path.join(d, "pool.db")).st_mode & 0o777, 0o600)
+
     def test_serve_refuses_without_tls_or_bad_key(self):
         d = S.make_tmp_dir()
         main.run(["init", "--data-dir", d])
