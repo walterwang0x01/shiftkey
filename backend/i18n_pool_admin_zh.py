@@ -1,2 +1,38 @@
 """号池 admin 文案（中文）：归 T20，键都以 pool. 开头。"""
-ZH = {}
+ZH = {
+    "pool.admin_usage": (
+        "用法：\n"
+        "  pool push [--alias 别名] [--label 标签]...   把本机当前登录入池\n"
+        "  pool import <文件.skex>                      把 .skex 里的账号入池\n"
+        "  pool list [--limit N]                        看池里的账号\n"
+        "  pool devices [--person 人员号] [--all]       看设备\n"
+        "  pool log [--actor 人员号] [--action 动作] [--target 对象] [--from 时间] [--to 时间] [--limit N]\n"
+        "  pool revoke <设备号>                         吊销设备"),
+    "pool.admin_bad_alias": "别名不合格：不超过 64 个字符，不能是邮箱",
+    "pool.admin_bad_label": "标签不合格：最多 20 个，每个不超过 32 个字符，只能是字母、数字、下划线、连字符",
+    "pool.admin_bad_limit": "--limit 要是 1 到 500 的整数",
+    "pool.admin_login_unreadable": "读不到本机当前登录的令牌，先用 kiro-cli 登录",
+    "pool.admin_push_done": "已入池：{alias}（{result}，状态 {status}）",
+    "pool.admin_result_created": "新建",
+    "pool.admin_result_updated": "更新",
+    "pool.admin_import_unreadable": "读不了这个文件",
+    "pool.admin_import_empty": "文件里没有能入池的账号",
+    "pool.admin_import_done": "入池完成：新建 {created} 个，更新 {updated} 个，失败 {failed} 个",
+    "pool.admin_import_failed_item": "  失败：{name}",
+    "pool.admin_import_skipped": "跳过 {count} 个认不出身份的账号",
+    "pool.admin_list_header": "池里共 {count} 个账号",
+    "pool.admin_list_row": "{alias}  {status}  已用 {used}/{limit}  超额 {overage}  在用 {users} 人  标签 {labels}{stale}  {account_id}",
+    "pool.admin_stale": "  读数过期",
+    "pool.admin_no_labels": "-",
+    "pool.admin_devices_header": "共 {count} 台设备",
+    "pool.admin_device_row": "{name}  {os}  {person}  {revoked}最近续租 {renew}  在用 {account}  {device_id}",
+    "pool.admin_revoked_tag": "已吊销  ",
+    "pool.admin_log_header": "共 {count} 条记录",
+    "pool.admin_log_row": "{ts}  {actor}  {action}  {target}",
+    "pool.admin_revoke_done": "已吊销设备 {device_id}：收回 {leases} 个租约，{accounts} 个号标为需重新登录",
+    "pool.admin_forbidden": "无权限：这个命令只有管理员能用",
+    "pool.admin_token_rejected": "号池不认这台设备的令牌，先重新运行 pool join",
+    "pool.admin_not_found": "号池里没有这一项",
+    "pool.admin_invalid": "号池认为请求内容不对（{code}）",
+    "pool.admin_too_large": "一次发的内容太大",
+}
