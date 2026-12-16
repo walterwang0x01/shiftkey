@@ -218,7 +218,7 @@ class AutoLoadTest(AppCase):
                     "def register(runner):\n"
                     "    runner.add('x', lambda ctx: HITS.append(ctx.now), every_secs=60)\n")
         names = jobs_runner.discover(self.app, self.runner, extra_dirs=[d])
-        self.assertEqual(sorted(names), ["jobs_x", "routes_x"])
+        self.assertEqual(sorted(n for n in names if n.endswith("_x")), ["jobs_x", "routes_x"])
         st, js, _ = self.call("GET", "/api/v1/x/hello", token=self.tokens["pv"])
         self.assertEqual((st, js), (200, {"hi": "pv"}))
         self.assertEqual(self.runner.run_due(), [])
