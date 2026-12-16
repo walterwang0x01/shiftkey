@@ -274,6 +274,33 @@ class DeviceConfirmTest(AuthCase):
         self.assertEqual(self.callback(_state_of(r.getheader("Location")))[0], 302)
 
 
+class RoleAuditTest(AuthCase):
+    """M4：登录时角色变了要写 role_sync 审计，名字变了不记。"""
+
+    def role_rows(self):
+        return [(r[0], r[1], r[2]) for r in self.conn.execute(
+            "SELECT actor, before, after FROM audit WHERE action='role_sync' AND before IS NOT NULL").fetchall()]
+
+    def test_role_change_on_login_is_audited(self):
+        first = self.join("code-c")
+        pid = first["person"]["person_id"]
+        self.assertEqual(self.role_rows(), [])
+        self.feishu.admins.add("ou_c")
+        self.join("code-c")
+        rows = self.role_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], pid)
+        self.assertEqual(json.loads(rows[0][1])["role"], "user")
+        self.assertEqual(json.loads(rows[0][2])["role"], "admin")
+
+    def test_name_change_alone_is_not_audited(self):
+        self.join("code-c")
+        self.feishu.people["code-c"] = ("ou_c", "丙改名")
+        self.join("code-c")
+        self.assertEqual(self.role_rows(), [])
+        self.assertEqual(self.conn.execute("SELECT name FROM people WHERE feishu_id='ou_c'").fetchone()[0], "丙改名")
+
+
 class CallbackStateTest(AuthCase):
     def test_forged_or_reused_or_expired_state(self):
         for state in ("", "forged-state"):

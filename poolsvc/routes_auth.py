@@ -163,7 +163,11 @@ def _upsert_person(req, conn, identity: dict, role) -> str:
         return pid
     if row[1] != "active":
         raise ApiError(403, "person_disabled", "这个人已停用")
-    conn.execute("UPDATE people SET name=?, role=? WHERE id=?", (name, role or row[2], row[0]))
+    new_role = role or row[2]
+    conn.execute("UPDATE people SET name=?, role=? WHERE id=?", (name, new_role, row[0]))
+    if new_role != row[2]:        # 只记角色变化，名字变化不记
+        audit.write(conn, row[0], "role_sync", row[0], before={"role": row[2]}, after={"role": new_role},
+                    now=req.now)
     return row[0]
 
 
