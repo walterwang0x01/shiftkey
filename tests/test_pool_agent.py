@@ -159,7 +159,7 @@ class BorrowTests(AgentCase):
         self.tick()
         self.assertEqual(self.calls(SWITCH1), [])
 
-    def test_bad_credential_changes_no_account_then_reports_login_failed(self):
+    def test_bad_credential_changes_no_account_then_asks_switch_manual(self):
         bad = self.grant("srcA")
         bad[1]["credential"] = {"kind": "full", "version": 1, "data_b64": "###"}
         self.pool.responses[ACQUIRE] = bad
@@ -167,7 +167,36 @@ class BorrowTests(AgentCase):
         self.tick()
         self.assertEqual(self.names(), ["mine"])
         self.assertEqual(read_kv(self.db), before)
-        self.assertTrue(pool_agent.load_state()["login_failed"])
+        st = pool_agent.load_state()
+        self.assertTrue(st["install_failed"])
+        self.assertFalse(st["login_failed"])
+        self.pool.responses[SWITCH1] = self.grant("srcB", lease_id="L2")
+        self.tick()
+        self.assertEqual(self.calls(RENEW1), [])                           # S2：不走续租，也不带 login_error
+        self.assertEqual(json.loads(self.calls(SWITCH1)[0]["body"])["reason"], "manual")
+        self.assertEqual(pool_agent.load_state()["lease"]["lease_id"], "L2")
+        self.assertFalse(pool_agent.load_state()["install_failed"])
+        self.assertEqual(self.store.current()["email"], EMAIL_B)
+
+    def test_s2_local_write_failure_asks_switch_manual_not_login_error(self):
+        self.pool.responses[ACQUIRE] = self.grant("srcA")
+        with mock.patch.object(pool_agent.export_import, "_write_account", return_value=False):
+            self.tick()
+        self.assertTrue(pool_agent.load_state()["install_failed"])
+        self.pool.responses[SWITCH1] = self.grant("srcB", lease_id="L2")
+        self.tick()
+        body = json.loads(self.calls(SWITCH1)[0]["body"])
+        self.assertEqual(body["reason"], "manual")
+        self.assertNotIn("login_error", json.dumps([json.loads(r["body"] or "{}") for r in self.calls()]))
+
+    def test_s2_kiro_cli_cannot_read_login_still_reports_login_failed(self):
+        self.pool.responses[ACQUIRE] = self.grant("srcA")
+        dead = (False, "切到x没有生效（切完读不到 kiro-cli 的登录信息），已换回原来的账号。", False)
+        with mock.patch.object(pool_agent.manual_switch, "use_account_checked", return_value=dead):
+            self.tick()
+        st = pool_agent.load_state()
+        self.assertTrue(st["login_failed"])
+        self.assertFalse(st["install_failed"])
         self.pool.responses[RENEW1] = (200, {"action": "keep", "lease": lease()}, {})
         self.tick()
         self.assertEqual(json.loads(self.calls(RENEW1)[0]["body"])["login_error"], {"kind": "login_failed"})

@@ -44,7 +44,7 @@ def _root(root):
 
 
 def _blank():
-    return {"lease": None, "borrowed": [], "segments": [], "login_failed": False}
+    return {"lease": None, "borrowed": [], "segments": [], "login_failed": False, "install_failed": False}
 
 
 def load_state(root=None):
@@ -62,6 +62,7 @@ def load_state(root=None):
         if isinstance(data.get("segments"), list):
             out["segments"] = [s for s in data["segments"] if isinstance(s, list) and len(s) == 2]
         out["login_failed"] = bool(data.get("login_failed"))
+        out["install_failed"] = bool(data.get("install_failed"))
     return out
 
 
@@ -179,6 +180,7 @@ def _install(store, state, root, grant, now_ms):
                       "switch_at": lease.get("switch_at"), "stop_at": lease.get("stop_at"),
                       "cred_version": cred.get("version")}
     state["login_failed"] = False
+    state["install_failed"] = False
     state["segments"].append([now_ms, lease.get("account_id", "")])
     state["segments"] = state["segments"][-KEEP_SEGMENTS:]
     return True, ""
@@ -206,6 +208,7 @@ class _Tick:
         _drop_borrowed(self.store, self.state, self.root)
         self.state["lease"] = None
         self.state["login_failed"] = False
+        self.state["install_failed"] = False
         save_state(self.state, self.root)
         self.say("pool.agent_not_yours", code=res.code)
 
@@ -254,12 +257,17 @@ class _Tick:
             self.say(key, alias=self.state["lease"]["alias"])
         else:
             self.say("pool.agent_install_failed", why=why)
-            # 服务端已经给了租约：记下来，下次续租带上 login_error，让服务端换号（不然会一直拿到同一个坏包）
+            # 服务端已经给了租约：记下来，下个周期向服务端申请换号（不然会一直拿到同一个坏包）。
+            # 只有 kiro-cli 明确读不到登录（切完 whoami 没有结果）才当作「号登录失效」，续租时带 login_error；
+            # 写文件失败、令牌包格式不对、切换命令失败等本机问题走 switch（reason=manual），不让共享号被标成需重新登录。
+            # shortcut: 「kiro-cli 明确报登录失效」用切换核对里「读不到登录信息」这句来认；要更准就让 use_account_checked 返回种类。
+            login_dead = i18n.t("switch_check.why_no_whoami") in str(why)
             new = data.get("lease") if isinstance(data.get("lease"), dict) else {}
             if new.get("lease_id"):
                 self.state["lease"] = {"lease_id": new["lease_id"], "account_id": new.get("account_id", ""),
                                        "alias": new.get("alias", ""), "local_name": "", "cred_version": None}
-            self.state["login_failed"] = True
+            self.state["login_failed"] = login_dead
+            self.state["install_failed"] = not login_dead
             save_state(self.state, self.root)
         return ok
 
@@ -320,13 +328,16 @@ class _Tick:
         # 上次崩在换号半路留下的、已不是当前租约的借来的号，先清掉（只清记在册的）。
         # 没有租约、或导入失败等换号时不清：不在服务没答话时凭空删号，等下次借到号落地时一起清。
         cur = (self.state["lease"] or {}).get("local_name")
-        if self.state["lease"] and not self.state["login_failed"] \
+        if self.state["lease"] and not self.state["login_failed"] and not self.state["install_failed"] \
                 and any(n != cur for n in self.state["borrowed"]):
             _drop_borrowed(self.store, self.state, self.root, keep=cur)
             save_state(self.state, self.root)
         self.report = self.collect()
         if self.state["lease"] is not None:
-            self.renew()
+            if self.state["install_failed"]:
+                self.switch("manual", None)        # 本机装不上这个号：换一个，不报登录失效
+            else:
+                self.renew()
             return
         # 守卫只在开始借号前问：已经借到之后本机会有「自己的号加借来的号」，不能因此停掉续租
         ok, why = pool_guard.check_single_account(self.store)
