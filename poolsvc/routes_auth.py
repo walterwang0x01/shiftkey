@@ -123,7 +123,7 @@ def device_poll(req):
         if claimed != 1:
             raise _gone()
         db.add_device(conn, device_id, person_id, token, now=now, name=dev_name, os_name=dev_os)
-        audit.write(conn, person_id, "device.join", device_id,
+        audit.write(conn, person_id, "device_register", device_id,
                     after={"name": dev_name, "os": dev_os}, now=now)
     return {"status": "done", "device_token": token, "device_id": device_id,
             "person": {"person_id": person[0], "name": person[1], "role": _api_role(person[2])}}
@@ -153,7 +153,7 @@ def _upsert_person(req, conn, identity: dict, role) -> str:
     if row is None:
         pid = "p_" + secrets.token_hex(8)
         db.add_person(conn, pid, name, now=req.now, feishu_id=open_id, role=role or "user")
-        audit.write(conn, pid, "person.create", pid, after={"name": name, "role": role or "user"}, now=req.now)
+        audit.write(conn, pid, "role_sync", pid, after={"name": name, "role": role or "user"}, now=req.now)
         return pid
     if row[1] != "active":
         raise ApiError(403, "person_disabled", "这个人已停用")
@@ -186,8 +186,6 @@ def feishu_callback(req):
                 raise ApiError(400, "invalid_state", "登录链接已用过")
             token = auth.create_web_session(conn, person_id, now=now, ttl=req.app.cfg.web_session_secs) \
                 if is_web else None
-            if is_web:
-                audit.write(conn, person_id, "web.login", person_id, now=now)
     except FeishuError:
         raise ApiError(502, "feishu_unavailable", "飞书暂时不可用，请稍后重试")
     except ApiError as e:
@@ -210,7 +208,6 @@ def web_login(req):
 
 def web_logout(req):
     auth.delete_web_session(req.conn, req.identity.session_token)
-    audit.write(req.conn, req.identity.person_id, "web.logout", req.identity.person_id, now=req.now)
     return Response(204, b"", "text/plain; charset=utf-8", {"Set-Cookie": cookie_header("", 0)})
 
 

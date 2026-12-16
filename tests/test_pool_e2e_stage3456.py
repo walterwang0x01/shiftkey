@@ -242,7 +242,7 @@ class Stage4(E2ECase):
         self.assertEqual(self.server.sql("SELECT status FROM accounts WHERE id=?", (a.id,))[0][0], "available")
         self.assertEqual(self.server.sql("SELECT COUNT(*) FROM config WHERE key='pool_switch_at'")[0][0], 0)
         self.assertEqual(self.server.sql("SELECT COUNT(*) FROM audit WHERE actor=? AND action NOT IN "
-                                         "('device.join','person.create','web.login')", (vera.person_id,))[0][0], 0)
+                                         "('device_register','role_sync')", (vera.person_id,))[0][0], 0)
 
 
 class Stage5(E2ECase):

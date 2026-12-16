@@ -1,11 +1,4 @@
-"""账号池端到端验收（T29）发现的产品缺陷。
-
-每条用例按 v8 / api-contract 的正确行为写，目前产品代码做不到，所以用 unittest.expectedFailure 标出：
-全量测试里它们算「预期失败」不让整体变红；哪天缺陷修了，用例会变成「意外成功」提醒去掉标记。
-想看真实失败原因：POOL_E2E_SHOW_DEFECTS=1 python3 -s -m unittest test_pool_e2e_defects。
-T29 不修产品代码，每条缺陷的文件和行号写在对应用例的文档字符串里，同样列进 work_report。
-"""
-import os
+"""账号池端到端验收（T29）发现的 4 个产品缺陷，T34 已修；这里留作回归用例，按 v8 / api-contract 的正确行为写。"""
 import unittest
 
 import _support  # noqa: F401  整进程防护
@@ -14,13 +7,6 @@ from test_pool_e2e_harness import E2ECase
 import export_import
 import pool_client
 import pool_cmd_admin
-
-KNOWN = os.environ.get("POOL_E2E_SHOW_DEFECTS") != "1"
-
-
-def known_defect(fn):
-    return unittest.expectedFailure(fn) if KNOWN else fn
-
 
 # api-contract.md 第 7 节：写审计的任务只许用这些动作名
 CONTRACT_AUDIT_ACTIONS = {"account_push", "account_import", "account_remove", "account_labels_update",
@@ -83,7 +69,6 @@ class KnownDefects(E2ECase):
         types = {r[0] for r in self.server.sql("SELECT type FROM alerts")}
         self.assertIn("device_offline", types)
 
-    @known_defect
     def test_s4_defect_audit_action_names_are_in_the_contract_list(self):
         """缺陷 4（小）：审计动作名不在 api-contract.md 第 7 节的名单里。
 
