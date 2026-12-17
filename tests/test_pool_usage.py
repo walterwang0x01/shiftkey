@@ -38,6 +38,28 @@ def sha(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def iso(ms):
+    import datetime
+    d = datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc)
+    return d.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (ms % 1000)
+
+
+def v3_line(turn, credits, ms, kind="usage_summary"):
+    return json.dumps({"id": turn + "-usage", "timestamp": iso(ms), "payload": {
+        "type": kind, "turnId": turn,
+        "promptTurnSummaries": [{"unit": "credit", "unitPlural": "credits", "usage": c} for c in credits]}})
+
+
+def make_v3(root, sess, lines, h="bfa63d507d27e2a9"):
+    """在 root/.kiro/sessions/<h>/<sess>/messages.jsonl 写 V3 会话；返回会话根目录。"""
+    d = os.path.join(root, ".kiro", "sessions", h, sess)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "messages.jsonl"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.utime(os.path.join(d, "messages.jsonl"), (T0 / 1000 + 100, T0 / 1000 + 100))  # 文件时间晚于所有行，像真文件
+    return os.path.join(root, ".kiro", "sessions")
+
+
 class UsageCase(TempCase):
     def setUp(self):
         super().setUp()
@@ -145,3 +167,77 @@ class TestReadOnly(UsageCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestV3(UsageCase):
+    def test_v3_normal_turns_summed_and_split_by_time(self):
+        sd = make_v3(self.tmp, "sess_a", [
+            '{"id":"u","payload":{"type":"user"}}',
+            v3_line("t1", [0.25, 0.25], T0 + 1000),
+            v3_line("t2", [1.0], T0 + 5000),
+            v3_line("t3", [], T0 + 6000)])
+        rep = pool_usage.collect(None, self.cur, [(T0, "old"), (T0 + 5000, "new")], sd)
+        got = {i["account_id"]: i["credit"] for i in rep["items"]}
+        self.assertEqual(got, {"old": 0.5, "new": 1.0})
+        self.assertEqual(sum(i["turns"] for i in rep["items"]), 2)
+
+    def test_v2_and_v3_together_counted_once_each(self):
+        make_usage_db(self.db, [("a", "c1", [1.0], T0 + 1000)])
+        sd = make_v3(self.tmp, "sess_a", [v3_line("t1", [2.0], T0 + 2000)])
+        rep = pool_usage.collect(self.db, self.cur, [(T0, "acc")], sd)
+        self.assertAlmostEqual(self.total(rep), 3.0)
+        pool_usage.commit(self.cur, rep["report_id"])
+        self.assertIsNone(pool_usage.collect(self.db, self.cur, [(T0, "acc")], sd))
+
+    def test_same_turn_same_id_in_two_sessions_not_merged(self):
+        sd = make_v3(self.tmp, "sess_a", [v3_line("t1", [1.0], T0 + 1000)])
+        r = pool_usage.collect(None, self.cur, [(T0, "a")], sd)
+        pool_usage.commit(self.cur, r["report_id"])
+        make_v3(self.tmp, "sess_b", [v3_line("t1", [1.0], T0 + 1000)])
+        self.assertAlmostEqual(self.total(pool_usage.collect(None, self.cur, [(T0, "a")], sd)), 1.0)
+
+    def test_reread_after_commit_adds_nothing_and_new_line_is_picked(self):
+        lines = [v3_line("t1", [1.0], T0 + 1000)]
+        sd = make_v3(self.tmp, "sess_a", lines)
+        r = pool_usage.collect(None, self.cur, [(T0, "acc")], sd)
+        pool_usage.commit(self.cur, r["report_id"])
+        self.assertIsNone(pool_usage.collect(None, self.cur, [(T0, "acc")], sd))
+        make_v3(self.tmp, "sess_a", lines + [v3_line("t2", [0.5], T0 + 2000)])
+        r2 = pool_usage.collect(None, self.cur, [(T0, "acc")], sd)
+        self.assertAlmostEqual(self.total(r2), 0.5)
+
+    def test_bad_lines_are_skipped_and_counted(self):
+        sd = make_v3(self.tmp, "sess_a", [
+            "not json {\"usage_summary\"",
+            '{"timestamp":"bad","payload":{"type":"usage_summary","turnId":"x","promptTurnSummaries":[]}}',
+            '{"timestamp":"%s","payload":{"type":"usage_summary","turnId":"y","promptTurnSummaries":"oops"}}' % iso(T0),
+            v3_line("t1", [1.0], T0 + 1000),
+            v3_line("tool", [9.0], T0 + 1000, kind="tool_call")])
+        stats = {}
+        turns = pool_usage.read_v3_turns(sd, 0, stats)
+        self.assertEqual([t[2] for t in turns], [1.0])
+        self.assertEqual(stats["skipped"], 3)
+        self.assertAlmostEqual(self.total(pool_usage.collect(None, self.cur, [(T0, "a")], sd)), 1.0)
+
+    def test_empty_missing_or_unreadable_dirs(self):
+        empty = os.path.join(self.tmp, ".kiro", "sessions")
+        os.makedirs(os.path.join(empty, "h1", "sess_x"))
+        self.assertEqual(pool_usage.read_v3_turns(empty), [])
+        self.assertEqual(pool_usage.read_v3_turns(os.path.join(self.tmp, "nope")), [])
+        self.assertEqual(pool_usage.read_v3_turns(None), [])
+        self.assertIsNone(pool_usage.collect(None, self.cur, [(T0, "a")], empty))
+        self.assertEqual(pool_usage.sessions_dir(home=self.tmp), empty)
+        self.assertIsNone(pool_usage.sessions_dir(home=os.path.join(self.tmp, "none")))
+
+    def test_window_boundary_is_inclusive_at_since(self):
+        sd = make_v3(self.tmp, "sess_a", [
+            v3_line("a", [1.0], T0 + 999), v3_line("b", [2.0], T0 + 1000), v3_line("c", [4.0], T0 + 1001)])
+        got = [t[2] for t in pool_usage.read_v3_turns(sd, T0 + 1000)]
+        self.assertEqual(got, [2.0, 4.0])
+
+    def test_v3_files_unchanged(self):
+        sd = make_v3(self.tmp, "sess_a", [v3_line("t1", [1.0], T0 + 1000)])
+        f = os.path.join(sd, "bfa63d507d27e2a9", "sess_a", "messages.jsonl")
+        before = sha(f)
+        pool_usage.collect(None, self.cur, [(T0, "acc")], sd)
+        self.assertEqual(sha(f), before)

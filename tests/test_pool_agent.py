@@ -64,9 +64,10 @@ class AgentCase(TempCase):
         pool_client.save_token(TOKEN)
         self.reading = {"used": 100.0, "limit": 10000.0, "overage_used": 0.0, "resets": "2027-02-01"}
         self.lines = []
-        p = mock.patch.object(pool_usage, "db_path", return_value=None)
-        p.start()
-        self.addCleanup(p.stop)
+        for name in ("db_path", "sessions_dir"):
+            p = mock.patch.object(pool_usage, name, return_value=None)
+            p.start()
+            self.addCleanup(p.stop)
 
     def add(self, name, token, email):
         text = whoami_text(email, US_ARN)

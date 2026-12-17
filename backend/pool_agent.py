@@ -239,10 +239,11 @@ class _Tick:
     def collect(self):
         """本机新增用量的上报包；没有库、没有新用量、读不了都返回 None，不影响续租。"""
         db = pool_usage.db_path()
-        if not db:
+        sessions = pool_usage.sessions_dir()
+        if not db and not sessions:
             return None
         try:
-            return pool_usage.collect(db, self.cursor, self.state["segments"])
+            return pool_usage.collect(db, self.cursor, self.state["segments"], sessions)
         except Exception:
             return None
 

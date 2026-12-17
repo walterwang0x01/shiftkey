@@ -8,6 +8,13 @@ user_turn_metadata 只记这段对话「最近一轮」；usage_info 是列表�
 每轮的时间取自表列 updated_at（毫秒，整数）：这一行最后一次写入的时刻，
 一轮没结束时它还会变，所以游标按「每轮已报过多少」记差额，不会重复也不会丢。
 
+kiro-cli V3 不再写 conversations_v2，每个会话写 ~/.kiro/sessions/<hash>/<sess_id>/messages.jsonl
+（Mac 和 Linux 路径相同）。其中 payload.type == "usage_summary" 的一行是一轮：
+timestamp 是 ISO 时间（毫秒、Z），payload.promptTurnSummaries 是列表，每项 {"unit": "credit",
+"usage": 浮点数}，合计就是这一轮的 credit；轮的身份 = "v3|会话目录名|payload.turnId"。
+payload.value.usagePercentage 是上下文占比，不是额度，不读。V2 和 V3 是两处独立存储，
+轮的身份前缀不同，互不重复计数。
+
 流程：collect() 给出待发的包并把它存进游标文件（失败重发的是同一个包、同一个
 report_id）；上报成功后调 commit() 才前移游标。只读打开库，不改库。
 """
@@ -18,6 +25,7 @@ import json
 import os
 import sqlite3
 import time
+from datetime import datetime, timezone
 
 import os_select
 
@@ -33,6 +41,13 @@ def db_path(env=None, home=None):
     except Exception:
         return None
     return path if os.path.isfile(path) else None
+
+
+def sessions_dir(home=None):
+    """kiro-cli V3 的会话目录 <HOME>/.kiro/sessions；不存在返回 None。"""
+    home = home if home is not None else os.path.expanduser("~")
+    path = os.path.join(home, ".kiro", "sessions")
+    return path if os.path.isdir(path) else None
 
 
 def _iso(ms):
@@ -79,6 +94,88 @@ def read_turns(path, since_ms=0):
         if credit is None or not isinstance(updated, int):
             continue
         out.append(("%s|%s" % (key, cont), updated, credit))
+    return out
+
+
+def _ts_ms(text):
+    """V3 的 ISO 时间（如 2026-12-17T05:56:02.281Z）转毫秒；认不出返回 None。"""
+    if not isinstance(text, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(round(dt.timestamp() * 1000))
+
+
+def _v3_line(line):
+    """一行 messages.jsonl → (turn_id, at_ms, credit)；不是用量行返回 None，格式不认识返回 False。"""
+    if '"usage_summary"' not in line:
+        return None
+    try:
+        d = json.loads(line)
+        p = d["payload"]
+        if p.get("type") != "usage_summary":
+            return None
+        items = p["promptTurnSummaries"]
+        at = _ts_ms(d.get("timestamp"))
+        tid = str(p.get("turnId") or d.get("id") or "")
+        if not isinstance(items, list) or at is None or not tid:
+            return False
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return False
+    total = 0.0
+    for it in items:
+        v = it.get("usage") if isinstance(it, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            total += float(v)
+    return tid, at, total
+
+
+def read_v3_turns(sessions, since_ms=0, stats=None):
+    """读 V3 会话目录里 at >= since_ms 的轮，返回 [(turn_id, at_ms, credit)]。
+    目录不存在、读不了的文件、认不出的行：跳过，stats["skipped"] 计数，不抛错。
+    stats["sessions"] 是读过的会话数。只读。"""
+    stats = stats if stats is not None else {}
+    stats.setdefault("skipped", 0)
+    stats.setdefault("sessions", 0)
+    if not sessions or not os.path.isdir(sessions):
+        return []
+    out = []
+    try:
+        hashes = sorted(os.listdir(sessions))
+    except OSError:
+        return []
+    for h in hashes:
+        hdir = os.path.join(sessions, h)
+        try:
+            sess_ids = sorted(os.listdir(hdir)) if os.path.isdir(hdir) else []
+        except OSError:
+            continue
+        for sid in sess_ids:
+            f = os.path.join(hdir, sid, "messages.jsonl")
+            try:
+                # 文件改动时间早于窗口起点（留 5 秒余量）的会话不可能有新轮，不用读
+                if os.stat(f).st_mtime * 1000 < since_ms - 5000:
+                    continue
+                with open(f, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.readlines()
+            except OSError:
+                continue
+            stats["sessions"] += 1
+            for line in lines:
+                got = _v3_line(line)
+                if got is None:
+                    continue
+                if got is False:
+                    stats["skipped"] += 1
+                    continue
+                tid, at, credit = got
+                if at >= since_ms and credit > 0:
+                    out.append(("v3|%s|%s|%s" % (h, sid, tid), at, credit))
+    out.sort(key=lambda t: t[1])
     return out
 
 
@@ -145,7 +242,7 @@ def _build(deltas, segments):
             "items": items}
 
 
-def collect(db, cursor_path, segments):
+def collect(db, cursor_path, segments, sessions=None):
     """返回上报包（接口约定 4.7）或 None（没有新用量）。
 
     上一个包还没 commit，就原样再返回它（同一个 report_id，服务端去重），
@@ -156,7 +253,8 @@ def collect(db, cursor_path, segments):
     deltas = []
     next_turns = dict(cur["turns"])
     next_since = cur["since"]
-    for tid, at, credit in read_turns(db, cur["since"]):
+    turns = read_turns(db, cur["since"]) + read_v3_turns(sessions, cur["since"])
+    for tid, at, credit in sorted(turns, key=lambda t: t[1]):
         next_since = max(next_since, at)
         done = float(cur["turns"].get(tid, {}).get("credit", 0.0))
         next_turns[tid] = {"credit": max(credit, done), "at": at}
