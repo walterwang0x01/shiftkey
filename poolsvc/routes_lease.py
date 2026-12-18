@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, scheduler
+from . import audit, auth, config, db, device_settings, scheduler
 from .auth import ApiError
 from .http_app import log, rfc3339
 
@@ -291,6 +291,10 @@ def renew(req):
             cred = _credential(req, account_id)
             if cred_version < cred["version"]:
                 out["credential"] = cred
+        if who.device_id:       # 设备自动切换设置：记设备自报的，有新版本就带下去（没设过就不带，旧客户端不受影响）
+            new_settings = device_settings.on_renew(conn, who.device_id, body, now=req.now)
+            if new_settings is not None:
+                out["settings"] = new_settings
     return out
 
 

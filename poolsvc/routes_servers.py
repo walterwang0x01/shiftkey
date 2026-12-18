@@ -10,7 +10,7 @@ import os
 import re
 import secrets
 
-from . import audit, auth, crypto, db, servers_db
+from . import audit, auth, crypto, db, device_settings, servers_db
 from .auth import ApiError
 from .http_app import bytes_response, rfc3339
 
@@ -237,7 +237,8 @@ def servers(req):
                         "LEFT JOIN people p ON p.id = m.owner ORDER BY d.id").fetchall()
     return {"items": [{"device_id": r[0], "name": r[1], "os": r[2], "revoked": bool(r[3]), "status": r[4],
                        "owner_person_id": r[5], "owner_name": r[6],
-                       "last_renew_at": rfc3339(r[7]) if r[7] else None} for r in rows]}
+                       "last_renew_at": rfc3339(r[7]) if r[7] else None,
+                       **device_settings.device_view(conn, r[0], req.now)} for r in rows]}
 
 
 def transfer(req):

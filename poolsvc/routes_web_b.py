@@ -9,7 +9,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import audit, auth, jobs_reports
+from . import audit, auth, device_settings, jobs_reports
 from .auth import ApiError
 from .http_app import json_response, rfc3339
 
@@ -54,7 +54,7 @@ def people(req):
     items = []
     for pid, name, status, role in rows[:limit]:
         devices = [{"device_id": did, "name": dname, "os": dos, "revoked": bool(revoked),
-                    "last_report_at": _ts(last)}
+                    "last_report_at": _ts(last), **device_settings.device_view(conn, did, now)}
                    for did, dname, dos, revoked, last in conn.execute(
                        "SELECT d.id, d.name, d.os, d.revoked, "
                        "(SELECT MAX(u.period_end) FROM usage u WHERE u.device_id = d.id) "
