@@ -1,12 +1,16 @@
+x-loopool-preview:
+  service: pool
+  port: 8080
+
 services:
   pool:
     build:
       context: ../..
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - "8080:8080"
-      - "8443:8443"
+    expose:
+      - "8080"
+      - "8443"
     environment:
       POOL_FEISHU_APP_SECRET: ${POOL_FEISHU_APP_SECRET:-fake-probe}
       PROBE_TCP_TARGETS: ${PROBE_TCP_TARGETS:-}
