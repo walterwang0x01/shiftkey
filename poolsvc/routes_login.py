@@ -14,7 +14,7 @@ import hmac
 import html
 import urllib.parse
 
-from . import audit, auth, crypto, db, local_login
+from . import audit, auth, crypto, db, local_login, routes_web_a
 from .auth import ApiError
 from .http_app import Response, cookie_header, html_response, redirect
 
@@ -51,7 +51,7 @@ def _form_page(req, status: int = 200, error: str = "", username: str = "") -> R
 </form>
 %s
 </main></body></html>""" % (err, html.escape(token, quote=True), html.escape(username, quote=True), feishu)
-    resp = html_response(body, status, headers={"Cache-Control": "no-store"})
+    resp = html_response(body, status, headers={**routes_web_a._STATIC_HEADERS, "Cache-Control": "no-store"})
     resp.headers["Set-Cookie"] = "%s=%s; Path=/login; Max-Age=%d; Secure; HttpOnly; SameSite=Strict" % (
         FORM_COOKIE, token, FORM_TTL)
     return resp

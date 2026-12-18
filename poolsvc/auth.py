@@ -88,6 +88,10 @@ def _device_identity(req, token: str) -> Identity:
     return Identity("device", dev["person_id"], row[0] if row else "", dev["role"], device_id=dev["id"])
 
 
+# 还在用生成的密码时，网页会话只能看会话信息和改密码
+_MUST_CHANGE_OK = ("/api/v1/web/session", "/api/v1/web/password")
+
+
 def _web_identity(req, token: str) -> Identity:
     row = req.conn.execute(
         "SELECT s.expires_at, p.id, p.name, p.status, p.role FROM web_sessions s "
@@ -100,6 +104,10 @@ def _web_identity(req, token: str) -> Identity:
         got = req.header(CSRF_HEADER) or ""
         if not hmac.compare_digest(got, csrf_for(token)):
             raise ApiError(403, "forbidden", "缺少或错误的 CSRF 令牌")
+    from . import local_login      # 放在函数里：local_login 也会引用 auth
+    local = local_login.info_for_person(req.conn, row[1])
+    if local and local["must_change"] and req.path not in _MUST_CHANGE_OK:
+        raise ApiError(403, "password_change_required", "先改掉初始密码")
     return Identity("web", row[1], row[2], row[4], session_token=token)
 
 

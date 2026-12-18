@@ -139,6 +139,20 @@ class LoginTest(LoginCase):
 class ChangePasswordTest(LoginCase):
     NEW = "my-own-Password-42"
 
+    def test_must_change_blocks_other_apis_on_server(self):
+        token = self.session_of(self.login())
+        st, js = self.web("GET", "/api/v1/web/overview", token)
+        self.assertEqual((st, js["code"]), (403, "password_change_required"))
+        self.assertEqual(self.web("GET", "/api/v1/web/password", token)[0], 200)
+        self.web("PUT", "/api/v1/web/password", token,
+                 {"current_password": self.password, "new_password": self.NEW})
+        self.assertNotEqual(self.web("GET", "/api/v1/web/overview", token)[0], 403)
+
+    def test_login_page_has_security_headers(self):
+        h = self.req("GET", "/login").headers
+        for k, v in routes_web_a._STATIC_HEADERS.items():
+            self.assertEqual(h.get(k), v)
+
     def test_change_flow(self):
         token = self.session_of(self.login())
         other = self.session_of(self.login())
