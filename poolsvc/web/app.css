@@ -6,6 +6,7 @@ body { margin: 0; font: 14px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei"
 a { color: var(--blue); text-decoration: none; }
 code { background: #e3e6eb; border-radius: 4px; padding: 0 4px; font-size: 12px; }
 button { font: inherit; cursor: pointer; }
+[hidden] { display: none !important; }
 /* 外壳 */
 header { display: flex; align-items: center; gap: 4px; padding: 0 20px; height: 48px; background: var(--dark); color: #e5e7eb; }
 header strong { margin-right: 18px; color: #fff; }

@@ -6,7 +6,7 @@ import threading
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
-from poolsvc import auth, config, db, device_settings, http_app, routes_admin, routes_lease, routes_web_a, routes_web_b
+from poolsvc import auth, config, db, device_settings, http_app, routes_admin, routes_device_settings, routes_lease, routes_web_a, routes_web_b
 
 DEV = "dev-token-SET-"
 OWN = {"mode": "own", "auto_switch": True, "threshold": 90, "amount": 8000, "manual_gate": True}
@@ -18,7 +18,7 @@ class SettingsCase(S.PoolCase):
         super().setUp()
         self.cfg = config.load(overrides={"data_dir": self.tmp})
         self.app = http_app.App(self.cfg, self.key, clock=self.clock.now)
-        for mod in (routes_lease, device_settings, routes_web_a, routes_web_b, routes_admin):
+        for mod in (routes_lease, routes_device_settings, routes_web_a, routes_web_b, routes_admin):
             mod.register(self.app)
         now = self.clock.now()
         self.web = {}
@@ -66,6 +66,12 @@ class SettingsCase(S.PoolCase):
 
 
 class DeviceSettingsTest(SettingsCase):
+    def test_routes_are_picked_up_by_the_real_startup_loader(self):
+        from poolsvc import jobs_runner
+        app = http_app.App(self.cfg, self.key, clock=self.clock.now)
+        found = jobs_runner.discover(app, jobs_runner.JobRunner(app))
+        self.assertIn("routes_device_settings", found)
+
     def test_old_client_renew_has_no_settings_even_after_default_set(self):
         lid = self.borrow("a")
         st, js = self.renew("a", lid)                     # 池里什么都没设过

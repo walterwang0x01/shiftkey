@@ -14,6 +14,9 @@ export function h(tag, attrs, ...children) {
   return el;
 }
 
+// 往容器里放一串内容，null 和 false 跳过（原生 append 会把 null 写成文字「null」）
+export const put = (parent, ...kids) => { for (const c of kids.flat()) if (c != null && c !== false) parent.append(c); return parent; };
+
 export const fmt = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : String(n == null ? '' : n));
 export const REGION_NAMES = { 'us-east-1': '美国', 'eu-central-1': '欧洲' };
 export const regionLabel = (r) => (r ? (REGION_NAMES[r] ? r + '（' + REGION_NAMES[r] + '）' : r) : '区域未读到');
@@ -69,7 +72,7 @@ export function modal(title, ...body) {
   bg.append(h('div', { class: 'modal' },
     h('div', { class: 'row' }, h('h3', {}, title), h('span', { class: 'sp' }),
       h('button', { class: 'btn sm', 'data-testid': 'modal-close', onclick: close }, '关闭')),
-    ...body));
+    ...body.filter((c) => c != null && c !== false)));
   bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
   document.body.append(bg);
   return { el: bg, close };
@@ -80,7 +83,7 @@ export function drawer(title, sub, ...body) {
   const close = () => el.remove();
   el.append(h('div', { class: 'row' }, h('h3', {}, title), h('span', { class: 'sp' }),
     h('button', { class: 'btn sm', 'data-testid': 'drawer-close', onclick: close }, '关闭')),
-  h('p', { class: 'mut sm' }, sub), ...body);
+  h('p', { class: 'mut sm' }, sub), ...body.filter((c) => c != null && c !== false));
   document.querySelectorAll('aside.drawer').forEach((d) => d.remove());
   document.body.append(el);
   return { el, close };

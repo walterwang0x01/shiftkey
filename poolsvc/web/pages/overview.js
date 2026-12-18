@@ -40,7 +40,7 @@ export async function render(root, ctx) {
       h('td', { class: 'mut' }, next));
   });
 
-  root.append(
+  ui.put(root,
     ui.page('总览', '池子现在够不够用，有没有要处理的事'),
     h('div', { class: 'cards' },
       stat('available', '可借号', d.available_accounts),

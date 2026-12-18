@@ -140,7 +140,7 @@ export async function render(root, ctx) {
   const joinHelp = h('p', { class: 'muted', 'data-testid': 'accounts-join-help', hidden: true },
     '入池要在已登录该账号的机器上执行：sk pool push（批量用 sk pool import）。网页不收账号令牌。');
 
-  root.append(
+  ui.put(root,
     ui.page('账号', '池里每个号、每个区域各自的额度，谁在用',
       ctx.isAdmin ? h('p', {}, h('button', { class: 'btn pri', 'data-testid': 'accounts-add-button', onclick: openAdd }, '＋ 入池新账号'), ' ',
         h('button', { class: 'btn', 'data-testid': 'accounts-join-button', onclick: () => { joinHelp.hidden = !joinHelp.hidden; } }, '命令行入池'),
