@@ -93,7 +93,24 @@ def overview(req):
     alerts = [{"type": t, "target": tg, "triggered_at": rfc3339(ts)} for t, tg, ts in conn.execute(
         "SELECT type, target, created_at FROM alerts WHERE handled=0 ORDER BY created_at DESC, id DESC")]
     return {"available_accounts": available, "stopped_accounts": stopped, "needs_relogin_accounts": relogin,
-            "online_devices": online, "month_usage_total": total, "open_alerts": alerts}
+            "online_devices": online, "month_usage_total": total, "open_alerts": alerts,
+            "regions": _regions(conn, alerts_mod.sched_cfg(conn, cfg), now)}
+
+
+def _regions(conn, sc: dict, now: float) -> list:
+    """每个区域一行：可借格数、总格数、已用合计、上限合计、超额合计。一个号在一个区域算一格，和借号同一份规则。"""
+    out = {}
+    for aid in [r[0] for r in conn.execute("SELECT id FROM accounts ORDER BY id")]:
+        acct = scheduler._account(conn, aid)
+        for sl in db.slots_of(conn, aid):
+            row = out.setdefault(sl["region"], {"region": sl["region"], "available_slots": 0, "total_slots": 0,
+                                                "used_sum": 0.0, "limit_sum": 0.0, "overage_sum": 0.0})
+            row["total_slots"] += 1
+            row["available_slots"] += 1 if scheduler.lend_state(conn, acct, sl["region"], sc, now=now)[0] else 0
+            row["used_sum"] += sl["used"]
+            row["limit_sum"] += sl["limit"]
+            row["overage_sum"] += sl["overage"]
+    return sorted(out.values(), key=lambda r: (r["region"] == "", r["region"]))
 
 
 def _paging(req) -> tuple[int, str]:
@@ -146,7 +163,7 @@ def _lend_json(conn, acct: dict, region: str, cfg: dict, now: float) -> dict:
     """能不能借、为什么不借：和借号同一个 scheduler.lend_state，sk list 也读这几个字段。"""
     ok, why = scheduler.lend_state(conn, acct, region, cfg, now=now)
     sw, st = scheduler.lines(acct, db.slot_for(conn, acct["id"], region), cfg)
-    return {"lendable": ok, "why": why, "why_text": scheduler.why_text(why, cfg), "switch_at": sw, "stop_at": st,
+    return {"lendable": ok, "why": why, "block_reason": why, "why_text": scheduler.why_text(why, cfg), "switch_at": sw, "stop_at": st,
             "max_devices": int(cfg["pool_max_users"])}
 
 

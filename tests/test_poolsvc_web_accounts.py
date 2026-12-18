@@ -28,10 +28,10 @@ class AccountsDataTest(W.WebBase):
             "used": 1234.5, "limit": 10000, "overage": 12.5, "reset_at": "2027-01-01",
             "reading_at": http_ts(now - 60), "reading_stale": False, "last_borrowed_at": http_ts(now - 300),
             "user_count": 1, "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}],
-            "device_count": 1, "allow_overage": False, "lendable": True, "why": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
+            "device_count": 1, "allow_overage": False, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
             "slots": [{"region": "", "region_known": False, "used": 1234.5, "limit": 10000, "overage": 12.5,
                        "reset_at": "2027-01-01", "reading_at": http_ts(now - 60), "reading_stale": False,
-                       "device_count": 1, "lendable": True, "why": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
+                       "device_count": 1, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
                        "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}]}],
             "in_review": False})
 
@@ -46,6 +46,7 @@ class AccountsDataTest(W.WebBase):
         self.assertEqual((by["a1"]["lendable"], by["a1"]["why"], by["a1"]["why_text"]),
                          (False, "stop_line", "已用到停借线"))
         self.assertEqual(by["a1"]["slots"][0]["why"], "stop_line")
+        self.assertEqual(by["a1"]["slots"][0]["block_reason"], "stop_line")
         self.assertEqual(by["a2"]["why"], "needs_relogin")
 
     def test_slots_one_row_per_region(self):
@@ -161,7 +162,7 @@ class AccountsDataTest(W.WebBase):
         body = json.loads(raw)
         allowed = {"account_id", "alias", "labels", "status", "used", "limit", "overage", "reset_at",
                    "reading_at", "reading_stale", "last_borrowed_at", "user_count", "users", "in_review", "slots",
-                   "device_count", "allow_overage", "lendable", "why", "why_text", "switch_at", "stop_at",
+                   "device_count", "allow_overage", "lendable", "why", "block_reason", "why_text", "switch_at", "stop_at",
                    "max_devices"}
         self.assertEqual(set(body["items"][0]), allowed)
         self.assertEqual(set(body), {"items", "next_cursor"})
