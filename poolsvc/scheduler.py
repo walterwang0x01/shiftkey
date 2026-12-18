@@ -244,13 +244,17 @@ def lease_view(lease: dict, cfg: dict, *, switch_at=None, stop_at=None) -> dict:
             "stop_at": cfg["pool_stop_at"] if stop_at is None else stop_at}
 
 
-def check_lease(conn, lease_id: int, person_id: str, cfg: dict, *, now: float) -> dict:
+def check_lease(conn, lease_id: int, person_id: str, cfg: dict, *, now: float,
+                device_id: Optional[str] = None) -> dict:
     """核对租约属于这个人且有效（宽限期内也算有效）。
-    过渡期只看人：v1 拆出来的租约号可能落在同一个人的另一台设备上，也认（下一版再收紧到设备）。
+    租约记了设备（device_id 不空）时，请求设备要一致：所有服务器设备同属 server-pool 一个人，只看人会让一台服务器动别台的租约。
+    只有 device_id 为空的 v1 老租约按人放行。传 device_id=None 的调用方（内部）不查设备。
     不属于、不存在、已过宽限期抛 LeaseMismatch；已撤销抛 LeaseRevoked。"""
     row = _lease_row(conn, lease_id)
     if row is None or row["person_id"] != person_id:
         raise LeaseMismatch("lease not yours")
+    if device_id is not None and row["device_id"] is not None and row["device_id"] != device_id:
+        raise LeaseMismatch("lease belongs to another device")
     if row["revoked_at"] is not None:
         raise LeaseRevoked("lease revoked")
     if row["expires_at"] + cfg["lease_grace_secs"] <= now:
@@ -369,12 +373,13 @@ def acquire(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterab
                        device_id=device_id)
 
 
-def renew(conn, lease_id: int, person_id: str, cfg=None, *, now: float) -> RenewResult:
+def renew(conn, lease_id: int, person_id: str, cfg=None, *, now: float,
+          device_id: Optional[str] = None) -> RenewResult:
     """续租（接口 4.3）。调用前路由先把设备报的额度写进槽（db.update_account_usage），租约区域已更新。
     宽限期内也能续。号已用 >= switch_at 或需重新登录时 action=switch。
     租约不属于这个人/过宽限期抛 LeaseMismatch，已撤销抛 LeaseRevoked。"""
     cfg = resolve_cfg(cfg)
-    row = check_lease(conn, lease_id, person_id, cfg, now=now)
+    row = check_lease(conn, lease_id, person_id, cfg, now=now, device_id=device_id)
     _extend(conn, lease_id, cfg, now=now)
     need_switch, reason, _stale = _account_state(conn, row["account_id"], cfg, now=now, region=row["region"])
     view = _view(conn, lease_id, cfg)
@@ -386,7 +391,7 @@ def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_
     """换号（接口 4.4）。先给这个人挑新号并占名额，成功后才撤销旧租约；挑不到抛
     NoAvailableAccount，旧租约保持原样。旧号自动排除（刚换下来的号不再挑给同一个人）。"""
     cfg = resolve_cfg(cfg)
-    old = check_lease(conn, lease_id, person_id, cfg, now=now)
+    old = check_lease(conn, lease_id, person_id, cfg, now=now, device_id=device_id)
     skip = set(exclude) | {old["account_id"]}
     dev = device_id or old["device_id"]
     grant = _claim_handoff(conn, old, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
@@ -421,13 +426,13 @@ def _claim_handoff(conn, old: dict, person_id: str, cfg: dict, *, now: float, pe
     return Grant(lease=_view(conn, lid, cfg), account_id=target["id"], reading_stale=stale)
 
 
-def release(conn, lease_id: int, person_id: str, cfg=None, *, now: float) -> bool:
+def release(conn, lease_id: int, person_id: str, cfg=None, *, now: float, device_id: Optional[str] = None) -> bool:
     """释放（接口 4.5）。幂等：本来是这个人的但已不在/已撤销，返回 False；释放成功 True。
     租约属于别人抛 LeaseMismatch；租约号不存在返回 False。"""
     row = _lease_row(conn, lease_id)
     if row is None:
         return False
-    if row["person_id"] != person_id:
+    if row["person_id"] != person_id or (device_id is not None and row["device_id"] not in (None, device_id)):
         raise LeaseMismatch("lease not yours")
     return db.revoke_lease(conn, lease_id, now=now)
 

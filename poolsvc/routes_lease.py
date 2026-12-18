@@ -282,7 +282,7 @@ def renew(req):
     cfg = _cfg(req)
     with db.tx(conn):
         _require_active(conn, who)
-        row = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now)
+        row = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         account_id = row["account_id"]
         _apply_quota(req, who, row, quota, cfg)
         _hand_usage(req, who, report)
@@ -293,7 +293,7 @@ def renew(req):
                 audit.write(conn, who.person_id, "account_relogin", account_id,
                             before={"status": acct[0]}, after={"status": "relogin"}, now=req.now)
                 _alert(conn, "token_invalid", account_id, req.now)
-        res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now)
+        res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         _touch_device(conn, lease_id, who, req.now)
         out = {"action": res.action, "reason": res.reason, "lease": _lease_json(conn, res.lease),
                "server_time": rfc3339(req.now)}
@@ -324,7 +324,7 @@ def switch(req):
     failed = ""
     with db.tx(conn):
         _require_active(conn, who)
-        old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now)
+        old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         _apply_quota(req, who, old, quota, cfg)
         _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
         try:
@@ -353,6 +353,6 @@ def release(req):
     cfg = _cfg(req)
     with db.tx(conn):
         _require_active(conn, who)
-        released = scheduler.release(conn, lease_id, who.person_id, cfg, now=req.now)
+        released = scheduler.release(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         _hand_usage(req, who, report)
     return {"released": bool(released)}

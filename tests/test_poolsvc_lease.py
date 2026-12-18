@@ -321,13 +321,25 @@ class RenewTest(LeaseCase):
         self.renew("p1-d1", lid, self.quota(100, read_at=old))
         self.assertEqual(self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0], 3000.0)
 
-    def test_renew_from_other_device_of_same_person_is_accepted_during_transition(self):
-        """v1 拆租约后，老客户端手里的租约号可能落在同一个人的另一台设备上：过渡期按人认。"""
+    def test_other_device_of_same_person_cannot_renew_switch_or_release_a_device_lease(self):
+        """租约记了设备：同一个人的另一台设备（比如同属 server-pool 的服务器）不能续租、换号、释放它。"""
         self.person("p5", devices=("d1", "d2"))
+        self.account("a1")
+        self.account("a2")
         lid = self.acquire("p5-d1")[1]["lease"]["lease_id"]
+        for st, js in (self.renew("p5-d2", lid, None), self.switch("p5-d2", lid), self.release("p5-d2", lid)):
+            self.assertEqual((st, js["code"]), (409, "lease_mismatch"))
+        self.assertIsNone(self.conn.execute("SELECT revoked_at FROM leases WHERE id=?", (int(lid),)).fetchone()[0])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM leases").fetchone()[0], 1)    # 没有给 d2 新建租约
+        self.assertEqual(self.renew("p5-d1", lid, None)[0], 200)                                # 自己的设备照常
+
+    def test_old_lease_without_device_id_is_still_accepted_by_person(self):
+        """v1 老租约没有设备：按人放行，任何一台自己的设备都能续。"""
+        self.person("p5", devices=("d1", "d2"))
+        self.account("a1")
+        lid = self.acquire("p5-d1")[1]["lease"]["lease_id"]
+        self.conn.execute("UPDATE leases SET device_id=NULL WHERE id=?", (int(lid),))
         self.assertEqual(self.renew("p5-d2", lid, None)[0], 200)
-        self.assertEqual(self.conn.execute("SELECT device_id FROM leases WHERE id=?", (int(lid),)).fetchone()[0],
-                         "p5-d1")
 
     def test_someone_elses_lease_is_lease_mismatch(self):
         lid = self.lease_of("p1")
