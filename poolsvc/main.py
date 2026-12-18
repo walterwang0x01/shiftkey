@@ -2,9 +2,13 @@
 
     python3 -m poolsvc.main init  [--config 文件] [--data-dir 目录]
     python3 -m poolsvc.main serve [--config 文件] [--data-dir 目录]
+    python3 -m poolsvc.main clear-sensitive [--name 项名] [--config 文件] [--data-dir 目录]
 
 init：建数据目录（0700）、建库、生成密钥文件（已存在就不动，绝不覆盖）。
 serve：只开 HTTPS（cert_file、key_file 必配）；密钥文件不是 0600 或库不存在就拒绝启动。
+    启动时读入管理网页里设过的敏感参数（见 sensitive.py），它们优先于启动配置。
+clear-sensitive：清掉管理网页里设的敏感参数（不给 --name 就全清），回到启动配置。
+    网页登录被错误的飞书参数挡住时用；清完重启服务才生效。
 """
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ import signal
 import sys
 import threading
 
-from . import config, crypto, db
+from . import config, crypto, db, sensitive
 from .http_app import App, make_server, tls_context
 from .jobs_runner import JobRunner, discover
 
@@ -60,6 +64,11 @@ def cmd_serve(cfg: config.Config) -> int:
         print("拒绝启动：%s" % e, file=sys.stderr)
         return 2
     app, runner = build(cfg, key)
+    try:
+        sensitive.apply(app)
+    except crypto.DecryptError:
+        print("拒绝启动：敏感参数解不开（密钥文件不对？）。可运行 clear-sensitive 清掉后再启动。", file=sys.stderr)
+        return 2
     srv = make_server(app, ssl_context=ctx)
     runner.start()
     stopper = threading.Thread(target=srv.shutdown, daemon=True)
@@ -75,11 +84,28 @@ def cmd_serve(cfg: config.Config) -> int:
     return 0
 
 
+def cmd_clear_sensitive(cfg: config.Config, name: str | None) -> int:
+    if name is not None and name not in sensitive.KEYS:
+        print("没有这个敏感参数：%s。可选：%s" % (name, "、".join(sensitive.KEYS)), file=sys.stderr)
+        return 2
+    if not os.path.exists(cfg.db_path):
+        print("库不存在：%s" % cfg.db_path, file=sys.stderr)
+        return 2
+    conn = db.connect(cfg.db_path)
+    try:
+        n = sensitive.clear(conn, name)
+    finally:
+        conn.close()
+    print("已清除 %d 项网页里设的敏感参数。重启服务后回到启动配置。" % n)
+    return 0
+
+
 def run(argv=None) -> int:
     p = argparse.ArgumentParser(prog="poolsvc")
-    p.add_argument("command", choices=("init", "serve"))
+    p.add_argument("command", choices=("init", "serve", "clear-sensitive"))
     p.add_argument("--config")
     p.add_argument("--data-dir")
+    p.add_argument("--name", help="clear-sensitive 只清这一项")
     args = p.parse_args(argv)
     try:
         cfg = config.load(args.config, overrides={"data_dir": args.data_dir} if args.data_dir else None)
@@ -87,6 +113,8 @@ def run(argv=None) -> int:
         print("配置有误：%s" % e, file=sys.stderr)
         return 2
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.command == "clear-sensitive":
+        return cmd_clear_sensitive(cfg, args.name)
     return cmd_init(cfg) if args.command == "init" else cmd_serve(cfg)
 
 

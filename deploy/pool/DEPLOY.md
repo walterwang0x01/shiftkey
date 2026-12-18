@@ -69,6 +69,18 @@ sudo cut -d= -f1 /etc/shiftkey-pool/pool.env
 
 成功：打印 10 个键名，从 `POOL_DATA_DIR` 到 `POOL_ALERT_WEBHOOK`。
 
+上线后，飞书参数、公网地址和告警群机器人地址也可以在管理网页的「敏感参数」页改，只有管理员能进。那里设的值用 `pool.key` 加密后存进数据库，优先于 `pool.env`，保存后马上生效。密钥类的值保存后不再显示。第一次登录前，飞书应用 ID、密钥、公网地址和两个飞书群 ID 仍要先在 `pool.env` 里填好：登录靠它们，管理员角色也来自飞书群。
+
+如果在网页里填错了飞书参数，导致没人能登录，在池服务器上执行下面两条，清掉网页里设的值，回到 `pool.env`：
+
+```bash
+cd /opt/shiftkey
+sudo -u shiftkey-pool env POOL_DATA_DIR=/var/lib/shiftkey-pool python3 -m poolsvc.main clear-sensitive
+sudo systemctl restart shiftkey-pool
+```
+
+成功：第一条打印 `已清除 N 项网页里设的敏感参数。…`。只清一项时加 `--name 项名`，比如 `--name feishu_app_secret`。
+
 ## 4. 放证书
 
 在你的 Mac 上执行，把公司内网证书传到池服务器：
