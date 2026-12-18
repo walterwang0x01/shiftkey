@@ -39,8 +39,7 @@ class AdminCase(S.PoolCase):
 
     def account(self, aid):
         now = self.clock.now()
-        cred = {"kind": "full", "version": 1,      # T06 入池时存的令牌包格式
-                "data_b64": base64.b64encode((ACCT_SECRET + aid).encode()).decode("ascii")}
+        cred = S.full_cred(aid, ACCT_SECRET)      # T06 入池时存的令牌包格式
         db.upsert_account(self.conn, self.key, aid, "别名-" + aid, json.dumps(cred), now=now)
         db.update_account_usage(self.conn, aid, used=100, quota_limit=5000, overage=0, reset_day=None, read_at=now)
 

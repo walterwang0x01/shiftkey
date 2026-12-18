@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import audit, auth, crypto, db, scheduler
+from . import audit, auth, crypto, db, scheduler, short_token, skex
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -45,6 +45,10 @@ def _check_item(item) -> dict:
     if (not isinstance(cred, dict) or cred.get("kind") not in _KINDS
             or not isinstance(cred.get("data_b64"), str) or not cred["data_b64"]):
         raise _bad("credential 不合法")
+    try:
+        short_token.check(cred)         # 号池要能去掉长期令牌才收，认不出的包不入池
+    except short_token.Unsupported:
+        raise ApiError(400, "credential_unsupported", skex.UNSUPPORTED_MESSAGE) from None
     labels = item.get("labels")
     if labels is not None:
         labels = _check_labels(labels)

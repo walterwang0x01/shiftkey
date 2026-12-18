@@ -23,6 +23,17 @@ _MAX_KDF_N = 2 ** 16          # 头部里的 KDF 参数不可信：封顶，防�
 MESSAGE = "文件打不开：口令不对或文件损坏"
 
 
+UNSUPPORTED_MESSAGE = ("令牌包格式认不出：要有 token.hex 和 auth_kv.tsv，令牌行（kirocli:odic:token）是 kiro-cli 的 JSON，"
+                       "别的登录行里不能带刷新令牌。请在已登录的电脑上重新导出")
+
+
+class SkexUnsupported(Exception):
+    """文件能解开，但某个账号的令牌包号池不能代管（去不掉长期令牌）。文字固定，不带令牌内容。"""
+
+    def __init__(self):
+        super().__init__(UNSUPPORTED_MESSAGE)
+
+
 class SkexError(Exception):
     """任何解不开或内容不合格的情况。文字固定。"""
 
@@ -87,6 +98,12 @@ def accounts_of(data: dict) -> list[dict]:
         if "whoami.json" not in clean or "auth_kv.tsv" not in clean and "token.hex" not in clean:
             raise SkexError()
         aid = account_id_of(*_whoami(clean))
+        from . import short_token       # 放在函数里：short_token 经 kiro_login 反过来引用本模块
+        raw = json.dumps({"v": 1, "accounts": {name: clean}}, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        try:
+            short_token.check({"data_b64": base64.b64encode(raw).decode("ascii")})
+        except short_token.Unsupported:
+            raise SkexUnsupported() from None
         if aid in seen:
             raise SkexError()
         seen.add(aid)

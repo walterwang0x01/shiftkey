@@ -5,8 +5,8 @@
 version 取访问令牌的过期时刻（整数秒），每刷新一次变大，设备据此知道有新令牌。
 刷新用 AWS SSO OIDC 的 refresh_token 授权，网络调用走可替换的 post(url, headers, body)，测试不联网。
 
-shortcut: 令牌包或令牌行认不出来（不是 kiro-cli 的 JSON 令牌）时原样放行并写一行日志，不拦；
-正式入池的号都是 kiro-cli 的 JSON 令牌（push 和页面登录都是），要更严就在这里改成拒绝。
+令牌包认不出来（缺 token.hex 或 auth_kv.tsv、令牌行不是 kiro-cli 的 JSON 令牌、别的登录行里带着刷新令牌）一律不发、不收：
+short_of 抛 Unsupported，借号接口回 503 credential_unsupported，入池时拒收。
 """
 from __future__ import annotations
 
@@ -18,7 +18,9 @@ from datetime import datetime, timezone
 from . import kiro_login
 
 TOKEN_ROW = "kirocli:odic:token"
+DEVREG_ROW = "kirocli:odic:device-registration"
 REFRESH_BEFORE_SECS = 35 * 60       # 访问令牌剩余不到这么久就刷新：设备续发 10 分钟一次，新令牌到设备时旧的还剩 25 分钟以上
+MAX_LIFE_SECS = 3600                # 库里记的访问令牌有效期上限；设备手里令牌的真实失效时间以 AWS 为准
 MIN_LEFT_SECS = 120                 # 剩余不到这么久就不发了（发过去马上过期），让设备下一轮再来
 _PERMANENT = {"invalid_grant", "invalid_client", "unauthorized_client", "expired_token", "access_denied",
               "invalid_scope"}
@@ -34,46 +36,82 @@ class RefreshError(Exception):
         self.permanent = permanent
 
 
+class Unsupported(ValueError):
+    """令牌包的格式认不出来，不能保证去得掉长期令牌。reason 只写哪里不对，不带令牌内容。"""
+
+
 def _unb64(s):
     return base64.b64decode(s, validate=True)
-
-
-def _parse(stored: dict):
-    """令牌包 -> (外层 data, 账号名, files, 令牌 JSON)。认不出来抛 ValueError。"""
-    data = json.loads(_unb64(stored["data_b64"]))
-    accounts = data["accounts"]
-    if not isinstance(accounts, dict) or len(accounts) != 1:
-        raise ValueError("accounts")
-    name, files = next(iter(accounts.items()))
-    tok = json.loads(bytes.fromhex(_unb64(files["token.hex"]).decode()))
-    if not isinstance(tok, dict):
-        raise ValueError("token")
-    return data, name, files, tok
 
 
 def _b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode("ascii")
 
 
-def _kv_with(files: dict, tok_json: str) -> str:
+def _json_obj(text: str):
+    obj = json.loads(text)
+    if not isinstance(obj, dict):
+        raise ValueError("not an object")
+    return obj
+
+
+def _parse(stored: dict):
+    """令牌包 -> (外层 data, 账号名, files, token.hex 里的令牌 JSON, auth_kv 里令牌行的 JSON)。
+    要求 token.hex 和 auth_kv.tsv 都在、都是明文，令牌行（kirocli:odic:token）是 JSON；
+    别的登录行（设备注册之外）里出现 refresh 字样就当认不出，免得长期令牌从那一行漏出去。认不出抛 Unsupported。"""
+    try:
+        data = json.loads(_unb64(stored["data_b64"]))
+        accounts = data["accounts"]
+        if not isinstance(accounts, dict) or len(accounts) != 1:
+            raise Unsupported("accounts")
+        name, files = next(iter(accounts.items()))
+        if not isinstance(files, dict):
+            raise Unsupported("files")
+        if "token.hex" not in files or "auth_kv.tsv" not in files:
+            raise Unsupported("missing token.hex or auth_kv.tsv")
+        tok = _json_obj(bytes.fromhex(_unb64(files["token.hex"]).decode()).decode())
+        row = None
+        for line in _unb64(files["auth_kv.tsv"]).decode().splitlines():
+            key, _, val = line.partition("\t")
+            text = bytes.fromhex(val.strip()).decode() if val.strip() else ""
+            if key == TOKEN_ROW:
+                row = _json_obj(text)
+            elif key != DEVREG_ROW and "refresh" in text.lower():
+                raise Unsupported("another login row carries a refresh token")
+        if row is None:
+            raise Unsupported("no token row")
+        return data, name, files, tok, row
+    except Unsupported:
+        raise
+    except (KeyError, ValueError, TypeError, StopIteration):
+        raise Unsupported("bundle not recognised") from None
+
+
+def _compact(obj: dict) -> str:
+    return json.dumps(obj, separators=(",", ":"))
+
+
+def _kv_with(files: dict, row_json: str) -> str:
     """auth_kv.tsv 里令牌那一行换成新的，别的行原样。"""
-    hexed = tok_json.encode().hex().upper()
-    out, seen = [], False
+    out = []
     for line in _unb64(files["auth_kv.tsv"]).decode().splitlines():
         if line.split("\t", 1)[0] == TOKEN_ROW:
-            line, seen = "%s\t%s" % (TOKEN_ROW, hexed), True
+            line = "%s\t%s" % (TOKEN_ROW, row_json.encode().hex().upper())
         out.append(line)
-    if not seen:
-        out.append("%s\t%s" % (TOKEN_ROW, hexed))
     return "\n".join(out) + "\n"
 
 
-def _repack(stored: dict, data: dict, name: str, files: dict, tok: dict, **extra) -> dict:
-    tok_json = json.dumps(tok, separators=(",", ":"))
-    files = dict(files, **{"token.hex": _b64(tok_json.encode().hex()),
-                           "auth_kv.tsv": _b64(_kv_with(files, tok_json))})
+def _repack(stored: dict, data: dict, name: str, files: dict, tok: dict, row: dict, **extra) -> dict:
+    """token.hex 和令牌行各自写成新的令牌 JSON（两处内容本来就该一样，这里不假设它们相同）。"""
+    files = dict(files, **{"token.hex": _b64(_compact(tok).encode().hex()),
+                           "auth_kv.tsv": _b64(_kv_with(files, _compact(row)))})
     raw = json.dumps(dict(data, accounts={name: files}), ensure_ascii=False, sort_keys=True).encode("utf-8")
     return dict(stored, data_b64=base64.b64encode(raw).decode("ascii"), **extra)
+
+
+def check(stored: dict) -> None:
+    """入池前用：这个令牌包能不能被去掉长期令牌。不行抛 Unsupported。"""
+    _parse(stored)
 
 
 def expires_epoch(tok: dict):
@@ -90,29 +128,27 @@ def expires_epoch(tok: dict):
 def access_expiry(stored: dict):
     """库里这个号的访问令牌什么时候过期；认不出返回 None。"""
     try:
-        return expires_epoch(_parse(stored)[3])
-    except (KeyError, ValueError, TypeError):
+        _d, _n, _f, tok, row = _parse(stored)
+    except Unsupported:
         return None
+    return expires_epoch(row) or expires_epoch(tok)
 
 
 def has_refresh_token(stored: dict) -> bool:
     try:
-        return bool(_parse(stored)[3].get("refresh_token"))
-    except (KeyError, ValueError, TypeError):
+        _d, _n, _f, tok, row = _parse(stored)
+    except Unsupported:
         return False
+    return bool(tok.get("refresh_token") or row.get("refresh_token"))
 
 
-def short_of(stored: dict, log=None) -> dict:
-    """发给设备的令牌包：去掉长期令牌，version 换成过期时刻。认不出来原样放行（见模块说明）。"""
-    try:
-        data, name, files, tok = _parse(stored)
-    except (KeyError, ValueError, TypeError):
-        if log:
-            log.warning("short_token: credential not recognised, passed through")
-        return dict(stored)
-    exp = expires_epoch(tok)
-    if "refresh_token" in tok:
-        out = _repack(stored, data, name, files, {k: v for k, v in tok.items() if k != "refresh_token"}, kind="short")
+def short_of(stored: dict) -> dict:
+    """发给设备的令牌包：去掉长期令牌，version 换成过期时刻。认不出来抛 Unsupported，不放行。"""
+    data, name, files, tok, row = _parse(stored)
+    exp = expires_epoch(row) or expires_epoch(tok)
+    strip = lambda t: {k: v for k, v in t.items() if k != "refresh_token"}          # noqa: E731
+    if "refresh_token" in tok or "refresh_token" in row:
+        out = _repack(stored, data, name, files, strip(tok), strip(row), kind="short")
     else:
         out = dict(stored, kind="short")        # 没有长期令牌可去：令牌行原样不动（不改写格式）
     if exp is not None:
@@ -124,11 +160,11 @@ def short_of(stored: dict, log=None) -> dict:
 def refresh(stored: dict, post=kiro_login.http_post, now: float = 0.0) -> dict:
     """用长期令牌换一个新的访问令牌，返回新的令牌包（要存回库）。失败抛 RefreshError。"""
     try:
-        data, name, files, tok = _parse(stored)
+        data, name, files, tok, row = _parse(stored)
         reg = json.loads(bytes.fromhex(_unb64(files["devreg.hex"]).decode()))
         refresh_token, region = tok["refresh_token"], tok["region"]
         client_id, client_secret = reg["client_id"], reg["client_secret"]
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError):      # Unsupported 是 ValueError
         raise RefreshError(True, "令牌包里没有刷新所需的内容") from None
     if not isinstance(region, str) or not kiro_login._REGION_RE.fullmatch(region) or not refresh_token:
         raise RefreshError(True, "令牌包里的区域或刷新令牌不对")
@@ -139,11 +175,11 @@ def refresh(stored: dict, post=kiro_login.http_post, now: float = 0.0) -> dict:
     except kiro_login.LoginError:
         raise RefreshError(False, "连不上 AWS") from None
     if status == 200 and body.get("accessToken"):
-        life = max(60, min(int(body.get("expiresIn") or 3600), 86400))
-        new = dict(tok, access_token=body["accessToken"], expires_at=kiro_login._time(now + life))
+        life = max(60, min(int(body.get("expiresIn") or 3600), MAX_LIFE_SECS))   # 库里记的有效期封顶 1 小时
+        upd = dict(access_token=body["accessToken"], expires_at=kiro_login._time(now + life))
         if body.get("refreshToken"):
-            new["refresh_token"] = body["refreshToken"]        # AWS 换了新的长期令牌就跟着换
-        return _repack(stored, data, name, files, new)
+            upd["refresh_token"] = body["refreshToken"]        # AWS 换了新的长期令牌就跟着换
+        return _repack(stored, data, name, files, dict(tok, **upd), dict(row, **upd))
     if status in (400, 401, 403) and body.get("error") in _PERMANENT:
         raise RefreshError(True, "AWS 说长期令牌不能用了：%s" % body.get("error"))
     raise RefreshError(False, "刷新暂时没成功（HTTP %s）" % status)

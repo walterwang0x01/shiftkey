@@ -56,6 +56,8 @@ def upload(req):
         raise ApiError(400, "skex_failed", skex.MESSAGE)
     try:
         items = skex.accounts_of(skex.decrypt(blob, password))
+    except skex.SkexUnsupported:
+        raise ApiError(400, "credential_unsupported", skex.UNSUPPORTED_MESSAGE) from None
     except skex.SkexError:
         raise ApiError(400, "skex_failed", skex.MESSAGE) from None
     conn, now = req.conn, req.now

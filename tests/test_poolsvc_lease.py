@@ -40,8 +40,7 @@ class LeaseCase(S.PoolCase):
     def account(self, aid, used=0.0, tags=None):
         now = self.clock.now()
         # 和 T06 入池时存的格式一致：JSON 令牌包，data_b64 里才是真令牌
-        cred = {"kind": "full", "version": 1,
-                "data_b64": base64.b64encode((ACCT_SECRET + aid).encode()).decode("ascii")}
+        cred = S.full_cred(aid, ACCT_SECRET)
         db.upsert_account(self.conn, self.key, aid, "别名-" + aid, json.dumps(cred), now=now, tags=tags)
         db.update_account_usage(self.conn, aid, used=used, quota_limit=10000, overage=0, reset_day=None, read_at=now)
 
@@ -107,9 +106,10 @@ class AcquireTest(LeaseCase):
         self.assertEqual(lease["switch_at"], 9500)
         self.assertEqual(lease["stop_at"], 10000)
         self.assertTrue(lease["expires_at"].endswith("Z"))
-        self.assertEqual(js["credential"]["kind"], "full")
-        self.assertEqual(js["credential"]["version"], 1)
-        self.assertEqual(base64.b64decode(js["credential"]["data_b64"]).decode(), ACCT_SECRET + "a1")
+        self.assertEqual(js["credential"]["kind"], "short")           # 设备只拿短期令牌
+        self.assertEqual(js["credential"]["version"], 4_000_000_000)    # 版本号 = 访问令牌过期时刻
+        self.assertEqual(S.token_of(js["credential"])["access_token"], "ACCESS-a1")
+        self.assertNotIn("refresh_token", S.token_of(js["credential"]))
         self.assertIs(js["reading_stale"], False)
 
     def test_acquire_without_token_is_401(self):
@@ -424,9 +424,9 @@ class RenewTest(LeaseCase):
 
     def test_credential_only_when_device_version_is_older(self):
         lid = self.lease_of("p1")
-        self.assertNotIn("credential", self.renew("p1-d1", lid, None, credential_version=1)[1])
+        self.assertNotIn("credential", self.renew("p1-d1", lid, None, credential_version=4_000_000_000)[1])
         st, js = self.renew("p1-d1", lid, None, credential_version=0)
-        self.assertEqual(base64.b64decode(js["credential"]["data_b64"]).decode(), ACCT_SECRET + "a1")
+        self.assertEqual(S.token_of(js["credential"])["access_token"], "ACCESS-a1")
 
     def test_switch_line_comes_from_config(self):
         lid = self.lease_of("p1")
@@ -555,7 +555,7 @@ class SwitchTest(LeaseCase):
         self.assertEqual(st, 200)
         self.assertEqual(js["lease"]["account_id"], "a2")
         self.assertEqual(js["previous_lease_id"], lid)
-        self.assertEqual(base64.b64decode(js["credential"]["data_b64"]).decode(), ACCT_SECRET + "a2")
+        self.assertEqual(S.token_of(js["credential"])["access_token"], "ACCESS-a2")
         self.assertIsNotNone(self.conn.execute("SELECT revoked_at FROM leases WHERE id=?",
                                                (int(lid),)).fetchone()[0])
 
@@ -666,11 +666,15 @@ class UsageHookTest(LeaseCase):
         self.assertEqual((st, js["code"]), (400, "invalid_request"))
         self.assertEqual(self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0], 0.0)
 
-    def test_credential_is_t06_package_not_wrapped_again(self):
+    def test_credential_is_the_stored_package_minus_the_long_token(self):
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
         stored = json.loads(db.read_account_token(self.conn, self.key, "a1"))
         st, js = self.renew("p1-d1", lid, None, credential_version=0)
-        self.assertEqual(js["credential"], {"kind": "full", "version": 1, "data_b64": stored["data_b64"]})
+        cred = js["credential"]
+        self.assertEqual((cred["kind"], cred["version"]), ("short", 4_000_000_000))
+        self.assertEqual(set(json.loads(base64.b64decode(cred["data_b64"]))["accounts"]),
+                         set(json.loads(base64.b64decode(stored["data_b64"]))["accounts"]))   # 外层没再包一层
+        self.assertNotIn(ACCT_SECRET, base64.b64decode(cred["data_b64"]).decode())
 
     def test_report_passed_through_unchanged_on_acquire_and_renew(self):
         rep = {"report_id": "r1", "items": [{"account_id": "a1", "credit": 3}]}

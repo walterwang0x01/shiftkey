@@ -222,9 +222,15 @@ class Device:
 
     # —— 本机账号 ——
     def add(self, name, token, email):
+        """token 是个标识字符串；本机登录行写成 kiro-cli 的真格式（JSON，带长期令牌），号池才认得出、去得掉长期令牌。
+        设备借到的是去掉长期令牌后的那一行，假 kiro-cli 的 whoami 表要两种文字都认。"""
+        real = json.dumps({"access_token": token, "refresh_token": "REFRESH-" + token, "expires_at": "2096-01-01T00:00:00.000000Z",
+                           "region": "us-east-1", "start_url": "https://example.awsapps.com/start", "oauth_flow": "DeviceCode",
+                           "scopes": ["codewhisperer:completions"]}, separators=(",", ":"))
+        short = json.dumps({k: v for k, v in json.loads(real).items() if k != "refresh_token"}, separators=(",", ":"))
         text = whoami_text(email, US_ARN)
-        save_backup(self.store, self.db, name, token, text)
-        self.env.who[token] = text
+        save_backup(self.store, self.db, name, real, text)
+        self.env.who[real] = self.env.who[short] = text
         self.store.cli_runner = cli_from_db(self.db, self.env.who)
 
     def names(self):

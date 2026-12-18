@@ -194,3 +194,92 @@ class RefreshJobTests(ShortCase):
         runner = jobs_runner.JobRunner(self.japp)
         self.assertIn("jobs_token_refresh", jobs_runner.discover(self.japp, runner))
         self.assertIn("token_refresh", runner.jobs)
+
+
+def variant(drop=None, kv=None, tok_hex=None):
+    """完整令牌包的变体：去掉一个文件，或换掉登录表、token.hex 的内容。"""
+    cred = stored_bundle(4_000_000_000)
+    data = json.loads(base64.b64decode(cred["data_b64"]))
+    files = next(iter(data["accounts"].values()))
+    if drop:
+        del files[drop]
+    if kv is not None:
+        files["auth_kv.tsv"] = base64.b64encode(kv.encode()).decode()
+    if tok_hex is not None:
+        files["token.hex"] = base64.b64encode(tok_hex.encode()).decode()
+    return dict(cred, data_b64=base64.b64encode(json.dumps(data).encode()).decode())
+
+
+def row(key, obj):
+    return "%s\t%s\n" % (key, json.dumps(obj).encode().hex().upper())
+
+
+class UnsupportedBundleTests(ShortCase):
+    """认不出的令牌包：不发给设备、不入池，长期令牌不会从任何路径出去。"""
+
+    def cases(self):
+        leaky = {"access_token": "A", "refresh_token": REFRESH, "region": "us-east-1"}
+        return {
+            "only auth_kv": variant(drop="token.hex"),
+            "only token.hex": variant(drop="auth_kv.tsv"),
+            "token row under another key": variant(kv=row("kirocli:social:token", leaky)),
+            "refresh token in another row": variant(kv=row("kirocli:odic:token", {"access_token": "A"})
+                                                    + row("kirocli:social:token", leaky)),
+            "token row not json": variant(kv="kirocli:odic:token\t%s\n" % b"opaque".hex().upper()),
+            "token.hex not json": variant(tok_hex="zz"),
+        }
+
+    def test_short_of_refuses_every_variant_and_never_returns_the_long_token(self):
+        for name, cred in self.cases().items():
+            with self.assertRaises(short_token.Unsupported, msg=name):
+                short_token.short_of(cred)
+            with self.assertRaises(short_token.Unsupported, msg=name):
+                short_token.check(cred)
+            self.assertIsNone(short_token.access_expiry(cred), name)
+
+    def test_complete_bundle_is_accepted(self):
+        short_token.check(stored_bundle(4_000_000_000))
+
+    def test_acquire_and_switch_answer_503_credential_unsupported_and_log_only_the_account_id(self):
+        self.person("p1")
+        for name, cred in self.cases().items():
+            self.conn.execute("DELETE FROM leases")
+            db.upsert_account(self.conn, self.key, "a1", "别名", json.dumps(dict(cred, version=1)), now=self.clock.now())
+            db.update_account_usage(self.conn, "a1", used=0, quota_limit=10000, overage=0, reset_day=None,
+                                    read_at=self.clock.now())
+            with self.assertLogs("poolsvc", level="WARNING") as logs:
+                st, js = self.acquire("p1-d1")
+            self.assertEqual((st, js["code"]), (503, "credential_unsupported"), name)
+            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM leases").fetchone()[0], 0, name)
+            text = "\n".join(logs.output)
+            self.assertIn("account=a1", text)
+            self.assertNotIn(REFRESH, text)
+            self.assertNotIn("data_b64", text)
+
+    def test_renew_does_not_break_when_the_bundle_is_unsupported(self):
+        self.person("p1")
+        self.account("a1")
+        lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
+        db.upsert_account(self.conn, self.key, "a1", "别名", json.dumps(dict(variant(drop="token.hex"), version=1)),
+                          now=self.clock.now())
+        st, js = self.renew("p1-d1", lid, credential_version=0)
+        self.assertEqual(st, 200)
+        self.assertNotIn("credential", js)
+
+    def test_push_refuses_them_with_a_reason(self):
+        from poolsvc import config, http_app, routes_accounts, routes_admin
+        from poolsvc import auth
+        app = http_app.App(config.load(overrides={"data_dir": self.tmp}), self.key, clock=self.clock.now)
+        routes_accounts.register(app)
+        db.add_person(self.conn, "adm", "admin", now=self.clock.now(), role="admin")
+        sess = auth.create_web_session(self.conn, "adm", now=self.clock.now(), ttl=3600)
+        import io
+        for name, cred in self.cases().items():
+            raw = json.dumps({"account_id": "acc_x", "alias": "x", "credential": {"kind": "full", "data_b64": cred["data_b64"]}}).encode()
+            resp = app.handle("POST", "/api/v1/admin/accounts/push",
+                              {"Cookie": "pool_session=" + sess, "X-CSRF-Token": auth.csrf_for(sess),
+                               "Content-Type": "application/json"}, len(raw), io.BytesIO(raw))
+            js = json.loads(resp.body)
+            self.assertEqual((resp.status, js["code"]), (400, "credential_unsupported"), name)
+            self.assertIn("令牌包格式认不出", js["message"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM accounts WHERE id='acc_x'").fetchone()[0], 0)

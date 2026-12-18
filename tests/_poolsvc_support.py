@@ -98,6 +98,26 @@ def claim_lease(conn, account_id: str, person_id: str, *, now: float, ttl: float
     return lid if lid is not None else db.get_active_lease(conn, account_id, person_id, now=now)
 
 
+def full_cred(tag, secret="REFRESH-", expires_at=4_000_000_000, version=1):
+    """入池时存进库的完整令牌包（页面登录和 sk pool push 出来的真格式）：访问令牌 ACCESS-<tag>，
+    长期令牌 <secret><tag>，过期时间默认在 2096 年（不被刷新任务、借号的过期检查碰到）。"""
+    from poolsvc import kiro_login
+    sess = {"region": "us-east-1", "start_url": "https://example.awsapps.com/start", "client_id": "CID",
+            "client_secret": "CSEC", "client_secret_expires_at": 4_100_000_000}
+    profile = {"email": "%s@example.com" % tag, "name": "P", "arn": "arn:aws:codewhisperer:us-east-1:123456789012:profile/ABCDEF"}
+    tokens = {"access_token": "ACCESS-" + tag, "refresh_token": secret + tag, "expires_at": expires_at}
+    cred = kiro_login.credential_of(tag, kiro_login.build_files(sess, tokens, profile))
+    return dict(cred, version=version)
+
+
+def token_of(cred):
+    """令牌包里 token.hex 的令牌 JSON（给测试看设备拿到的是什么）。"""
+    import base64
+    import json
+    files = json.loads(base64.b64decode(cred["data_b64"]))["accounts"]
+    return json.loads(bytes.fromhex(base64.b64decode(next(iter(files.values()))["token.hex"]).decode()))
+
+
 class PoolCase(unittest.TestCase):
     def setUp(self):
         self.tmp = make_tmp_dir()

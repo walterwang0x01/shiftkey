@@ -27,7 +27,7 @@ class SettingsCase(S.PoolCase):
             self.web[pid] = auth.create_web_session(self.conn, pid, now=now, ttl=86400 * 3)
         db.add_device(self.conn, "dev-a", "pu", DEV + "a", now=now, name="机甲")
         db.add_device(self.conn, "dev-b", "pu", DEV + "b", now=now, name="机乙")
-        cred = {"kind": "full", "version": 1, "data_b64": base64.b64encode(b"secret-x").decode()}
+        cred = S.full_cred("acct-1")
         db.upsert_account(self.conn, self.key, "acct-1", "号一", json.dumps(cred), now=now)
         db.update_account_usage(self.conn, "acct-1", used=100.0, quota_limit=10000, overage=0, reset_day=None,
                                 read_at=now, region="us-east-1")

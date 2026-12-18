@@ -11,8 +11,8 @@ import _poolsvc_support as S
 from poolsvc import audit, config, db, http_app, routes_accounts, scheduler, jobs_reports
 
 SECRET = "REFRESH-TOKEN-SECRET-abc123XYZ"
-DATA = base64.b64encode(SECRET.encode()).decode()
-CRED = {"kind": "full", "version": 1, "data_b64": DATA}
+CRED = S.full_cred("x", SECRET)            # 真格式的令牌包，长期令牌是 SECRET + "x"
+DATA = CRED["data_b64"]
 BASE = "/api/v1/admin/accounts"
 
 
@@ -159,7 +159,9 @@ class ImportTest(AccCase):
 
     def test_big_body_allowed_up_to_1mb(self):
         big = item("acc_big")
-        big["credential"]["data_b64"] = "A" * 200000
+        pack = json.loads(base64.b64decode(big["credential"]["data_b64"]))
+        next(iter(pack["accounts"].values()))["pad.bin"] = "A" * 200000        # 令牌包本身合格，只是很大
+        big["credential"]["data_b64"] = base64.b64encode(json.dumps(pack).encode()).decode()
         st, js, _ = self.call("POST", BASE + "/import", body={"items": [big]})
         self.assertEqual((st, js["results"][0]["result"]), (200, "created"))
 

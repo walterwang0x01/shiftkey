@@ -98,7 +98,7 @@ class RemoveWipesTokenTest(A.AdminCase):
 
     def test_push_again_brings_it_back(self):
         self.call("adm1-d1", "POST", "/api/v1/admin/accounts/acc1/remove")
-        cred = {"kind": "full", "data_b64": base64.b64encode(b"new").decode()}
+        cred = A.S.full_cred("new")
         st, js, _ = self.call("adm1-d1", "POST", "/api/v1/admin/accounts/push",
                               {"account_id": "acc1", "alias": "back", "credential": cred})
         self.assertEqual((st, js["result"], js["status"]), (200, "updated", "available"))

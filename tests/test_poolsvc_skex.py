@@ -19,7 +19,12 @@ def whoami(email, start="https://example.awsapps.com/start"):
 
 
 def files(email, **extra):
-    d = {"token.hex": base64.b64encode(b"tok-" + email.encode()).decode(), "whoami.json": whoami(email)}
+    """一个账号的文件，令牌是 kiro-cli 的真格式（token.hex 和登录表里的令牌行都是 JSON，带长期令牌）。"""
+    tok = json.dumps({"access_token": "tok-" + email, "refresh_token": "ref-" + email, "expires_at": "2096-01-01T00:00:00.000000Z",
+                      "region": "us-east-1", "start_url": "https://example.awsapps.com/start"}, separators=(",", ":"))
+    kv = "kirocli:odic:token\t%s\n" % tok.encode().hex().upper()
+    d = {"token.hex": base64.b64encode(tok.encode().hex().encode()).decode(),
+         "auth_kv.tsv": base64.b64encode(kv.encode()).decode(), "whoami.json": whoami(email)}
     d.update(extra)
     return d
 
@@ -71,7 +76,7 @@ class UploadTests(SkexCase):
         pack = json.loads(base64.b64decode(cred["data_b64"]))
         self.assertEqual(list(pack["accounts"]), ["alice"])                  # 和客户端 pack_credential 同形
         self.assertEqual(pack["accounts"]["alice"]["token.hex"], files("a@example.com")["token.hex"])
-        self.assertNotIn(b"tok-a@example.com", self.db_bytes())               # 库里没有明文令牌
+        self.assertNotIn(b"ref-a@example.com", self.db_bytes())               # 库里没有明文令牌
 
     def test_passphrase_not_stored_or_audited(self):
         self.upload(make_skex({"alice": files("a@example.com")}))
@@ -118,6 +123,25 @@ class UploadTests(SkexCase):
                          {"a": {"token.hex": "aGk=", "whoami.json": base64.b64encode(b"{}").decode()}}, {}):
             st, js = self.upload(make_skex(accounts))
             self.assertEqual((st, js["code"]), (400, "skex_failed"), accounts)
+
+    def test_unsupported_token_bundles_are_refused_with_a_reason(self):
+        """认不出的令牌包不入池：只有 token.hex、只有 auth_kv.tsv、令牌行是别的键、别的行带刷新令牌。"""
+        ok = files("a@example.com")
+        cases = {
+            "only token.hex": {k: v for k, v in ok.items() if k != "auth_kv.tsv"},
+            "only auth_kv": {k: v for k, v in ok.items() if k != "token.hex"},
+            "token row under another key": dict(ok, **{"auth_kv.tsv": base64.b64encode(
+                ("kirocli:social:token\t%s\n" % b'{"refresh_token":"x"}'.hex().upper()).encode()).decode()}),
+            "refresh token in another row": dict(ok, **{"auth_kv.tsv": base64.b64encode(base64.b64decode(ok["auth_kv.tsv"])
+                + ("kirocli:social:token\t%s\n" % b'{"refresh_token":"x"}'.hex().upper()).encode()).decode()}),
+            "token row not JSON": dict(ok, **{"auth_kv.tsv": base64.b64encode(
+                ("kirocli:odic:token\t%s\n" % b"opaque".hex().upper()).encode()).decode()}),
+        }
+        for name, f in cases.items():
+            st, js = self.upload(make_skex({"a": f}))
+            self.assertEqual((st, js["code"]), (400, "credential_unsupported"), name)
+            self.assertIn("令牌包格式认不出", js["message"], name)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0], 0)
 
     def test_too_many_accounts_and_oversize_file(self):
         many = {"n%d" % i: files("u%d@example.com" % i) for i in range(skex.MAX_ACCOUNTS + 1)}

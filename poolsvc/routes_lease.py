@@ -214,7 +214,13 @@ def _credential(req, account_id: str, strict: bool = True):
     令牌只放进响应体，别处不留。库里存的还是入池时的完整令牌包。
     访问令牌快过期（号池还没刷新到）：借号、换号（strict）报 503 让设备下一轮再来；续租不带令牌，设备手里的先用着。"""
     stored = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
-    cred = short_token.short_of(stored, log)
+    try:
+        cred = short_token.short_of(stored)
+    except short_token.Unsupported:      # 认不出就不发：不能保证去得掉长期令牌。日志只记号的编号
+        log.warning("credential unsupported account=%s", account_id)
+        if not strict:
+            return None
+        raise ApiError(503, "credential_unsupported", "这个号的令牌包格式号池不支持，请管理员重新入池") from None
     exp = short_token.access_expiry(stored)
     if exp is not None and exp - req.now < short_token.MIN_LEFT_SECS:
         if not strict:
