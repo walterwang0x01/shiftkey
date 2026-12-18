@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import config, crypto, db, local_login, sensitive
+from . import config, crypto, db, local_login, sensitive, servers_db
 from .http_app import App, make_server, tls_context
 from .jobs_runner import JobRunner, discover
 
@@ -39,6 +39,7 @@ def cmd_init(cfg: config.Config) -> int:
     conn = db.connect(cfg.db_path)
     try:
         db.init_db(conn)
+        servers_db.init(conn)
     finally:
         conn.close()
     os.chmod(cfg.db_path, 0o600)        # 不靠 umask：库里有加密令牌和人员信息
