@@ -376,8 +376,7 @@ def _revoke(args, out):
     if not res.ok:
         return _fail(out, _explain(res))
     data = res.data or {}
-    out(i18n.t("pool.admin_revoke_done", device_id=device_id, leases=_num(data.get("revoked_leases", 0)),
-               accounts=len(data.get("accounts_marked_relogin") or [])))
+    out(i18n.t("pool.admin_revoke_done", device_id=device_id, leases=_num(data.get("revoked_leases", 0))))
     return 0
 
 

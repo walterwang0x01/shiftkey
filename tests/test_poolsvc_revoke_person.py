@@ -22,8 +22,9 @@ class RevokePersonTest(A.AdminCase):
         other = self.borrow("u2-d1")
         st, js, _ = self.call("adm1-d1", "POST", self.path("u1"))
         self.assertEqual(st, 200, js)
-        self.assertEqual((js["devices_revoked"], js["leases_revoked"], js["accounts_marked_relogin"]), (2, 2, ["acc1"]))
-        self.assertIn("同号的其他人会被要求换号", js["notice"])
+        self.assertEqual((js["devices_revoked"], js["leases_revoked"], js["accounts_marked_relogin"]), (2, 2, []))
+        self.assertIn("最晚 60 分钟后失效", js["notice"])
+        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='acc1'").fetchone()[0], "available")
         q = self.conn.execute
         self.assertEqual(q("SELECT COUNT(*) FROM devices WHERE person_id='u1' AND revoked=0").fetchone()[0], 0)
         self.assertEqual(q("SELECT COUNT(*) FROM leases WHERE person_id='u1' AND revoked_at IS NULL").fetchone()[0], 0)
@@ -57,7 +58,8 @@ class RevokePersonTest(A.AdminCase):
             src = f.read()
         self.assertIn("'/api/v1/admin/people/'", src)
         self.assertIn("吊销此人", src)
-        self.assertIn("令牌仍在设备上", src)
+        self.assertIn("最晚 60 分钟后失效", src)
+        self.assertNotIn("令牌仍在设备上", src)
         self.assertGreaterEqual(src.count("confirm("), 4)
 
 

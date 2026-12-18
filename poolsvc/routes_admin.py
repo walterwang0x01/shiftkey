@@ -189,30 +189,23 @@ def revoke_device(req):
             raise ApiError(404, "not_found", "没有这台设备")
         lease_ids = [r[0] for r in conn.execute(
             "SELECT id FROM leases WHERE device_id = ? AND revoked_at IS NULL", (device_id,)).fetchall()]
-        accounts, revoked = [], 0
+        revoked = 0
         for lid in lease_ids:
-            acct = conn.execute("SELECT account_id FROM leases WHERE id=?", (lid,)).fetchone()[0]
             if db.revoke_lease(conn, lid, now=now):
                 revoked += 1
                 audit.write(conn, who.person_id, "lease_revoke", str(lid),
                             {"revoked": False}, {"revoked": True, "by": "device_revoke"}, now=now)
-                if acct not in accounts:
-                    accounts.append(acct)
-        for acct in accounts:
-            status = conn.execute("SELECT status FROM accounts WHERE id=?", (acct,)).fetchone()
-            if status is not None and status[0] == "available":
-                db.set_account_status(conn, acct, "relogin", now=now)
         if not row[0]:
             conn.execute("UPDATE devices SET revoked=1 WHERE id=?", (device_id,))
             audit.write(conn, who.person_id, "device_revoke", device_id,
-                        {"revoked": False}, {"revoked": True, "revoked_leases": revoked,
-                                             "accounts_marked_relogin": accounts}, now=now)
-    return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": accounts,
-            "notice": "令牌仍在设备上，直到号重新登录。"}
+                        {"revoked": False}, {"revoked": True, "revoked_leases": revoked}, now=now)
+    # 设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录
+    return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
+            "notice": "号池不再给这台设备发令牌，设备手里的令牌最晚 60 分钟后失效。号不用重新登录。"}
 
 
 def revoke_person(req):
-    """吊销一个人：他的全部设备和租约立刻失效，他用过的号标「需重新登录」，人标停用。
+    """吊销一个人：他的全部设备和租约立刻失效，号池不再给他的设备发令牌（最晚 60 分钟失效），人标停用。
     不能吊销自己，不能让管理员少于 MIN_ADMINS。逻辑复用飞书同步的 revoke_person（同一条路径）。"""
     from . import jobs_feishu_sync      # 放在函数里：jobs_feishu_sync 也引用本模块
     conn, who, now, pid = req.conn, req.identity, req.now, req.params["person_id"]
@@ -228,7 +221,7 @@ def revoke_person(req):
                        "accounts_marked_relogin": res["accounts"]}, now=now)
     return {"person_id": pid, "devices_revoked": res["devices"], "leases_revoked": res["leases"],
             "accounts_marked_relogin": res["accounts"],
-            "notice": "这个人用过的号已标需重新登录；同号的其他人会被要求换号。令牌仍在他的设备上，直到号重新登录。"}
+            "notice": "号池不再给他的设备发令牌，设备手里的令牌最晚 60 分钟后失效。他用过的号不用重新登录，同号的其他人不受影响。"}
 
 
 # ---------- 配置 ----------

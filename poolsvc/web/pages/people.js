@@ -30,15 +30,15 @@ export async function render(root, ctx) {
 
   // 两个按钮都要二次确认；服务端也会再查一遍（管理员、CSRF、不能吊销自己、至少保留 2 个管理员）
   function revoke(dev) {
-    if (!confirm('吊销设备 ' + dev.name + '？这台设备的租约立刻收回，它用的号会变「需重新登录」。'
-      + '令牌仍在设备上，直到号重新登录。')) return;
+    if (!confirm('吊销设备 ' + dev.name + '？这台设备的租约立刻收回，号池不再给它发令牌，'
+      + '设备手里的令牌最晚 60 分钟后失效。号不用重新登录。')) return;
     if (!confirm('再确认一次：吊销设备 ' + dev.name + '？')) return;
     act('/api/v1/admin/devices/' + encodeURIComponent(dev.device_id) + '/revoke', '已吊销 ' + dev.name);
   }
 
   function revokePerson(p) {
     if (!confirm('吊销 ' + p.name + '？他的全部设备和租约立刻失效，人标为停用。'
-      + '他用过的号会全部变「需重新登录」，同号的其他人会被要求换号。')) return;
+      + '号池不再给他的设备发令牌，设备手里的令牌最晚 60 分钟后失效；他用过的号不用重新登录。')) return;
     if (!confirm('再确认一次：吊销 ' + p.name + '？')) return;
     act('/api/v1/admin/people/' + encodeURIComponent(p.person_id) + '/revoke', '已吊销 ' + p.name);
   }

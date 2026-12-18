@@ -34,7 +34,7 @@ EN = {
     "pool.admin_revoked_tag": "revoked  ",
     "pool.admin_log_header": "{count} record(s)",
     "pool.admin_log_row": "{ts}  {actor}  {action}  {target}",
-    "pool.admin_revoke_done": "Revoked device {device_id}: {leases} lease(s) taken back, {accounts} account(s) marked for re-login",
+    "pool.admin_revoke_done": "Revoked device {device_id}: {leases} lease(s) taken back. The pool stops issuing tokens; the device's token stops working within 60 minutes. No account re-login needed",
     "pool.admin_forbidden": "No permission: only admins can run this command",
     "pool.admin_token_rejected": "The pool does not accept this device's token; run pool join again",
     "pool.admin_not_found": "The pool has no such item",

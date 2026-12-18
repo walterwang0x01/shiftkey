@@ -84,7 +84,7 @@ class DisabledPersonTest(SyncCase):
         self.assertEqual(self.person("pu")[0], "disabled")
         self.assertEqual((self.device_revoked("d1pu"), self.device_revoked("d2pu")), (1, 1))
         self.assertEqual(self.live_leases("pu"), 0)
-        self.assertEqual(self.acct_status("acc1"), "relogin")
+        self.assertEqual(self.acct_status("acc1"), "available")     # 设备只有短期令牌，号不用重新登录
         self.assertEqual(self.audit_actions("person_disabled_revoke"), [("pu",)])
         self.assertEqual(len(self.audit_actions("lease_revoke")), 1)
         # 别人不受影响

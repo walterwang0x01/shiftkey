@@ -95,16 +95,16 @@ class RevokeTest(AdminCase):
         lid = self.borrow("u1-d1")
         st, js, _ = self.call("adm1-d1", "POST", "/api/v1/admin/devices/u1-d1/revoke")
         self.assertEqual(st, 200)
-        self.assertEqual(js, {"device_id": "u1-d1", "revoked_leases": 1, "accounts_marked_relogin": ["acc1"],
-                              "notice": "令牌仍在设备上，直到号重新登录。"})
+        self.assertEqual(js, {"device_id": "u1-d1", "revoked_leases": 1, "accounts_marked_relogin": [],
+                              "notice": "号池不再给这台设备发令牌，设备手里的令牌最晚 60 分钟后失效。号不用重新登录。"})
         # 令牌立即失效
         st, js, _ = self.call("u1-d1", "POST", "/api/v1/leases/%s/renew" % lid, {"quota": None})
         self.assertEqual((st, js.get("code")), (401, "device_revoked"))
         st, js, _ = self.call("u1-d1", "POST", "/api/v1/leases/acquire", {})
         self.assertEqual((st, js.get("code")), (401, "device_revoked"))
-        # 借的号收回，号标需重新登录，名额已放
+        # 借的号收回，名额已放；设备只有短期令牌，号不用标需重新登录
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM leases WHERE revoked_at IS NULL").fetchone()[0], 0)
-        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='acc1'").fetchone()[0], "relogin")
+        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='acc1'").fetchone()[0], "available")
         # 同一个人的另一台设备再续同一租约，收到「已撤销」
         st, js, _ = self.call("u1-d2", "POST", "/api/v1/leases/%s/renew" % lid, {"quota": None})
         self.assertEqual((st, js.get("code")), (409, "lease_revoked"))

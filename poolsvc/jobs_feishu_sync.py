@@ -53,18 +53,14 @@ def _resolve(conn, type_):
 
 
 def revoke_person(conn, person_id: str, *, now: float) -> dict:
-    """吊销一个人：设备全部作废、有效租约收回、这些号标需重新登录、人标停用、写审计。"""
+    """吊销一个人：设备全部作废、有效租约收回、人标停用、写审计。号池不再给这些设备发令牌，最晚 60 分钟失效。"""
     with db.tx(conn):
         leases = conn.execute("SELECT id, account_id FROM leases WHERE person_id=? AND revoked_at IS NULL",
                               (person_id,)).fetchall()
         devices = conn.execute("UPDATE devices SET revoked=1 WHERE person_id=? AND revoked=0",
                                (person_id,)).rowcount
         scheduler.revoke_by_person(conn, person_id, now=now)
-        marked = []
-        for aid in sorted({a for _, a in leases}):
-            if conn.execute("UPDATE accounts SET status='relogin', updated_at=? WHERE id=? AND status='available'",
-                            (now, aid)).rowcount:
-                marked.append(aid)
+        marked = []     # 设备只有短期令牌，号不用标需重新登录；号池不再续发，最晚 60 分钟失效
         conn.execute("UPDATE people SET status='disabled' WHERE id=?", (person_id,))
         for lid, aid in leases:
             audit.write(conn, ACTOR, "lease_revoke", str(lid), after={"account_id": aid, "person_id": person_id},
