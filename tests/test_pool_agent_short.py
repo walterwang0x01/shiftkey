@@ -79,6 +79,32 @@ class ShortTokenAgentTests(tpa.AgentCase):
         self.assertEqual(self.store.current()["email"], EMAIL_A)
         self.assertEqual(pool_agent.load_state()["lease"]["cred_version"], 101)
 
+    def test_user_switched_to_own_account_is_not_pulled_back_by_a_new_token(self):
+        """借着号时用户手动切到自己的号：新令牌只更新借来那份备份，当前登录不动。"""
+        from _support import set_token
+        self.install()
+        self.who["TOKEN-MINE-OWN"] = whoami_text("mine.user@example.com", US_ARN)
+        set_token(self.db, "TOKEN-MINE-OWN")                              # 用户切走了
+        newer = server_credential("ACCESS-2", 1_800_007_200, 101)
+        tok = json.loads(bytes.fromhex(read_kv_from(newer)).decode())
+        self.who[json.dumps(tok, separators=(",", ":"))] = whoami_text(EMAIL_A, US_ARN)   # 真切过去的话是能切成的
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease(), "credential": newer})
+        self.tick()
+        self.assertEqual(bytes.fromhex(read_kv(self.db)[ROW]).decode(), "TOKEN-MINE-OWN")     # 没被切回
+        self.assertEqual(self.store.current()["email"], "mine.user@example.com")
+        name = pool_agent.load_state()["lease"]["local_name"]
+        self.assertEqual(json.loads(self.store.login_rows(name)[ROW])["access_token"], "ACCESS-2")   # 备份换成新令牌
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_version"], 101)
+
+    def test_new_token_is_switched_in_when_the_borrowed_account_is_the_current_login(self):
+        self.install()
+        newer = server_credential("ACCESS-2", 1_800_007_200, 101)
+        tok = json.loads(bytes.fromhex(read_kv_from(newer)).decode())
+        self.who[json.dumps(tok, separators=(",", ":"))] = whoami_text(EMAIL_A, US_ARN)
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease(), "credential": newer})
+        self.tick()
+        self.assertEqual(self.row_json()["access_token"], "ACCESS-2")
+
     def test_row_still_there_keeps_normal_version_and_server_failure_leaves_things_alone(self):
         self.install()
         self.respond(RENEW1, 200, {"action": "keep", "lease": lease()})

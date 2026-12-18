@@ -371,14 +371,31 @@ class _Tick:
         exp = _expiry(tok)
         return isinstance(tok, dict) and not tok.get("refresh_token") and exp is not None and exp <= self.clock()
 
+    def live_is_borrowed(self, lease):
+        """现在登着的就是借来的这个号吗：登录表里的令牌行和这个号的备份里那一行是同一个访问令牌（读不出 JSON 就比原文）。
+        用户中途手动切到自己的号后这里是 False：新令牌只更新备份，不把人切回来。"""
+        name = lease.get("local_name")
+        try:
+            live, mine = self.store.login_rows().get(keychain_token_row), self.store.login_rows(name).get(keychain_token_row)
+        except Exception:
+            return False
+        if live is None or mine is None:
+            return False
+        try:
+            a, b = json.loads(live), json.loads(mine)
+            return bool(a.get("access_token")) and a.get("access_token") == b.get("access_token")
+        except (ValueError, AttributeError):
+            return live == mine
+
     def renew(self, quota=None):
         lease = self.state["lease"]
+        lost = self.login_row_lost(lease)
         if quota is None:
             quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
         login_error = {"kind": "login_failed"} if self.state["login_failed"] else None
         res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
                         login_error=login_error,
-                        credential_version=0 if self.login_row_lost(lease) else lease.get("cred_version"),
+                        credential_version=0 if lost else lease.get("cred_version"),
                         device_settings=self.my_settings(), settings_version=self.state.get("settings_version"))
         if not self.settle(res):
             return
@@ -395,11 +412,15 @@ class _Tick:
             self.switch(reason, quota)
             return
         if isinstance(data.get("credential"), dict) and lease.get("local_name"):
-            # 服务端令牌更新了：覆盖本机这一份并重新切过去
+            # 服务端令牌更新了：覆盖本机这一份；该写回登录的时候再切过去
             lease["cred_version"] = data["credential"].get("version", lease.get("cred_version"))
             files = _unpack(data["credential"])
+            on_borrowed = self.live_is_borrowed(lease)       # 要在覆盖备份之前问
             if files and export_import._write_account(self.store, lease["local_name"], files):
-                manual_switch.use_account_checked(self.store, lease["local_name"])
+                # 登录行没了（过期被 kiro-cli 删掉）或现在登的就是这个号：整行写回/换新令牌。
+                # 用户中途手动切到别的号：只更新本机备份，不切回来。
+                if lost or on_borrowed:
+                    manual_switch.use_account_checked(self.store, lease["local_name"])
         self.state["login_failed"] = False
         save_state(self.state, self.root)
         self.say("pool.agent_keep", alias=lease.get("alias", ""))
