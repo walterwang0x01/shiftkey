@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, device_settings, scheduler
+from . import audit, auth, config, db, device_settings, scheduler, short_token
 from .auth import ApiError
 from .http_app import log, rfc3339
 
@@ -209,11 +209,21 @@ def _lease_json(conn, lease: dict) -> dict:
             "switch_at": lease["switch_at"], "stop_at": lease["stop_at"]}
 
 
-def _credential(req, account_id: str) -> dict:
-    """账号令牌包。令牌只放进响应体，别处不留。
-    库里存的是 T06 入池时写的 JSON {"kind","data_b64","version"}，原样取出发给设备，不再包一层。"""
-    cred = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
-    return {"kind": cred["kind"], "data_b64": cred["data_b64"], "version": int(cred.get("version", 1))}
+def _credential(req, account_id: str, strict: bool = True):
+    """发给设备的令牌包（短期令牌，见 short_token.py）：只有访问令牌和过期时间，长期令牌不出号池。
+    令牌只放进响应体，别处不留。库里存的还是入池时的完整令牌包。
+    访问令牌快过期（号池还没刷新到）：借号、换号（strict）报 503 让设备下一轮再来；续租不带令牌，设备手里的先用着。"""
+    stored = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
+    cred = short_token.short_of(stored, log)
+    exp = short_token.access_expiry(stored)
+    if exp is not None and exp - req.now < short_token.MIN_LEFT_SECS:
+        if not strict:
+            return None
+        raise ApiError(503, "token_refreshing", "号池正在刷新这个号的令牌，请稍后重试")
+    out = {"kind": cred["kind"], "data_b64": cred["data_b64"], "version": int(cred.get("version", 1))}
+    if "expires_at" in cred:
+        out["expires_at"] = cred["expires_at"]
+    return out
 
 
 def _touch_device(conn, lease_id: int, identity, now: float) -> None:
@@ -288,8 +298,8 @@ def renew(req):
         out = {"action": res.action, "reason": res.reason, "lease": _lease_json(conn, res.lease),
                "server_time": rfc3339(req.now)}
         if cred_version is not None:
-            cred = _credential(req, account_id)
-            if cred_version < cred["version"]:
+            cred = _credential(req, account_id, strict=False)
+            if cred is not None and cred_version < cred["version"]:
                 out["credential"] = cred
         if who.device_id:       # 设备自动切换设置：记设备自报的，有新版本就带下去（没设过就不带，旧客户端不受影响）
             new_settings = device_settings.on_renew(conn, who.device_id, body, now=req.now)
