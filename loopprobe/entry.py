@@ -3,6 +3,7 @@
 只用于试平台，不放真账号、不用真密钥。探测接口不打印任何密钥值。
 """
 import datetime
+import http.client
 import ipaddress
 import json
 import os
@@ -93,12 +94,21 @@ def _check(item):
         return "fail: bad target"
 
 
-def pool_health_https():
+POOL_PORT = int(os.environ.get("POOL_PORT", "8443"))
+_HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade"}
+
+
+def _unverified():
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def pool_health_https():
+    ctx = _unverified()
     try:
-        with urllib.request.urlopen("https://127.0.0.1:8443/health", timeout=5, context=ctx) as r:
+        with urllib.request.urlopen("https://127.0.0.1:%d/health" % POOL_PORT, timeout=5, context=ctx) as r:
             return "%d %s" % (r.status, r.read(200).decode("utf-8", "replace"))
     except Exception as e:
         return "fail: %s" % type(e).__name__
@@ -135,11 +145,43 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
         else:
-            body = b"not found"
-            self.send_response(404)
+            return self.forward()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def forward(self):
+        """/probe 和 /health 以外的路径原样转到池服务的 HTTPS（本机 8443），预览只开 8080。"""
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else None
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in _HOP}
+        try:
+            conn = http.client.HTTPSConnection("127.0.0.1", POOL_PORT, timeout=30, context=_unverified())
+            conn.request(self.command, self.path, body=body, headers=headers)
+            up = conn.getresponse()
+            data = up.read()
+        except Exception as e:
+            data = ("pool unreachable: %s" % type(e).__name__).encode()
+            self.send_response(502)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        self.send_response(up.status)
+        for k, v in up.getheaders():       # 含多条 Set-Cookie，原样
+            if k.lower() not in _HOP and k.lower() not in ("server", "date", "content-length"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = do_GET
 
     def log_message(self, fmt, *a):
         log("http " + (fmt % a))
