@@ -131,3 +131,4 @@ body.login-body { min-height: 100vh; background: linear-gradient(160deg, #e9eef7
 .login-box .banner { text-align: left; }
 .login.inline { margin: 16px 0; max-width: 420px; }
 .login.inline label { display: block; margin: 10px 0; }
+.barcell { min-width: 120px; }

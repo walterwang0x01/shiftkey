@@ -10,10 +10,10 @@ const LABELS = {
   feishu_viewer_group: ['查看者飞书群 ID', '群里的人是查看者'],
   alert_webhook: ['告警群机器人地址', 'https:// 开头的群机器人 Webhook'],
 };
-const SOURCE = { page: '已设置（本页）', startup: '已设置（启动配置）', none: '未设置' };
+const SOURCE = { page: ['已设置（本页）', 'green'], startup: ['已设置（启动配置）', 'green'], none: ['未设置', 'amber'] };
 
 export async function render(root, ctx) {
-  const { h } = ctx;
+  const { h, ui } = ctx;
   if (!ctx.isAdmin) {
     root.append(h('p', { class: 'muted', 'data-testid': 'settings-admin-only' }, '只有管理员能查看和修改敏感参数。'));
     return;
@@ -39,7 +39,7 @@ export async function render(root, ctx) {
       'data-testid': 'settings-input-' + it.key,
     });
     const save = h('button', {
-      'data-testid': 'settings-save-' + it.key,
+      class: 'btn sm', 'data-testid': 'settings-save-' + it.key,
       onclick: () => {
         if (!input.value.trim()) { msg.textContent = '请先输入 ' + label; return; }
         send({ changes: { [it.key]: input.value } }, '已保存 ' + label);
@@ -47,7 +47,7 @@ export async function render(root, ctx) {
     }, '保存');
     const clear = it.source === 'page'
       ? h('button', {
-        'data-testid': 'settings-clear-' + it.key,
+        class: 'btn sm', 'data-testid': 'settings-clear-' + it.key,
         onclick: () => {
           if (!confirm('清除本页设置的 ' + label + '？会回到启动配置的值。')) return;
           send({ clear: [it.key] }, '已清除 ' + label);
@@ -56,9 +56,9 @@ export async function render(root, ctx) {
       : '';
     const current = it.secret ? (it.set ? '（不显示）' : '') : (it.value || '');
     return h('tr', { 'data-testid': 'settings-row-' + it.key },
-      h('td', {}, label, h('div', { class: 'muted' }, hint)),
-      h('td', { 'data-testid': 'settings-state-' + it.key }, SOURCE[it.source] || it.source,
-        it.updated_at ? h('div', { class: 'muted' }, it.updated_at) : ''),
+      h('td', {}, label, h('div', { class: 'hint' }, hint)),
+      h('td', { 'data-testid': 'settings-state-' + it.key }, ui.chip(...(SOURCE[it.source] || [it.source, ''])),
+        it.updated_at ? h('div', { class: 'hint' }, ui.when(it.updated_at)) : ''),
       h('td', { 'data-testid': 'settings-value-' + it.key }, current),
       h('td', {}, input, ' ', save, ' ', clear));
   }
@@ -68,9 +68,10 @@ export async function render(root, ctx) {
   }
 
   root.append(
-    h('p', { class: 'muted' },
+    ui.page('敏感参数', '飞书应用、告警机器人等不进仓库的参数。只有管理员能看和改'),
+    ui.banner('amber',
       '这里设的值加密存在服务器的数据库里，不进代码仓库，优先于启动配置，保存后马上生效。'
-      + '密钥类的项保存后不再显示原值。改飞书应用 ID、密钥或公网地址会影响飞书登录：已登录的会话不受影响，'
+      + '密钥类的项保存后不再显示原值，输入框留空就是不改。改飞书应用 ID、密钥或公网地址会影响飞书登录：已登录的会话不受影响，'
       + '填错了可以在这里改回；如果没人能登录，在服务器上运行 python3 -m poolsvc.main clear-sensitive 后重启服务。'),
     msg,
     h('table', {},
