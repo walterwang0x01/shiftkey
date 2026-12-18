@@ -45,7 +45,7 @@ export async function render(root, ctx) {
 
   function personButton(p) {
     return ctx.isAdmin && p.status === 'active'
-      ? h('button', { class: 'btn danger sm ghost', 'data-testid': 'people-revoke-person-' + p.person_id, onclick: () => revokePerson(p) }, '停用此人')
+      ? h('button', { class: 'btn danger sm ghost', 'data-testid': 'people-revoke-person-' + p.person_id, onclick: () => revokePerson(p) }, '吊销此人')
       : '';
   }
 

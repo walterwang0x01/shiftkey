@@ -131,9 +131,10 @@ def confirm(req):
         if exists and body.get("confirm_overwrite") is not True:
             raise ApiError(409, "overwrite_confirm", OVERWRITE_PREFIX + alias, {"aliases": [alias]})
         result = _save(conn, req.app.key, item, now)
-        if profile["used"] is not None:
-            db.update_account_usage(conn, aid, used=profile["used"], quota_limit=profile["limit"],
-                                    overage=profile["overage"] or 0, reset_day=None, read_at=now)
+        for p in cur["profiles"]:       # 额度按区域分槽记（核心线的槽模型），一个区域一行
+            if p["used"] is not None:
+                db.update_account_usage(conn, aid, used=p["used"], quota_limit=p["limit"], overage=p["overage"] or 0,
+                                        reset_day=None, read_at=now, region=p["region"])
         audit.write(conn, req.identity.person_id, "account_login_import", aid,
                     after={"alias": alias, "result": result}, now=now)
     req.app.services.pop("kiro_login", None)

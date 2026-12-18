@@ -114,8 +114,11 @@ class FlowTests(LoginCase):
         info = account_store.parse_whoami(base64.b64decode(files["whoami.json"]).decode())
         self.assertEqual((info["email"], info["kiro_region"], info["arn"]), ("Dev.User@example.com", "us-east-1", ARN))
         self.assertEqual(account_store.login_key(info), ("dev.user@example.com", kiro_login.DEFAULT_START_URL))
-        row = self.conn.execute("SELECT alias, used, quota_limit, status FROM accounts WHERE id=?", (aid,)).fetchone()
-        self.assertEqual(row, ("Dev.User", 120.5, 1000.0, "available"))
+        row = self.conn.execute("SELECT alias, status FROM accounts WHERE id=?", (aid,)).fetchone()
+        self.assertEqual(row, ("Dev.User", "available"))
+        slots = self.conn.execute("SELECT region, used, quota_limit FROM account_slots WHERE account_id=? ORDER BY region",
+                                  (aid,)).fetchall()
+        self.assertEqual(slots, [("eu-central-1", 120.5, 1000.0), ("us-east-1", 120.5, 1000.0)])   # 每个区域一个槽
         self.assertEqual(skex.account_id_of("dev.user@example.com", kiro_login.DEFAULT_START_URL), aid)
 
     def test_tokens_never_reach_browser_audit_or_plain_db(self):
