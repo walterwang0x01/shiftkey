@@ -3,12 +3,15 @@
     python3 -m poolsvc.main init  [--config 文件] [--data-dir 目录]
     python3 -m poolsvc.main serve [--config 文件] [--data-dir 目录]
     python3 -m poolsvc.main clear-sensitive [--name 项名] [--config 文件] [--data-dir 目录]
+    python3 -m poolsvc.main reset-admin-password [--config 文件] [--data-dir 目录]
 
 init：建数据目录（0700）、建库、生成密钥文件（已存在就不动，绝不覆盖）。
+    第一次还会建本地管理员账号 admin，随机生成密码，打印一次并写进 <data_dir>/admin-initial-password（0600）。
 serve：只开 HTTPS（cert_file、key_file 必配）；密钥文件不是 0600 或库不存在就拒绝启动。
     启动时读入管理网页里设过的敏感参数（见 sensitive.py），它们优先于启动配置。
 clear-sensitive：清掉管理网页里设的敏感参数（不给 --name 就全清），回到启动配置。
     网页登录被错误的飞书参数挡住时用；清完重启服务才生效。
+reset-admin-password：忘了 admin 密码时用。重新随机生成、解锁、踢掉 admin 的网页会话，马上生效，不用重启。
 """
 from __future__ import annotations
 
@@ -18,8 +21,9 @@ import os
 import signal
 import sys
 import threading
+import time
 
-from . import config, crypto, db, sensitive
+from . import config, crypto, db, local_login, sensitive
 from .http_app import App, make_server, tls_context
 from .jobs_runner import JobRunner, discover
 
@@ -39,7 +43,19 @@ def cmd_init(cfg: config.Config) -> int:
         conn.close()
     os.chmod(cfg.db_path, 0o600)        # 不靠 umask：库里有加密令牌和人员信息
     print("数据库已就绪：%s" % cfg.db_path)
+    conn = db.connect(cfg.db_path)
+    try:
+        created = local_login.ensure_admin(conn, cfg.data_dir, now=time.time())
+    finally:
+        conn.close()
+    if created:
+        _print_admin_password(*created, first=True)
     return 0
+
+
+def _print_admin_password(password: str, path: str, *, first: bool) -> None:
+    print("%s本地管理员账号：用户名 %s，密码 %s" % ("已建" if first else "已重置", local_login.ADMIN_USERNAME, password))
+    print("密码同时写在 %s（0600），登录改密码后这个文件自动删除。只显示这一次，请马上登录修改。" % path)
 
 
 def build(cfg: config.Config, key: bytes, extra_dirs=(), clock=None):
@@ -100,9 +116,22 @@ def cmd_clear_sensitive(cfg: config.Config, name: str | None) -> int:
     return 0
 
 
+def cmd_reset_admin_password(cfg: config.Config) -> int:
+    if not os.path.exists(cfg.db_path):
+        print("库不存在：%s，请先运行 init。" % cfg.db_path, file=sys.stderr)
+        return 2
+    conn = db.connect(cfg.db_path)
+    try:
+        password, path = local_login.reset_admin(conn, cfg.data_dir, now=time.time())
+    finally:
+        conn.close()
+    _print_admin_password(password, path, first=False)
+    return 0
+
+
 def run(argv=None) -> int:
     p = argparse.ArgumentParser(prog="poolsvc")
-    p.add_argument("command", choices=("init", "serve", "clear-sensitive"))
+    p.add_argument("command", choices=("init", "serve", "clear-sensitive", "reset-admin-password"))
     p.add_argument("--config")
     p.add_argument("--data-dir")
     p.add_argument("--name", help="clear-sensitive 只清这一项")
@@ -115,6 +144,8 @@ def run(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.command == "clear-sensitive":
         return cmd_clear_sensitive(cfg, args.name)
+    if args.command == "reset-admin-password":
+        return cmd_reset_admin_password(cfg)
     return cmd_init(cfg) if args.command == "init" else cmd_serve(cfg)
 
 

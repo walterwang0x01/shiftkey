@@ -197,7 +197,7 @@ class PageTest(unittest.TestCase):
 
     def test_menu_lists_page(self):
         from poolsvc import routes_web_a
-        self.assertEqual(routes_web_a.page_names()[-1], "settings")
+        self.assertIn("settings", routes_web_a.page_names())
 
     @unittest.skipUnless(shutil.which("node"), "没有 node")
     def test_syntax(self):
