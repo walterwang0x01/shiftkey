@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db
+from . import audit, auth, config, db, servers_db
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -214,6 +214,8 @@ def revoke_person(req):
         raise ApiError(404, "not_found", "没有这个人")
     if pid == who.person_id:
         raise ApiError(409, "invalid_request", "不能吊销自己")
+    if pid == servers_db.POOL_PERSON:       # 所有服务器设备挂在它名下，吊销了页面上没有办法恢复；单台服务器用「吊销」
+        raise ApiError(409, "invalid_request", "这是服务器专用的人，不能整个吊销；要停某台服务器请吊销那台设备")
     ensure_min_admins(conn, pid)
     res = jobs_feishu_sync.revoke_person(conn, pid, now=now)
     audit.write(conn, who.person_id, "person_revoke", pid, before={"status": row[0]},

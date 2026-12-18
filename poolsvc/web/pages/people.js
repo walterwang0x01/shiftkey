@@ -44,7 +44,7 @@ export async function render(root, ctx) {
   }
 
   function personButton(p) {
-    return ctx.isAdmin && p.status === 'active'
+    return ctx.isAdmin && p.status === 'active' && p.person_id !== 'server-pool'    // 服务器专用的人不能整个吊销
       ? h('button', { class: 'btn danger sm ghost', 'data-testid': 'people-revoke-person-' + p.person_id, onclick: () => revokePerson(p) }, '吊销此人')
       : '';
   }

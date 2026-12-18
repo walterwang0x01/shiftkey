@@ -36,6 +36,20 @@ class RevokePersonTest(A.AdminCase):
         st, js, _ = self.call("u1-d1", "POST", "/api/v1/leases/acquire", {})
         self.assertIn(st, (401, 403))
 
+    def test_cannot_revoke_the_server_pool_person(self):
+        """所有服务器设备挂在 server-pool 名下，整个吊销没有恢复路径：接口拒绝，设备和人都不动。"""
+        from poolsvc import servers_db
+        servers_db.init(self.conn)
+        servers_db.ensure_pool_person(self.conn, now=self.clock.now())
+        self.conn.execute("INSERT INTO devices(id, person_id, name, os, token_hash, created_at) "
+                          "VALUES ('srv1', 'server-pool', 's', 'linux', 'h', 0)")
+        st, js, _ = self.call("adm1-d1", "POST", self.path("server-pool"))
+        self.assertEqual((st, js["code"]), (409, "invalid_request"))
+        q = self.conn.execute
+        self.assertEqual(q("SELECT status FROM people WHERE id='server-pool'").fetchone()[0], "active")
+        self.assertEqual(q("SELECT revoked FROM devices WHERE id='srv1'").fetchone()[0], 0)
+        self.assertEqual(self.audits("person_revoke"), [])
+
     def test_cannot_revoke_self(self):
         st, js, _ = self.call("adm1-d1", "POST", self.path("adm1"))
         self.assertEqual((st, js["code"]), (409, "invalid_request"))
@@ -61,6 +75,7 @@ class RevokePersonTest(A.AdminCase):
         self.assertIn("最晚 60 分钟后失效", src)
         self.assertNotIn("令牌仍在设备上", src)
         self.assertGreaterEqual(src.count("confirm("), 4)
+        self.assertIn("p.person_id !== 'server-pool'", src)       # 服务器专用的人不显示「吊销此人」
 
 
 class RemoveWipesTokenTest(A.AdminCase):
