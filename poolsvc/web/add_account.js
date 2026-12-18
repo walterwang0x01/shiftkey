@@ -2,6 +2,7 @@
 //   () => import('/web/add_account.js').then((m) => m.addAccount(reload))
 // 也可以直接调 window.poolAddAccount(reload)（本文件被加载过之后）。reload 可省略，入池成功后调用它刷新列表。
 import { api, h } from '/web/app.js';
+import { banner } from '/web/ui.js';
 
 const OVERWRITE_PREFIX = '这些号已在池里，继续会覆盖它们的令牌：';
 
@@ -35,7 +36,7 @@ function skexSection(msg, done) {
   }
   return h('section', {}, h('h4', {}, '上传 .skex 文件'),
     h('p', { class: 'muted' }, '在已登录的电脑上用「导出」得到 .skex 文件，口令只用于这一次上传，服务器不保存。'),
-    file, pass, h('button', { 'data-testid': 'add-account-skex-submit', onclick: () => submit(false) }, '入池'));
+    file, pass, h('button', { class: 'btn pri', 'data-testid': 'add-account-skex-submit', onclick: () => submit(false) }, '入池'));
 }
 
 const LOGIN = '/api/v1/admin/accounts/login/';
@@ -65,7 +66,7 @@ function loginSection(msg, done) {
       }
     }
     box.replaceChildren(h('p', {}, '登录成功：' + r.email_masked), h('ul', {}, rows), alias,
-      h('button', { 'data-testid': 'add-account-login-confirm', onclick: () => save(false) }, '确认入池'));
+      h('button', { class: 'btn blue', 'data-testid': 'add-account-login-confirm', onclick: () => save(false) }, '确认入池'));
   }
 
   async function tick() {
@@ -76,7 +77,7 @@ function loginSection(msg, done) {
   }
 
   const startButton = h('button', {
-    'data-testid': 'add-account-login-start',
+    class: 'btn pri', 'data-testid': 'add-account-login-start',
     onclick: async () => {
       msg.textContent = '';
       try {
@@ -109,8 +110,11 @@ export function addAccount(reload) {
     dlg.remove();
   };
   const done = (text) => { close(); if (reload) reload(); else alert(text); };
-  dlg.append(h('h3', {}, '添加账号'), login, skexSection(msg, done), msg,
-    h('p', {}, h('button', { 'data-testid': 'add-account-close', onclick: close }, '关闭')));
+  dlg.append(h('h3', {}, '入池新账号'), login, skexSection(msg, done),
+    h('section', {}, h('h4', {}, '在电脑上推送'), h('p', { class: 'muted' }, '网页不收账号令牌。在已登录该账号的电脑上运行：'),
+      h('pre', { class: 'cmd' }, 'sk pool push'), h('p', { class: 'muted' }, '批量用：'), h('pre', { class: 'cmd' }, 'sk pool import')),
+    banner('amber', '已在池里的号会提示「继续会覆盖它们的令牌」，要再点一次确认。'), msg,
+    h('p', {}, h('button', { class: 'btn', 'data-testid': 'add-account-close', onclick: close }, '关闭')));
   document.body.append(dlg);
   dlg.showModal();
 }
