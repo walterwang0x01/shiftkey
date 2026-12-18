@@ -4,6 +4,7 @@
 // 浏览器只拿到 HttpOnly 会话，页面脚本读不到它；改动请求带 X-CSRF-Token。
 
 import * as ui from '/web/ui.js';
+import { maybeTour } from '/web/tour.js';
 
 const PAGE_LIST = JSON.parse(document.getElementById('pages-data').textContent);
 const ROLE_NAME = { admin: '管理员', viewer: '查看者', member: '成员' };
@@ -57,6 +58,7 @@ async function boot() {
     root.replaceChildren();
     try {
       await pages[name].render(root, ctx);
+      if (name === PAGE_LIST[0]) await maybeTour(ctx, root);
     } catch (e) {
       root.replaceChildren(h('p', { class: 'error', 'data-testid': 'page-error' }, e.message));
     }
