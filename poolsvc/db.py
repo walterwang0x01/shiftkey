@@ -61,12 +61,13 @@ CREATE TABLE IF NOT EXISTS leases (
   expires_at REAL NOT NULL,
   created_at REAL NOT NULL,
   revoked_at REAL,                        -- 非空表示已撤销
-  region TEXT NOT NULL DEFAULT ''         -- 设备借号时所在区域；空 = 区域未读到
+  region TEXT NOT NULL DEFAULT '',        -- 设备借号时所在区域；空 = 区域未读到
+  device_id TEXT                          -- 一台设备一条租约；空 = v1 老租约（没挂设备）
 );
 -- 新列上的索引在 _migrate 补列之后建（老库这时还没有这些列）
 CREATE INDEX IF NOT EXISTS idx_leases_account ON leases(account_id, revoked_at, expires_at);
 CREATE INDEX IF NOT EXISTS idx_leases_person ON leases(person_id, revoked_at, expires_at);
-CREATE TABLE IF NOT EXISTS lease_devices (
+CREATE TABLE IF NOT EXISTS lease_devices (   -- v1 的「一条租约挂多台设备」，v2 升级时拆进 leases.device_id 后不再写
   lease_id INTEGER NOT NULL REFERENCES leases(id),
   device_id TEXT NOT NULL REFERENCES devices(id),
   PRIMARY KEY (lease_id, device_id)
@@ -226,6 +227,8 @@ def _migrate(conn, old: int) -> None:
             conn.execute("ALTER TABLE device_auth ADD COLUMN %s %s" % (col, ddl))
     _add_col(conn, "leases", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "usage", "region", "TEXT NOT NULL DEFAULT ''")
+    _add_col(conn, "leases", "device_id", "TEXT")
+    _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")
     if old < 2:     # v1 的账号级读数变成「区域未读到」的槽
@@ -233,6 +236,29 @@ def _migrate(conn, old: int) -> None:
                      "read_at) SELECT id, '', used, quota_limit, overage, reset_day, read_at FROM accounts a "
                      "WHERE NOT EXISTS (SELECT 1 FROM account_slots s WHERE s.account_id = a.id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_leases_slot ON leases(account_id, region, revoked_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_leases_device ON leases(device_id, revoked_at)")
+
+
+def _split_v1_leases(conn) -> None:
+    """v1 一条租约挂多台设备 -> 一台设备一条。原租约号留给最近续租的那台（老客户端本地存的就是它），
+    其余设备各建一条，到期、撤销时间照抄。拆完超过上限的不撤销，只是新借会被拦住。
+    没挂设备的老租约不动（device_id 留空，到期自然消失）。"""
+    rows = conn.execute("SELECT DISTINCT ld.lease_id FROM lease_devices ld JOIN leases l ON l.id = ld.lease_id "
+                        "WHERE l.device_id IS NULL").fetchall()
+    if not rows:
+        return
+    with tx(conn):
+        for (lid,) in rows:
+            devs = [r[0] for r in conn.execute(
+                "SELECT ld.device_id FROM lease_devices ld LEFT JOIN devices d ON d.id = ld.device_id "
+                "WHERE ld.lease_id=? ORDER BY d.last_renew_at IS NULL, d.last_renew_at DESC, ld.device_id",
+                (lid,))]
+            conn.execute("UPDATE leases SET device_id=? WHERE id=?", (devs[0], lid))
+            for dev in devs[1:]:
+                conn.execute("INSERT INTO leases(account_id, person_id, expires_at, created_at, revoked_at, "
+                             "region, device_id) SELECT account_id, person_id, expires_at, created_at, revoked_at, "
+                             "region, ? FROM leases WHERE id=?", (dev, lid))
+            conn.execute("DELETE FROM lease_devices WHERE lease_id=?", (lid,))
 
 
 @contextlib.contextmanager
@@ -410,4 +436,11 @@ def revoke_leases_of_person(conn, person_id: str, *, now: float) -> int:
 
 
 def link_lease_device(conn, lease_id: int, device_id: str) -> None:
-    conn.execute("INSERT OR IGNORE INTO lease_devices(lease_id, device_id) VALUES (?,?)", (lease_id, device_id))
+    """把租约记在这台设备名下（一台设备一条）。已记了别的设备的不改。"""
+    conn.execute("UPDATE leases SET device_id=? WHERE id=? AND device_id IS NULL", (device_id, lease_id))
+
+
+def revoke_leases_of_device(conn, device_id: str, *, now: float) -> int:
+    """收回某台设备的全部有效租约，返回条数。"""
+    return conn.execute("UPDATE leases SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
+                        (now, device_id)).rowcount

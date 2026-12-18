@@ -109,7 +109,7 @@ class Stage3(E2ECase):
         dan = self.new_device("dan-mac", "dan")
         carl.tick()
         dan.tick()
-        used_before = self.server.sql("SELECT used FROM accounts WHERE id=?", (a.id,))[0][0]
+        used_before = self.server.sql("SELECT MAX(used) FROM account_slots WHERE account_id=?", (a.id,))[0][0]
         self.clock.advance(60)
         carl.add_turn([3.0], key="t1", cont="c1")
         dan.add_turn([2.0], key="t1", cont="c1")
@@ -117,7 +117,7 @@ class Stage3(E2ECase):
         self.clock.advance(600)
         carl.tick()
         dan.tick()
-        used_after = self.server.sql("SELECT used FROM accounts WHERE id=?", (a.id,))[0][0]
+        used_after = self.server.sql("SELECT MAX(used) FROM account_slots WHERE account_id=?", (a.id,))[0][0]
         delta = used_after - used_before
         day = datetime.datetime.fromtimestamp(self.clock.now(), datetime.timezone.utc).strftime("%Y-%m-%d")
         conn = self.server.conn()
@@ -273,7 +273,10 @@ class Stage5(E2ECase):
                             account_id=it["account_id"])
             self.assertIn(expect, lines)
         # 页面数字就是库里的数字，不是另算的
-        truth = {r[0]: (r[1], r[2]) for r in self.server.sql("SELECT id, used, quota_limit FROM accounts")}
+        truth = {a: (0.0, 0.0) for (a,) in self.server.sql("SELECT id FROM accounts")}
+        for aid, used, limit in self.server.sql("SELECT account_id, used, quota_limit FROM account_slots "
+                                                "ORDER BY account_id, used"):
+            truth[aid] = (used, limit)          # 顶层是已用最多的槽（账号级）
         for it in items:
             self.assertEqual((it["used"], it["limit"]), truth[it["account_id"]])
         self.assertEqual(next(i for i in items if i["account_id"] == a.id)["user_count"],

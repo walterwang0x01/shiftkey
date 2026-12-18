@@ -159,24 +159,20 @@ class Stage2(E2ECase):
         self.assertEqual((losers[0].status, losers[0].code), (409, "no_available_account"))
         self.assertEqual(len(self.leases(a.id)), 3)
 
-    def test_s2_2_one_person_two_devices_take_one_slot(self):
+    def test_s2_2_each_device_takes_its_own_slot(self):
         a = self.pool_account("a", used=100)
         carl1 = self.new_device("carl-mac", "carl", own_account=False)
         carl2 = self.new_device("carl-pc", "carl", own_account=False)
-        dan, eve, fay = self.people("dan", "eve", "fay")
+        dan, eve = self.people("dan", "eve")
         first = carl1.call(pool_client.lease_acquire)
         second = carl2.call(pool_client.lease_acquire)
         self.assertTrue(first.ok and second.ok)
-        self.assertEqual(first.data["lease"]["lease_id"], second.data["lease"]["lease_id"])
-        self.assertEqual(len(self.leases(a.id)), 1)                     # 两台设备，只占 1 个名额
-        self.assertEqual(self.server.sql("SELECT COUNT(*) FROM lease_devices")[0][0], 2)
-        # 另一台设备也能用同一份租约续租
-        renew = carl2.call(pool_client.lease_renew, first.data["lease"]["lease_id"], None)
-        self.assertTrue(renew.ok, renew)
-        # 还剩 2 个名额：Dan、Eve 能借，Fay 借不到
+        self.assertNotEqual(first.data["lease"]["lease_id"], second.data["lease"]["lease_id"])
+        self.assertEqual(len(self.leases(a.id)), 2)                     # 两台设备，占 2 个名额
+        # 还剩 1 个名额：Dan 能借，Eve 借不到
         self.assertTrue(dan.call(pool_client.lease_acquire).ok)
-        self.assertTrue(eve.call(pool_client.lease_acquire).ok)
-        self.assertEqual(fay.call(pool_client.lease_acquire).code, "no_available_account")
+        res = eve.call(pool_client.lease_acquire)
+        self.assertEqual(res.code, "no_available_account")
 
     def test_s2_3_fourth_person_is_refused(self):
         a = self.pool_account("a", used=100)

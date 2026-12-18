@@ -32,7 +32,7 @@ class Config:
     # ---- 可在线调的项（v8 第 6、7、8 节）----
     pool_switch_at: float = 9500.0      # 已用到这条线，续租时返回「请换号」
     pool_stop_at: float = 10000.0       # 到这条线停借
-    pool_max_users: int = 3             # 一个号同时最多几个人
+    pool_max_users: int = 3             # 一个号同时在用设备数上限（所有区域合计）
     lease_ttl_secs: int = 7200          # 租约 2 小时
     grace_secs: int = 1800              # 到期后宽限 30 分钟才放名额
     alert_pool_low_threshold: int = 3   # 可借号少于这个数告警（alerts.py 读）

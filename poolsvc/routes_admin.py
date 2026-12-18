@@ -21,6 +21,7 @@ DEFAULT_LIMIT, MAX_LIMIT = 100, 500
 RENEW_INTERVAL_SECS = 600   # shortcut: 与 routes_lease.DEFAULT_RENEW_INTERVAL_SECS 同值；该项不可改，集成时若有统一来源再换
 
 # 可改的配置项和各自的类型、下限（下限为开区间外：值必须大于 low，pool_max_users 例外按 >=1）
+# pool_max_users：一个号同时在用设备数上限（键名沿用，含义从人数改为设备数）
 WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "alert_pool_low_threshold",
             "alert_recon_ratio", "alert_offline_secs")
 READONLY = ("lease_ttl_secs", "grace_secs", "idle_review_days")
@@ -112,8 +113,8 @@ def devices(req):
     items = []
     for r in rows:
         lease = conn.execute(
-            "SELECT l.id, l.account_id, a.alias FROM lease_devices ld JOIN leases l ON l.id = ld.lease_id "
-            "JOIN accounts a ON a.id = l.account_id WHERE ld.device_id = ? AND l.revoked_at IS NULL "
+            "SELECT l.id, l.account_id, a.alias FROM leases l "
+            "JOIN accounts a ON a.id = l.account_id WHERE l.device_id = ? AND l.revoked_at IS NULL "
             "AND l.expires_at > ? ORDER BY l.id DESC LIMIT 1", (r[0], req.now)).fetchone()
         items.append({"device_id": r[0], "name": r[1], "os": r[2], "person_id": r[3], "person_name": r[4],
                       "revoked": bool(r[5]), "last_renew_at": _iso(r[6]), "last_report_at": _iso(r[7]),
@@ -186,8 +187,7 @@ def revoke_device(req):
         if row is None:
             raise ApiError(404, "not_found", "没有这台设备")
         lease_ids = [r[0] for r in conn.execute(
-            "SELECT l.id FROM lease_devices ld JOIN leases l ON l.id = ld.lease_id "
-            "WHERE ld.device_id = ? AND l.revoked_at IS NULL", (device_id,)).fetchall()]
+            "SELECT id FROM leases WHERE device_id = ? AND revoked_at IS NULL", (device_id,)).fetchall()]
         accounts, revoked = [], 0
         for lid in lease_ids:
             acct = conn.execute("SELECT account_id FROM leases WHERE id=?", (lid,)).fetchone()[0]

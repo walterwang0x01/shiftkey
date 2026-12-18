@@ -110,7 +110,7 @@ def _ts(v):
 def _slot_users(conn, aid: str, region, now: float) -> dict:
     """谁在用：有效租约的人和设备。region 为 None 时不分区域。"""
     sql = ("SELECT p.id, p.name, d.name FROM leases l JOIN people p ON p.id=l.person_id "
-           "LEFT JOIN lease_devices ld ON ld.lease_id=l.id LEFT JOIN devices d ON d.id=ld.device_id "
+           "LEFT JOIN devices d ON d.id=l.device_id "
            "WHERE l.account_id=? AND l.revoked_at IS NULL AND l.expires_at > ?")
     args = [aid, now]
     if region is not None:
@@ -122,6 +122,16 @@ def _slot_users(conn, aid: str, region, now: float) -> dict:
         if dname:
             u["devices"].append(dname)
     return users
+
+
+def _device_count(conn, aid: str, region, now: float) -> int:
+    """在用设备数 = 有效租约条数（一台设备一条）。region 为 None 时是整个号。"""
+    sql = "SELECT COUNT(*) FROM leases WHERE account_id=? AND revoked_at IS NULL AND expires_at > ?"
+    args = [aid, now]
+    if region is not None:
+        sql += " AND region=?"
+        args.append(region)
+    return conn.execute(sql, args).fetchone()[0]
 
 
 def _reading_json(sl, now: float) -> dict:
@@ -147,13 +157,14 @@ def accounts(req):
         for sl in db.slots_of(conn, aid):       # 一个区域一行；区域为空的写「区域未读到」
             su = _slot_users(conn, aid, sl["region"], now)
             slots.append(dict(_reading_json(sl, now), region=sl["region"], region_known=bool(sl["region"]),
-                              device_count=sum(max(1, len(u["devices"])) for u in su.values()),
+                              device_count=_device_count(conn, aid, sl["region"], now),
                               users=list(su.values())))
         item = {"account_id": aid, "alias": alias, "labels": json.loads(tags),
                 "status": _STATUS_OUT.get(status, status)}
         item.update(_reading_json(db.slot_for(conn, aid, ""), now))   # 顶层是账号级读数（老字段，sk list 用）
         item.update({
             "last_borrowed_at": _ts(last_lease), "user_count": len(users), "users": list(users.values()),
+            "device_count": _device_count(conn, aid, None, now),
             "slots": slots,
             "in_review": aid in in_review,      # 规则只此一份，在 T11 的 review_list（含 T06 的「保留」）
         })

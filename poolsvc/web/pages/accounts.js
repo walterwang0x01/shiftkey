@@ -37,7 +37,7 @@ export async function render(root, ctx) {
       },
     }, '移出')) : null;
 
-  const head = ['别名', '标签', '状态', '已用', '上限', '超额', '在用人数', '谁在用', '读数时间', '最后被借', '闲置复核']
+  const head = ['别名', '标签', '状态', '已用', '上限', '超额', '在用设备', '谁在用', '读数时间', '最后被借', '闲置复核']
     .map((t) => h('th', {}, t));
   if (ctx.isAdmin) head.push(h('th', {}, '操作'));
 
@@ -70,7 +70,7 @@ export async function render(root, ctx) {
     h('td', {}, a.used),
     h('td', {}, a.limit),
     h('td', {}, a.overage),
-    h('td', {}, a.user_count),
+    h('td', {}, a.device_count),
     h('td', {}, who(a.users)),
     h('td', {}, reading(a)),
     h('td', {}, a.last_borrowed_at || '从未'),

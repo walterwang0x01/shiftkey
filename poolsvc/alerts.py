@@ -82,8 +82,7 @@ def _conditions(conn, cfg, now: float) -> dict:
     # 加上到期条件会让默认配置下永远不告警（v8 第 8.2 节：持有租约的设备超过 2 小时没续租）。
     for did, name, last in conn.execute(
             "SELECT d.id, d.name, COALESCE(d.last_renew_at, MIN(l.created_at)) FROM devices d "
-            "JOIN lease_devices ld ON ld.device_id=d.id "
-            "JOIN leases l ON l.id=ld.lease_id AND l.revoked_at IS NULL "
+            "JOIN leases l ON l.device_id=d.id AND l.revoked_at IS NULL "
             "WHERE d.revoked=0 GROUP BY d.id"):
         if last is not None and now - last > offline:
             out[(DEVICE_OFFLINE, did)] = "设备 %s 持有租约，已 %d 分钟没续租" % (name or did, (now - last) // 60)

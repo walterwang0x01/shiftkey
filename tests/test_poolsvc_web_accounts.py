@@ -28,6 +28,7 @@ class AccountsDataTest(W.WebBase):
             "used": 1234.5, "limit": 10000, "overage": 12.5, "reset_at": "2027-01-01",
             "reading_at": http_ts(now - 60), "reading_stale": False, "last_borrowed_at": http_ts(now - 300),
             "user_count": 1, "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}],
+            "device_count": 1,
             "slots": [{"region": "", "region_known": False, "used": 1234.5, "limit": 10000, "overage": 12.5,
                        "reset_at": "2027-01-01", "reading_at": http_ts(now - 60), "reading_stale": False,
                        "device_count": 1,
@@ -54,11 +55,13 @@ class AccountsDataTest(W.WebBase):
         db.add_device(self.conn, "dev-pa2", "pa", "tok-pa2", now=now, name="第二台")
         lid = S.claim_lease(self.conn, "a1", "pa", now=now, ttl=7200)
         db.link_lease_device(self.conn, lid, "dev-pa")
-        db.link_lease_device(self.conn, lid, "dev-pa2")
+        lid_b = self.conn.execute("INSERT INTO leases(account_id, person_id, device_id, expires_at, created_at) "
+                                  "VALUES ('a1','pa','dev-pa2',?,?)", (now + 7200, now)).lastrowid
+        self.assertTrue(lid_b)
         lid2 = S.claim_lease(self.conn, "a1", "pv", now=now, ttl=7200)
         db.link_lease_device(self.conn, lid2, "dev-pv")
         a = self.items()["items"][0]
-        self.assertEqual(a["user_count"], 2)
+        self.assertEqual((a["user_count"], a["device_count"]), (2, 3))
         by = {u["person_id"]: u["devices"] for u in a["users"]}
         self.assertEqual(sorted(by["pa"]), sorted(["第二台", "机pa"]))
         self.assertEqual(by["pv"], ["机pv"])
@@ -144,7 +147,8 @@ class AccountsDataTest(W.WebBase):
             self.assertNotIn(secret, raw)
         body = json.loads(raw)
         allowed = {"account_id", "alias", "labels", "status", "used", "limit", "overage", "reset_at",
-                   "reading_at", "reading_stale", "last_borrowed_at", "user_count", "users", "in_review", "slots"}
+                   "reading_at", "reading_stale", "last_borrowed_at", "user_count", "users", "in_review", "slots",
+                   "device_count"}
         self.assertEqual(set(body["items"][0]), allowed)
         self.assertEqual(set(body), {"items", "next_cursor"})
 

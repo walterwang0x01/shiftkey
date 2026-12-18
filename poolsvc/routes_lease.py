@@ -193,6 +193,12 @@ def _apply_quota(req, identity, lease: dict, quota, cfg: dict) -> None:
         _alert(conn, "account_stopped", account_id, now)
 
 
+def _no_account_text(e) -> str:
+    """调度给了具体原因（如「这个号已有 3 台设备在用」）就带给设备，否则用通用文字。"""
+    msg = str(e)
+    return msg if msg.startswith("这个号") else "没有可借的账号"
+
+
 def _lease_json(conn, lease: dict) -> dict:
     row = conn.execute("SELECT alias FROM accounts WHERE id=?", (lease["account_id"],)).fetchone()
     return {"lease_id": str(lease["lease_id"]), "account_id": lease["account_id"],
@@ -227,23 +233,23 @@ def acquire(req):
     region = _region(body.get("region"), "region")
     who, conn = req.identity, req.conn
     cfg = _cfg(req)
-    failed = False
+    failed = ""
     with db.tx(conn):
         _require_active(conn, who)
         _hand_usage(req, who, report)
         try:
             grant = scheduler.acquire(conn, who.person_id, cfg, now=req.now, person_groups=_all_tags(conn),
-                                      region=region)
-        except scheduler.NoAvailableAccount:
+                                      region=region, device_id=who.device_id)
+        except scheduler.NoAvailableAccount as e:
             _alert(conn, "pool_low", "", req.now)
-            failed = True
+            failed = _no_account_text(e)
         else:
             lid = grant.lease["lease_id"]
             _touch_device(conn, lid, who, req.now)
             out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
                    "reading_stale": grant.reading_stale}
     if failed:
-        raise ApiError(409, "no_available_account", "没有可借的账号")
+        raise ApiError(409, "no_available_account", failed)
     return out
 
 
@@ -300,7 +306,7 @@ def switch(req):
     report = _optional_object(body, "usage_report")
     who, conn = req.identity, req.conn
     cfg = _cfg(req)
-    failed = False
+    failed = ""
     with db.tx(conn):
         _require_active(conn, who)
         old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now)
@@ -308,16 +314,16 @@ def switch(req):
         _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
         try:
             grant = scheduler.switch(conn, lease_id, who.person_id, cfg, now=req.now,
-                                     person_groups=_all_tags(conn))
-        except scheduler.NoAvailableAccount:
+                                     person_groups=_all_tags(conn), device_id=who.device_id)
+        except scheduler.NoAvailableAccount as e:
             _alert(conn, "pool_low", "", req.now)
-            failed = True       # 旧租约不动；用量和告警照常提交
+            failed = _no_account_text(e)      # 旧租约不动；用量和告警照常提交
         else:
             _touch_device(conn, grant.lease["lease_id"], who, req.now)
             out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
                    "reading_stale": grant.reading_stale, "previous_lease_id": str(grant.previous_lease_id)}
     if failed:
-        raise ApiError(409, "no_available_account", "没有可借的账号")
+        raise ApiError(409, "no_available_account", failed)
     return out
 
 

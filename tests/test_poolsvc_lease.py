@@ -124,15 +124,36 @@ class AcquireTest(LeaseCase):
         self.assertEqual(first["lease"]["lease_id"], second["lease"]["lease_id"])
         self.assertEqual(self.holders("a1"), 1)
 
-    def test_same_person_two_devices_take_one_slot(self):
+    def test_each_device_takes_its_own_slot(self):
+        """B：一台设备一个名额。同一个人的两台设备占 2 个；同一台重复借拿回同一条。"""
         self.person("p1", devices=("d1", "d2"))
         self.account("a1")
         _, one = self.acquire("p1-d1")
         _, two = self.acquire("p1-d2")
-        self.assertEqual(one["lease"]["lease_id"], two["lease"]["lease_id"])
-        self.assertEqual(self.holders("a1"), 1)
-        n = self.conn.execute("SELECT COUNT(*) FROM lease_devices").fetchone()[0]
-        self.assertEqual(n, 2)
+        self.assertNotEqual(one["lease"]["lease_id"], two["lease"]["lease_id"])
+        self.assertEqual(self.holders("a1"), 2)
+        _, again = self.acquire("p1-d1")
+        self.assertEqual(again["lease"]["lease_id"], one["lease"]["lease_id"])
+        self.assertEqual(self.holders("a1"), 2)
+
+    def test_fourth_device_of_one_person_is_refused_with_device_text(self):
+        self.person("p1", devices=("d1", "d2", "d3", "d4"))
+        self.account("a1")
+        for d in ("d1", "d2", "d3"):
+            self.assertEqual(self.acquire("p1-" + d)[0], 200)
+        st, js = self.acquire("p1-d4")
+        self.assertEqual((st, js["code"]), (409, "no_available_account"))
+        self.assertEqual(js["message"], "这个号已有 3 台设备在用")
+        self.assertEqual(self.holders("a1"), 3)
+
+    def test_cap_counts_devices_across_regions(self):
+        """上限按账号算：两个区域的设备合计最多 3 台。"""
+        self.person("p1", devices=("d1", "d2", "d3", "d4"))
+        self.account("a1")
+        self.acquire("p1-d1", region="us-east-1")
+        self.acquire("p1-d2", region="us-east-1")
+        self.acquire("p1-d3", region="eu-central-1")
+        self.assertEqual(self.acquire("p1-d4", region="eu-central-1")[0], 409)
 
     def test_fourth_person_gets_no_available_account(self):
         for p in ("p1", "p2", "p3", "p4"):
@@ -298,12 +319,13 @@ class RenewTest(LeaseCase):
         self.renew("p1-d1", lid, self.quota(100, read_at=old))
         self.assertEqual(self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0], 3000.0)
 
-    def test_renew_adds_second_device_of_same_person(self):
+    def test_renew_from_other_device_of_same_person_is_accepted_during_transition(self):
+        """v1 拆租约后，老客户端手里的租约号可能落在同一个人的另一台设备上：过渡期按人认。"""
         self.person("p5", devices=("d1", "d2"))
         lid = self.acquire("p5-d1")[1]["lease"]["lease_id"]
         self.assertEqual(self.renew("p5-d2", lid, None)[0], 200)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM lease_devices WHERE lease_id=?",
-                                           (int(lid),)).fetchone()[0], 2)
+        self.assertEqual(self.conn.execute("SELECT device_id FROM leases WHERE id=?", (int(lid),)).fetchone()[0],
+                         "p5-d1")
 
     def test_someone_elses_lease_is_lease_mismatch(self):
         lid = self.lease_of("p1")

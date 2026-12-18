@@ -459,18 +459,17 @@ class ReleaseRevokeTest(Base):
         self.assertEqual(sch.revoke_by_account(self.conn, "A", now=self.clock.now()), 1)
         self.assertEqual(self.holders("A"), 0)
 
-    def test_revoke_by_device_keeps_lease_while_other_device_remains(self):
+    def test_revoke_by_device_only_touches_that_device(self):
         self.add_acct("A", 100)
         self.add_people("p1")
         db.add_device(self.conn, "d1", "p1", "t1", now=self.clock.now())
         db.add_device(self.conn, "d2", "p1", "t2", now=self.clock.now())
-        lid = self.acquire("p1").lease["lease_id"]
-        sch.link_device(self.conn, lid, "d1")
-        sch.link_device(self.conn, lid, "d2")
-        self.assertEqual(sch.revoke_by_device(self.conn, "d1", now=self.clock.now()), 0)
+        self.acquire("p1", device_id="d1")
+        self.acquire("p1", device_id="d2")
+        self.assertEqual(self.holders("A"), 2)
+        self.assertEqual(sch.revoke_by_device(self.conn, "d1", now=self.clock.now()), 1)
         self.assertEqual(self.holders("A"), 1)
-        self.assertEqual(sch.revoke_by_device(self.conn, "d2", now=self.clock.now()), 1)
-        self.assertEqual(self.holders("A"), 0)
+        self.assertEqual(sch.revoke_by_device(self.conn, "d1", now=self.clock.now()), 0)
 
 
 def _iso_day(ts):
