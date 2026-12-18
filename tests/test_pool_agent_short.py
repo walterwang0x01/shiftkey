@@ -1,0 +1,113 @@
+"""J：借来的号只有短期令牌。过期时 kiro-cli 会把整条登录行删掉，下一轮续租要把整行写回。"""
+from __future__ import annotations
+
+import json
+import subprocess
+
+import _support  # noqa: F401
+from _support import US_ARN, read_kv, whoami_text
+
+import pool_agent
+import test_pool_agent as tpa
+from poolsvc import kiro_login, short_token
+from test_pool_agent import ACQUIRE, EMAIL_A, RENEW1, lease
+
+SESS = {"region": "us-east-1", "start_url": "https://d-1234567890.awsapps.com/start/", "client_id": "CID",
+        "client_secret": "CSEC", "client_secret_expires_at": 1900000000}
+PROFILE = {"email": EMAIL_A, "name": "KiroProfile-us-east-1", "arn": US_ARN}
+ROW = "kirocli:odic:token"
+
+
+def setUpModule():
+    tpa.setUpModule()
+
+
+def tearDownModule():
+    tpa.tearDownModule()
+
+
+def server_credential(access, expires_at, version):
+    """服务端发给设备的短期令牌包（号池存完整的，发出去前去掉长期令牌）。"""
+    tokens = {"access_token": access, "refresh_token": "REFRESH-LONG-" + access, "expires_at": expires_at}
+    stored = dict(kiro_login.credential_of("srcA", kiro_login.build_files(SESS, tokens, PROFILE)), version=1)
+    cred = short_token.short_of(stored)
+    return {"kind": "short", "data_b64": cred["data_b64"], "version": version}
+
+
+class ShortTokenAgentTests(tpa.AgentCase):
+    def row_json(self):
+        return json.loads(bytes.fromhex(read_kv(self.db)[ROW]).decode())
+
+    def install(self, access="ACCESS-1", version=100):
+        cred = server_credential(access, 1_800_003_600, version)
+        tok = json.loads(bytes.fromhex(read_kv_from(cred)).decode())
+        self.who[json.dumps(tok, separators=(",", ":"))] = whoami_text(EMAIL_A, US_ARN)
+        self.pool.responses[ACQUIRE] = (200, {"lease": lease(), "credential": cred, "reading_stale": False}, {})
+        self.tick()
+        self.pool.requests.clear()
+        return cred
+
+    def renew_body(self):
+        return json.loads(self.calls(RENEW1)[-1]["body"])
+
+    def delete_login_rows(self):
+        subprocess.run(["sqlite3", self.db, "DELETE FROM auth_kv;"], check=True)
+        self.assertEqual(read_kv(self.db), {})
+
+    def test_installed_row_has_all_fields_and_no_long_token(self):
+        self.install()
+        row = self.row_json()
+        self.assertNotIn("refresh_token", row)
+        self.assertEqual(row["access_token"], "ACCESS-1")
+        self.assertTrue({"region", "start_url", "scopes", "expires_at", "oauth_flow"} <= set(row))
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_version"], 100)
+
+    def test_row_deleted_by_kiro_cli_is_written_back_whole_on_next_renew(self):
+        self.install()
+        before = self.row_json()
+        self.delete_login_rows()
+        newer = server_credential("ACCESS-2", 1_800_007_200, 101)
+        tok = json.loads(bytes.fromhex(read_kv_from(newer)).decode())
+        self.who[json.dumps(tok, separators=(",", ":"))] = whoami_text(EMAIL_A, US_ARN)
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease(), "credential": newer})
+        self.tick()
+        self.assertEqual(self.renew_body()["credential_version"], 0)        # 告诉服务端：我这里没有令牌
+        row = self.row_json()                                               # 整行写回，不是只改令牌值
+        self.assertEqual(row["access_token"], "ACCESS-2")
+        self.assertEqual({k: v for k, v in row.items() if k not in ("access_token", "expires_at")},
+                         {k: v for k, v in before.items() if k not in ("access_token", "expires_at")})
+        self.assertEqual(self.store.current()["email"], EMAIL_A)
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_version"], 101)
+
+    def test_row_still_there_keeps_normal_version_and_server_failure_leaves_things_alone(self):
+        self.install()
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease()})
+        self.tick()
+        self.assertEqual(self.renew_body()["credential_version"], 100)
+        self.delete_login_rows()
+        self.err(RENEW1, 503, "service_unavailable")                        # 服务没答上：不乱写，下一轮再说
+        self.tick()
+        self.assertEqual(self.renew_body()["credential_version"], 0)
+        self.assertEqual(read_kv(self.db), {})
+        self.assertEqual(pool_agent.load_state()["lease"]["lease_id"], "L1")
+
+    def test_expired_short_token_row_counts_as_lost_but_users_own_login_does_not(self):
+        self.install()
+        old = dict(self.row_json(), expires_at="2020-01-01T00:00:00.000000000Z")
+        subprocess.run(["sqlite3", self.db, "UPDATE auth_kv SET value=CAST('%s' AS BLOB) WHERE key='%s';"
+                        % (json.dumps(old).replace("'", "''"), ROW)], check=True)
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease()})
+        self.tick()
+        self.assertEqual(self.renew_body()["credential_version"], 0)
+        own = dict(old, refresh_token="OWN-LONG")                           # 带长期令牌的是用户自己的登录，kiro-cli 会自己刷新
+        subprocess.run(["sqlite3", self.db, "UPDATE auth_kv SET value=CAST('%s' AS BLOB) WHERE key='%s';"
+                        % (json.dumps(own).replace("'", "''"), ROW)], check=True)
+        self.tick()
+        self.assertEqual(self.renew_body()["credential_version"], 100)
+
+
+def read_kv_from(cred):
+    """令牌包里 token.hex 的内容（令牌 JSON 的十六进制）。"""
+    import base64
+    files = json.loads(base64.b64decode(cred["data_b64"]))["accounts"]["srcA"]
+    return base64.b64decode(files["token.hex"]).decode()

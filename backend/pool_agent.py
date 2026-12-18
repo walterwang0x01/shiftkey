@@ -14,6 +14,7 @@ sk watch 在 pool_sync 开着时每轮调一次 tick(out)。设备对服务的�
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 import os
 import re
@@ -35,6 +36,19 @@ CURSOR_FILE = "pool-usage-cursor.json"
 NAME_PREFIX = "pool-"
 DROP_REPORT_CODES = frozenset({"invalid_request", "account_not_leased"})   # 带用量包时收到这两种拒绝，丢掉待发包
 KEEP_SEGMENTS = 50     # shortcut: 换号时间段只留最近这些，老于它的轮次已在更早的周期报完；要更稳就按游标时间清理
+
+
+keychain_token_row = "kirocli:odic:token"      # kiro-cli 登录表里令牌那一行的键（同 keychain.SERVICE_TOKEN）
+_FRAC = re.compile(r"(\.\d{6})\d+")
+
+
+def _expiry(tok):
+    """令牌 JSON 里的 expires_at（RFC 3339，小数位可能很长）-> 秒；读不出返回 None。"""
+    v = tok.get("expires_at") if isinstance(tok, dict) else None
+    try:
+        return datetime.datetime.fromisoformat(_FRAC.sub(r"\1", v).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
 
 
 # —— 本机状态文件 ——
@@ -337,13 +351,34 @@ class _Tick:
         self.state["settings_version"] = new["version"][:32]
         save_state(self.state, self.root)
 
+    def login_row_lost(self, lease):
+        """借来的号是短期令牌：过期时 kiro-cli 会把整条登录行删掉（T44 实测）。
+        本机登录里没有令牌行，或有一行没有长期令牌却已过期，就算「没了」：续租时说自己没有令牌（credential_version=0），
+        服务端会把当前令牌整包再发，装的时候整条登录行（含 region、start_url、scopes）重新写回。
+        用户自己的号（令牌行里带长期令牌）、读不出来、令牌行不是 JSON（旧格式）都不算。"""
+        if not lease.get("local_name") or self.state["login_failed"]:
+            return False
+        try:
+            raw = self.store.login_rows().get(keychain_token_row)
+        except Exception:
+            return False
+        if raw is None:
+            return True
+        try:
+            tok = json.loads(raw)
+        except ValueError:
+            return False
+        exp = _expiry(tok)
+        return isinstance(tok, dict) and not tok.get("refresh_token") and exp is not None and exp <= self.clock()
+
     def renew(self, quota=None):
         lease = self.state["lease"]
         if quota is None:
             quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
         login_error = {"kind": "login_failed"} if self.state["login_failed"] else None
         res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
-                        login_error=login_error, credential_version=lease.get("cred_version"),
+                        login_error=login_error,
+                        credential_version=0 if self.login_row_lost(lease) else lease.get("cred_version"),
                         device_settings=self.my_settings(), settings_version=self.state.get("settings_version"))
         if not self.settle(res):
             return
