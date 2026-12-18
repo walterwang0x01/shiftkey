@@ -40,7 +40,8 @@ class ScriptCase(unittest.TestCase):
         self.stub = os.path.join(self.tmp, "cli_stub.py")
         with open(self.stub, "w") as f:
             f.write("import os, sys\nopen(os.environ['LOG'], 'a').write('sk ' + ' '.join(sys.argv[1:]) + '\\n')\n"
-                    "sys.exit(1 if os.environ.get('FAIL_JOIN') and sys.argv[1:3] == ['pool', 'join'] else 0)\n")
+                    "sys.exit(1 if (os.environ.get('FAIL_JOIN') and sys.argv[1:3] == ['pool', 'join']) "
+                    "or (os.environ.get('FAIL_FILEKEY') and sys.argv[1] == 'file-key') else 0)\n")
         self.fake("git", 'echo "git $*" >> "$LOG"\n'
                          'if [ "$1" = clone ]; then for a; do d=$a; done; mkdir -p "$d/backend" "$d/.git"; '
                          'cp "%s" "$d/backend/cli.py"; fi\n' % self.stub)
@@ -126,6 +127,44 @@ class StepsTests(ScriptCase):
         self.assertIn("systemctl --user enable --now shiftkey-pool-watch.service", self.calls())
         self.assertIn("linger", r.stdout)
         self.assertEqual(os.listdir(self.unit_dir), [])
+
+
+class FileKeyAndCleanupTests(ScriptCase):
+    def test_failing_file_key_step_does_not_stop_the_install(self):
+        """macOS、有钥匙环、重跑时 sk file-key enable 都会返回失败，脚本要继续往下走。"""
+        r = self.good(FAIL_FILEKEY="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        sk = [c for c in self.calls() if c.startswith("sk ")]
+        self.assertEqual(sk[0], "sk file-key enable")
+        self.assertIn("sk pool join --code " + CODE, sk)
+        self.assertTrue(r.stdout.strip().endswith("已加入并在后台运行"))
+
+    def test_rerun_with_the_real_cli_in_the_same_home_succeeds_twice(self):
+        """用真 backend/cli.py（不是替身）：同一个 HOME 连跑两次这一步，脚本都不退出。
+        Linux 第二次、macOS、有钥匙环都会让 sk file-key enable 返回失败。"""
+        cmd = ". '%s'; PY='%s'; DIR='%s'; enable_file_key; echo first=$?; enable_file_key; echo second=$?" % (
+            SCRIPT, sys.executable, S.ROOT)
+        e = {"PATH": "/usr/bin:/bin", "HOME": self.home, "SHIFTKEY_INSTALL_NO_MAIN": "1"}
+        r = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=e, timeout=60)
+        self.assertIn("first=0", r.stdout, r.stdout + r.stderr)
+        self.assertIn("second=0", r.stdout, r.stdout + r.stderr)
+
+    def test_temp_unit_file_is_removed_and_hint_says_start_by_hand_without_new_code(self):
+        tmpdir = os.path.join(self.tmp, "tmpdir")
+        os.makedirs(tmpdir)
+        self.fake("install", "exit 1\n")                       # 装服务文件这一步失败（加入已经成功）
+        r = self.good(TMPDIR=tmpdir)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(os.listdir(tmpdir), [])               # 临时文件被清掉
+        self.assertIn("sk pool join --code " + CODE, self.calls())
+        self.assertIn("不用重新要码", r.stderr)
+        self.assertIn("sk watch", r.stderr)
+        self.assertNotIn(CODE, r.stdout + r.stderr)
+
+    def test_failure_before_join_has_no_hint(self):
+        r = self.good(FAIL_JOIN="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("不用重新要码", r.stderr)
 
 
 class RefusalTests(ScriptCase):

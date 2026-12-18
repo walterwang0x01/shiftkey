@@ -12,7 +12,21 @@ DEFAULT_BRANCH="feat/pool-loop-probe"
 SERVICE="shiftkey-pool-watch"
 LABEL="com.shiftkey.pool-watch"
 
+TMP_UNIT=""
+JOINED=0
+
 say() { printf '%s\n' "$*"; }
+
+# 退出时清临时文件；已经加入成功（码已用掉）但后面失败，说清不用重新要码
+finish() {
+    rc=$?
+    [ -z "$TMP_UNIT" ] || rm -f "$TMP_UNIT"
+    if [ "$rc" != 0 ] && [ "$JOINED" = 1 ]; then
+        printf '%s\n' "已加入号池，但常驻服务没装上。一次性码已用掉，不用重新要码：" \
+            "先手动运行  $PY $DIR/backend/cli.py watch  （即 sk watch）让它在前台跑起来，再请管理员或自己处理服务安装。" >&2
+    fi
+}
+trap finish EXIT
 die() { code=$1; shift; printf '失败：%s\n' "$*" >&2; exit "$code"; }
 
 valid() {   # valid <名字> <正则> <值>
@@ -86,11 +100,19 @@ fetch_client() {
 
 sk() { "$PY" "$DIR/backend/cli.py" "$@"; }
 
+# 本机密钥文件只有「Linux、没有钥匙环、还没有密钥文件」时才需要，其余情况 sk 会返回失败（macOS、重跑、有钥匙环）：
+# 这一步不算安装失败，不能让脚本退出，否则重跑和 macOS 都装不上。
+enable_file_key() {
+    sk file-key enable || say "提示：本机密钥文件这一步没有执行（macOS、已有钥匙环、或之前已建好时是正常的），继续。"
+    return 0
+}
+
 join_pool() {
-    sk file-key enable || die 1 "file-key enable 失败"
+    enable_file_key
     sk set pool-url "$POOL_URL" || die 1 "设置池地址失败"
     say "正在加入号池，等管理员在页面批准……"
     sk pool join --code "$CODE" || die 1 "加入号池失败（码可能已过期或已用过，请让管理员重新生成）"
+    JOINED=1
     sk set pool-sync on || die 1 "打开 pool-sync 失败"
 }
 
@@ -120,11 +142,11 @@ install_linux() {
         if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then priv="sudo -n"; else priv="none"; fi
     fi
     if [ "$priv" != none ]; then
-        tmp=$(mktemp)
-        write_unit "$tmp" "User=$(id -un)
+        TMP_UNIT=$(mktemp)
+        write_unit "$TMP_UNIT" "User=$(id -un)
 " multi-user.target
-        $priv install -m 644 "$tmp" "$unit_dir/$SERVICE.service"
-        rm -f "$tmp"
+        $priv install -m 644 "$TMP_UNIT" "$unit_dir/$SERVICE.service"
+        rm -f "$TMP_UNIT"
         $priv systemctl daemon-reload
         $priv systemctl enable --now "$SERVICE.service"
     else   # 没有 root 也没有免密 sudo：退到用户服务，开机自启要用户自己开 linger
