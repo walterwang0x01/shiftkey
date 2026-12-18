@@ -107,7 +107,7 @@ class PushTest(AccCase):
 
     def test_quota_recorded(self):
         self.call("POST", BASE + "/push", body=item(quota={"used": 7411, "limit": 5000, "overage": 2411}))
-        row = self.conn.execute("SELECT used, quota_limit, overage FROM accounts").fetchone()
+        row = self.conn.execute("SELECT used, quota_limit, overage FROM account_slots").fetchone()
         self.assertEqual(tuple(row), (7411, 5000, 2411))
 
     def test_invalid_requests_400(self):

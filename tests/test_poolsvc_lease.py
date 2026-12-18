@@ -264,7 +264,7 @@ class RenewTest(LeaseCase):
         lid = self.lease_of("p1")
         st, js = self.renew("p1-d1", lid, self.quota(7411, limit=5000, overage=2411))
         self.assertEqual((st, js["action"], js["reason"]), (200, "keep", None))
-        row = self.conn.execute("SELECT used, quota_limit, overage FROM accounts WHERE id='a1'").fetchone()
+        row = self.conn.execute("SELECT used, quota_limit, overage FROM account_slots WHERE account_id='a1'").fetchone()
         self.assertEqual(row, (7411.0, 5000.0, 2411.0))
         self.assertEqual(js["server_time"], http_app.rfc3339(self.clock.now()))
 
@@ -296,7 +296,7 @@ class RenewTest(LeaseCase):
         self.renew("p1-d1", lid, self.quota(3000))
         old = http_app.rfc3339(self.clock.now() - 600)
         self.renew("p1-d1", lid, self.quota(100, read_at=old))
-        self.assertEqual(self.conn.execute("SELECT used FROM accounts WHERE id='a1'").fetchone()[0], 3000.0)
+        self.assertEqual(self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0], 3000.0)
 
     def test_renew_adds_second_device_of_same_person(self):
         self.person("p5", devices=("d1", "d2"))
@@ -406,13 +406,13 @@ class RenewTest(LeaseCase):
         self.assertEqual(js["lease"]["expires_at"], http_app.rfc3339(self.clock.now() + 600))
 
     def used_of(self):
-        return self.conn.execute("SELECT used FROM accounts WHERE id='a1'").fetchone()[0]
+        return self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0]
 
     def test_m2_future_read_at_is_replaced_by_server_now(self):
         lid = self.lease_of("p1")
         future = http_app.rfc3339(self.clock.now() + 10 * 365 * 86400)
         self.renew("p1-d1", lid, self.quota(100, read_at=future))
-        read_at = self.conn.execute("SELECT read_at FROM accounts WHERE id='a1'").fetchone()[0]
+        read_at = self.conn.execute("SELECT read_at FROM account_slots WHERE account_id='a1'").fetchone()[0]
         self.assertEqual(read_at, self.clock.now())
         self.clock.advance(60)
         self.renew("p1-d1", lid, self.quota(900))          # 之后的真实读数没有被钉住
@@ -422,7 +422,7 @@ class RenewTest(LeaseCase):
         lid = self.lease_of("p1")
         near = http_app.rfc3339(self.clock.now() + 30)
         self.renew("p1-d1", lid, self.quota(100, read_at=near))
-        read_at = self.conn.execute("SELECT read_at FROM accounts WHERE id='a1'").fetchone()[0]
+        read_at = self.conn.execute("SELECT read_at FROM account_slots WHERE account_id='a1'").fetchone()[0]
         self.assertEqual(read_at, self.clock.now() + 30)
 
     def test_m2_lower_used_without_reset_is_ignored(self):
@@ -437,7 +437,7 @@ class RenewTest(LeaseCase):
         """库里：已用 3000，上次读数 3 天前，重置日 2 天前（读数早于重置日，重置日已过）。返回重置日。"""
         self.renew("p1-d1", lid, self.quota(3000))
         day = http_app.rfc3339(self.clock.now() - 2 * 86400)[:10]
-        self.conn.execute("UPDATE accounts SET reset_day=?, read_at=? WHERE id='a1'",
+        self.conn.execute("UPDATE account_slots SET reset_day=?, read_at=? WHERE account_id='a1'",
                           (day, self.clock.now() - 3 * 86400))
         self.conn.commit()
         return day
@@ -463,7 +463,7 @@ class RenewTest(LeaseCase):
         self.assertEqual((self.used_of(), self.reset_day_of()), (50.0, nxt))
 
     def reset_day_of(self):
-        return self.conn.execute("SELECT reset_day FROM accounts WHERE id='a1'").fetchone()[0]
+        return self.conn.execute("SELECT reset_day FROM account_slots WHERE account_id='a1'").fetchone()[0]
 
     def test_t37_lower_used_ignored_when_reset_day_is_any_different_future_day(self):
         lid = self.lease_of("p1")
@@ -510,7 +510,7 @@ class SwitchTest(LeaseCase):
         self.conn.execute("UPDATE accounts SET status='disabled' WHERE id='a2'")
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
         self.conn.execute("UPDATE accounts SET status='available' WHERE id='a2'")
-        self.conn.execute("UPDATE accounts SET used=9600 WHERE id='a0'")
+        self.conn.execute("UPDATE account_slots SET used=9600 WHERE account_id='a0'")
         return lid
 
     def test_switch_gives_new_account_and_revokes_old(self):
@@ -524,8 +524,8 @@ class SwitchTest(LeaseCase):
                                                (int(lid),)).fetchone()[0])
 
     def test_old_account_not_given_back_to_same_person(self):
-        self.conn.execute("UPDATE accounts SET used=0 WHERE id='a1'")
-        self.conn.execute("UPDATE accounts SET used=500 WHERE id='a2'")
+        self.conn.execute("UPDATE account_slots SET used=0 WHERE account_id='a1'")
+        self.conn.execute("UPDATE account_slots SET used=500 WHERE account_id='a2'")
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
         st, js = self.switch("p1-d1", lid, "manual")
         self.assertEqual(js["lease"]["account_id"], "a2")
@@ -533,7 +533,7 @@ class SwitchTest(LeaseCase):
     def test_no_available_keeps_old_lease_and_still_records_usage(self):
         seen = []
         routes_lease.usage_handler = lambda conn, ident, rep, *, now: seen.append((ident.person_id, rep))
-        self.conn.execute("UPDATE accounts SET used=0 WHERE id='a1'")
+        self.conn.execute("UPDATE account_slots SET used=0 WHERE account_id='a1'")
         self.conn.execute("UPDATE accounts SET status='disabled' WHERE id='a2'")
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
         st, js = self.switch("p1-d1", lid, usage_report={"report_id": "r1", "items": []})
@@ -561,10 +561,10 @@ class SwitchTest(LeaseCase):
         self.assertEqual((st, js["code"]), (409, "lease_revoked"))
 
     def test_switch_applies_quota_to_old_account(self):
-        self.conn.execute("UPDATE accounts SET used=0 WHERE id='a1'")
+        self.conn.execute("UPDATE account_slots SET used=0 WHERE account_id='a1'")
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
         self.switch("p1-d1", lid, "quota_line", quota=self.quota(9700))
-        self.assertEqual(self.conn.execute("SELECT used FROM accounts WHERE id='a1'").fetchone()[0], 9700.0)
+        self.assertEqual(self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0], 9700.0)
 
     def test_handler_itself_rejects_disabled_person_on_switch(self):
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
@@ -628,7 +628,7 @@ class UsageHookTest(LeaseCase):
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
         st, js = self.renew("p1-d1", lid, self.quota(4000), usage_report={"report_id": "y"})
         self.assertEqual((st, js["code"]), (400, "invalid_request"))
-        self.assertEqual(self.conn.execute("SELECT used FROM accounts WHERE id='a1'").fetchone()[0], 0.0)
+        self.assertEqual(self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0], 0.0)
 
     def test_credential_is_t06_package_not_wrapped_again(self):
         lid = self.acquire("p1-d1")[1]["lease"]["lease_id"]
@@ -656,7 +656,7 @@ class UsageHookTest(LeaseCase):
         routes_lease.usage_handler = reject
         st, js = self.renew("p1-d1", lid, self.quota(4000), usage_report={"report_id": "r"})
         self.assertEqual((st, js["code"]), (403, "account_not_leased"))
-        self.assertEqual(self.conn.execute("SELECT used FROM accounts WHERE id='a1'").fetchone()[0], 0.0)
+        self.assertEqual(self.conn.execute("SELECT used FROM account_slots WHERE account_id='a1'").fetchone()[0], 0.0)
 
 
 class SecretTest(LeaseCase):
@@ -664,7 +664,7 @@ class SecretTest(LeaseCase):
         self.person("p1")
         self.account("a1", used=9600)
         self.account("a2")
-        self.conn.execute("UPDATE accounts SET used=0 WHERE id='a1'")
+        self.conn.execute("UPDATE account_slots SET used=0 WHERE account_id='a1'")
         with self.assertLogs("poolsvc", level="DEBUG") as logs:
             _, acq = self.acquire("p1-d1")
             lid = acq["lease"]["lease_id"]

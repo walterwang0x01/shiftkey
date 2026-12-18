@@ -15,10 +15,10 @@ def register(runner):
 
 def reconcile_pending(ctx) -> int:
     today = time.strftime("%Y-%m-%d", time.gmtime(ctx.now))
-    rows = ctx.conn.execute(
-        "SELECT d.day, d.account_id, d.delta FROM used_delta d WHERE d.day < ? AND NOT EXISTS "
-        "(SELECT 1 FROM recon r WHERE r.day=d.day AND r.account_id=d.account_id) ORDER BY d.day, d.account_id",
-        (today,)).fetchall()
+    rows = ctx.conn.execute(      # 各区域的槽增量合成账号的增量（上报不带区域）
+        "SELECT d.day, d.account_id, SUM(d.delta) FROM used_delta d WHERE d.day < ? AND NOT EXISTS "
+        "(SELECT 1 FROM recon r WHERE r.day=d.day AND r.account_id=d.account_id) "
+        "GROUP BY d.day, d.account_id ORDER BY d.day, d.account_id", (today,)).fetchall()
     for day, aid, delta in rows:
         recon.reconcile(ctx.conn, day, aid, delta)
     return len(rows)

@@ -115,6 +115,15 @@ def _default_read_quota():
     return cli.credits_instance().read_current()
 
 
+def _current_region(store):
+    """本机 kiro-cli 当前档案的区域；读不到返回空。"""
+    try:
+        import profile_picker
+        return profile_picker.region_of((store.current_profile() or {}).get("arn"))
+    except Exception:
+        return ""
+
+
 def _quota(read_quota, clock):
     """读当前号额度 -> 接口约定的 quota 对象；读不到返回 None。"""
     try:
@@ -123,9 +132,12 @@ def _quota(read_quota, clock):
         return None
     if not ok or not isinstance(reading, dict):
         return None
-    return {"used": reading.get("used"), "limit": reading.get("limit"),
-            "overage": reading.get("overage_used"), "reset_at": reading.get("resets") or None,
-            "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock()))}
+    q = {"used": reading.get("used"), "limit": reading.get("limit"),
+         "overage": reading.get("overage_used"), "reset_at": reading.get("resets") or None,
+         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock()))}
+    if reading.get("region"):       # 账号池按「账号 + 区域」记额度
+        q["region"] = reading["region"]
+    return q
 
 
 # —— 本地账号动作 ——
@@ -273,19 +285,26 @@ class _Tick:
         return ok
 
     def acquire(self):
-        res = self.call(pool_client.lease_acquire, usage_report=self.report)
+        kw = {"usage_report": self.report}
+        region = _current_region(self.store)
+        if region:
+            kw["region"] = region
+        res = self.call(pool_client.lease_acquire, **kw)
         if not self.settle(res):
             return
         self.committed()
         if not self.grant(res.data or {}, "pool.agent_borrowed"):
             return
-        if (res.data or {}).get("reading_stale"):     # 借到后立即读一次真实额度，到线再换
-            quota = _quota(self.read_quota, self.clock)
+        quota = _quota(self.read_quota, self.clock)    # 借到后立即读一次真实额度
+        if quota is None:
+            return
+        if (res.data or {}).get("reading_stale"):     # 号上是旧读数：到线就直接换
             line = self.state["lease"].get("switch_at")
-            if quota and isinstance(line, (int, float)) and isinstance(quota["used"], (int, float)) \
-                    and quota["used"] >= line:
+            if isinstance(line, (int, float)) and isinstance(quota["used"], (int, float)) and quota["used"] >= line:
                 self.say("pool.agent_stale_over")
                 self.switch("quota_line", quota)
+                return
+        self.renew(quota)       # 同一轮就把读数报上去，不等下一轮；失败不影响已借到的号
 
     def switch(self, reason, quota):
         lease = self.state["lease"]
@@ -296,9 +315,10 @@ class _Tick:
         self.committed()
         self.grant(res.data or {}, "pool.agent_switched")
 
-    def renew(self):
+    def renew(self, quota=None):
         lease = self.state["lease"]
-        quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
+        if quota is None:
+            quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
         login_error = {"kind": "login_failed"} if self.state["login_failed"] else None
         res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
                         login_error=login_error, credential_version=lease.get("cred_version"))

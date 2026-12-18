@@ -76,7 +76,10 @@ def _validate(report) -> tuple[str, list[tuple[str, float, float, float]]]:
         turns = it.get("turns", 0)
         if isinstance(turns, bool) or not isinstance(turns, int) or turns < 0:
             raise _bad("turns 须是不小于 0 的整数")
-        out.append((aid, s, e, float(credit)))
+        region = it.get("region") or ""       # 可选：设备当时所在区域，老客户端不带
+        if not isinstance(region, str) or len(region) > 64:
+            raise _bad("region 不合法")
+        out.append((aid, s, e, float(credit), region))
     return rid, out
 
 
@@ -97,10 +100,10 @@ def accept_usage_report(conn, person_id: str, device_id: str, report) -> dict:
                                 (person_id, aid)).fetchone() is None:
                     raise ApiError(403, "account_not_leased", "上报里有你没借过的号")
             total = 0.0
-            for n, (aid, s, e, credit) in enumerate(items):
+            for n, (aid, s, e, credit, region) in enumerate(items):
                 conn.execute("INSERT INTO usage(report_id, period_start, period_end, person_id, "
-                             "device_id, account_id, credit) VALUES (?,?,?,?,?,?,?)",
-                             (prefix + str(n), s, e, person_id, device_id, aid, credit))
+                             "device_id, account_id, credit, region) VALUES (?,?,?,?,?,?,?,?)",
+                             (prefix + str(n), s, e, person_id, device_id, aid, credit, region))
                 total += credit
             result = {"accepted": True, "recorded_credit": total}
     except BaseException:

@@ -34,7 +34,7 @@ class ReportsDataTest(P.WebCase):
             self.add_usage(rid, person, "dev-pa", account, credit, when=when)
         for day, acc, delta, rep in (("2026-12-01", "acc1", 100, 90), ("2026-12-02", "acc1", 60, 60.5),
                                      ("2026-12-03", "acc2", 20, 20), ("2026-11-30", "acc1", 999, 0)):
-            self.conn.execute("INSERT INTO recon VALUES(?,?,?,?,?)", (day, acc, delta, rep, delta - rep))
+            self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES (?,?,?,?,?)", (day, acc, delta, rep, delta - rep))
         for ts, action in ((epoch(2026, 12, 3), "account_stop"), (epoch(2026, 12, 4), "account_stop"),
                            (epoch(2026, 11, 3), "account_stop"), (epoch(2026, 12, 5), "device_revoke")):
             audit.write(self.conn, "pa", action, "acc1", now=ts)

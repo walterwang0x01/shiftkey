@@ -25,7 +25,7 @@ class ReportCase(S.PoolCase):
 
     def usage(self, person, account, credit, end):
         self.n += 1
-        self.conn.execute("INSERT INTO usage VALUES (?,?,?,?,?,?,?)",
+        self.conn.execute("INSERT INTO usage(report_id, period_start, period_end, person_id, device_id, account_id, credit) VALUES (?,?,?,?,?,?,?)",
                           ("r%d" % self.n, end - 600, end, person, "dev-" + person, account, credit))
 
     def report(self, month="2023-11"):
@@ -65,9 +65,9 @@ class MonthlyReportTest(ReportCase):
                          (0, [], [], 0))
 
     def test_recon_per_account_diff_single_listed(self):
-        self.conn.execute("INSERT INTO recon VALUES ('2023-11-01','acc1',100,60,40)")
-        self.conn.execute("INSERT INTO recon VALUES ('2023-11-02','acc1',100,90,10)")
-        self.conn.execute("INSERT INTO recon VALUES ('2023-12-01','acc1',100,0,100)")
+        self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES ('2023-11-01','acc1',100,60,40)")
+        self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES ('2023-11-02','acc1',100,90,10)")
+        self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES ('2023-12-01','acc1',100,0,100)")
         rec = self.report()["recon"]
         self.assertEqual(len(rec), 1)
         self.assertEqual((rec[0]["used_delta"], rec[0]["reported_sum"], rec[0]["diff"]), (200, 150, 50))

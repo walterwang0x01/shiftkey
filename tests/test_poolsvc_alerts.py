@@ -143,17 +143,17 @@ class FiveAlertsTest(AlertCase):
     def test_recon_diff_over_ratio(self):
         recon_rows = [("2023-11-12", "ok0", 1000.0, 600.0, 400.0), ("2023-11-13", "ok0", 1000.0, 900.0, 100.0)]
         for r in recon_rows:                                # 合计差额 500 / 增量 2000 = 25%，不告警
-            self.conn.execute("INSERT INTO recon VALUES (?,?,?,?,?)", r)
+            self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES (?,?,?,?,?)", r)
         self.run_alerts()
         self.assertEqual(self.rows(), [])
-        self.conn.execute("INSERT INTO recon VALUES ('2023-11-14','ok0',1000,0,1000)")   # 1500/3000 = 50%
+        self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES ('2023-11-14','ok0',1000,0,1000)")   # 1500/3000 = 50%
         self.run_alerts()
         self.assertEqual(self.rows(), [(alerts.RECON_DIFF, "ok0", 1, 0)])
         self.assertEqual(len(self.sent), 1)
         self.assertIn("对账差额", self.sent[0])
 
     def test_recon_older_than_7_days_ignored(self):
-        self.conn.execute("INSERT INTO recon VALUES ('2023-11-01','ok0',1000,0,1000)")
+        self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES ('2023-11-01','ok0',1000,0,1000)")
         self.run_alerts()
         self.assertEqual(self.rows(), [])
 

@@ -160,6 +160,31 @@ class BorrowTests(AgentCase):
         self.tick()
         self.assertEqual(self.calls(SWITCH1), [])
 
+    def test_borrow_sends_region_and_reports_reading_in_the_same_tick(self):
+        """借到号后同一轮就发一次带读数的续租（不等下一轮 10 分钟）；借号请求带本机区域。"""
+        self.pool.responses[ACQUIRE] = self.grant("srcA")
+        self.respond(RENEW1, 200, {"action": "keep", "reason": None, "lease": lease()})
+        self.tick()
+        self.assertEqual(json.loads(self.calls(ACQUIRE)[0]["body"])["region"], "us-east-1")
+        renews = self.calls(RENEW1)
+        self.assertEqual(len(renews), 1)
+        q = json.loads(renews[0]["body"])["quota"]
+        self.assertEqual((q["used"], q["limit"]), (100.0, 10000.0))
+        self.assertEqual(pool_agent.load_state()["lease"]["lease_id"], "L1")
+
+    def test_failed_first_report_keeps_the_borrowed_account(self):
+        self.pool.responses[ACQUIRE] = self.grant("srcA")
+        self.err(RENEW1, 500, "internal")
+        self.tick()
+        self.assertEqual(pool_agent.load_state()["lease"]["lease_id"], "L1")
+        self.assertEqual(self.store.current()["email"], EMAIL_A)
+
+    def test_unreadable_quota_after_borrow_sends_no_renew(self):
+        self.pool.responses[ACQUIRE] = self.grant("srcA")
+        pool_agent.tick(self.lines.append, context=self.ctx, store=self.store,
+                        read_quota=lambda: (False, "x", None), clock=lambda: NOW)
+        self.assertEqual(self.calls(RENEW1), [])
+
     def test_bad_credential_changes_no_account_then_asks_switch_manual(self):
         bad = self.grant("srcA")
         bad[1]["credential"] = {"kind": "full", "version": 1, "data_b64": "###"}

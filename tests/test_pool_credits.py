@@ -329,6 +329,7 @@ class ReadCurrentTests(PoolCase):
         self.assertTrue(ok, why)
         self.assertEqual(reading["percentage"], 42.0)
         self.assertEqual(reading["overage"], "disabled")
+        self.assertEqual(reading["region"], "eu-central-1")      # 账号池按「账号 + 区域」记额度
         self.assertEqual(self.api.calls, [("usage", "LIVE-ACCESS", EU_ARN)])
         self.assertEqual(self.api.refresh_calls, [])
 

@@ -39,7 +39,7 @@ class WebCase(S.PoolCase):
 
     def add_usage(self, rid, person, device, account, credit, when=None):
         end = when if when is not None else self.clock.now() - 60
-        self.conn.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?)",
+        self.conn.execute("INSERT INTO usage(report_id, period_start, period_end, person_id, device_id, account_id, credit) VALUES (?,?,?,?,?,?,?)",
                           (rid, end - 600, end, person, device, account, credit))
 
     def add_account(self, aid, alias, **kw):

@@ -247,9 +247,12 @@ def me(**kw):
     return request("GET", "/api/v1/me", **kw)
 
 
-def lease_acquire(usage_report=None, **kw):
-    """4.2 POST /api/v1/leases/acquire。"""
-    return request("POST", "/api/v1/leases/acquire", {"usage_report": usage_report}, **kw)
+def lease_acquire(usage_report=None, region=None, **kw):
+    """4.2 POST /api/v1/leases/acquire。region：本机当前区域（服务端按「账号 + 该区域」挑号），不给则不带。"""
+    body = {"usage_report": usage_report}
+    if region:
+        body["region"] = region
+    return request("POST", "/api/v1/leases/acquire", body, **kw)
 
 
 def lease_renew(lease_id, quota, usage_report=None, login_error=None, credential_version=None,

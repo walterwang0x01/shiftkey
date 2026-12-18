@@ -9,7 +9,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from . import alerts as alerts_mod, auth, config, jobs_reports, local_login
+from . import alerts as alerts_mod, auth, config, db, jobs_reports, local_login
 from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
@@ -107,30 +107,55 @@ def _ts(v):
     return rfc3339(v) if v is not None else None
 
 
+def _slot_users(conn, aid: str, region, now: float) -> dict:
+    """谁在用：有效租约的人和设备。region 为 None 时不分区域。"""
+    sql = ("SELECT p.id, p.name, d.name FROM leases l JOIN people p ON p.id=l.person_id "
+           "LEFT JOIN lease_devices ld ON ld.lease_id=l.id LEFT JOIN devices d ON d.id=ld.device_id "
+           "WHERE l.account_id=? AND l.revoked_at IS NULL AND l.expires_at > ?")
+    args = [aid, now]
+    if region is not None:
+        sql += " AND l.region=?"
+        args.append(region)
+    users = {}
+    for pid, pname, dname in conn.execute(sql + " ORDER BY l.id, d.name", args):
+        u = users.setdefault(pid, {"person_id": pid, "person_name": pname, "devices": []})
+        if dname:
+            u["devices"].append(dname)
+    return users
+
+
+def _reading_json(sl, now: float) -> dict:
+    """一份读数（一个槽）的页面字段。sl 为 None 表示还没有读数。"""
+    sl = sl or {"used": 0.0, "limit": 0.0, "overage": 0.0, "reset_day": None, "read_at": None}
+    return {"used": sl["used"], "limit": sl["limit"], "overage": sl["overage"], "reset_at": sl["reset_day"],
+            "reading_at": _ts(sl["read_at"]),
+            "reading_stale": sl["read_at"] is None or sl["read_at"] < now - READING_STALE_SECS}
+
+
 def accounts(req):
     conn, now = req.conn, req.now
     limit, cursor = _paging(req)
     in_review = {r["account_id"] for r in jobs_reports.review_list(conn, req.app.cfg, now)}
     rows = conn.execute(
-        "SELECT id, alias, tags, status, used, quota_limit, overage, reset_day, read_at, last_lease_at, "
-        "created_at FROM accounts WHERE id > ? ORDER BY id LIMIT ?", (cursor, limit + 1)).fetchall()
+        "SELECT id, alias, tags, status, last_lease_at FROM accounts WHERE id > ? ORDER BY id LIMIT ?",
+        (cursor, limit + 1)).fetchall()
     more = len(rows) > limit
     items = []
-    for aid, alias, tags, status, used, qlimit, overage, reset, read_at, last_lease, created in rows[:limit]:
-        users = {}
-        for pid, pname, dname in conn.execute(
-                "SELECT p.id, p.name, d.name FROM leases l JOIN people p ON p.id=l.person_id "
-                "LEFT JOIN lease_devices ld ON ld.lease_id=l.id LEFT JOIN devices d ON d.id=ld.device_id "
-                "WHERE l.account_id=? AND l.revoked_at IS NULL AND l.expires_at > ? ORDER BY l.id, d.name",
-                (aid, now)):
-            u = users.setdefault(pid, {"person_id": pid, "person_name": pname, "devices": []})
-            if dname:
-                u["devices"].append(dname)
-        items.append({
-            "account_id": aid, "alias": alias, "labels": json.loads(tags), "status": _STATUS_OUT.get(status, status),
-            "used": used, "limit": qlimit, "overage": overage, "reset_at": reset, "reading_at": _ts(read_at),
-            "reading_stale": read_at is None or read_at < now - READING_STALE_SECS,
+    for aid, alias, tags, status, last_lease in rows[:limit]:
+        users = _slot_users(conn, aid, None, now)
+        slots = []
+        for sl in db.slots_of(conn, aid):       # 一个区域一行；区域为空的写「区域未读到」
+            su = _slot_users(conn, aid, sl["region"], now)
+            slots.append(dict(_reading_json(sl, now), region=sl["region"], region_known=bool(sl["region"]),
+                              device_count=sum(max(1, len(u["devices"])) for u in su.values()),
+                              users=list(su.values())))
+        item = {"account_id": aid, "alias": alias, "labels": json.loads(tags),
+                "status": _STATUS_OUT.get(status, status)}
+        item.update(_reading_json(db.slot_for(conn, aid, ""), now))   # 顶层是账号级读数（老字段，sk list 用）
+        item.update({
             "last_borrowed_at": _ts(last_lease), "user_count": len(users), "users": list(users.values()),
+            "slots": slots,
             "in_review": aid in in_review,      # 规则只此一份，在 T11 的 review_list（含 T06 的「保留」）
         })
+        items.append(item)
     return json_response({"items": items, "next_cursor": items[-1]["account_id"] if more else None})

@@ -19,7 +19,7 @@ class Base(S.PoolCase):
         db.update_account_usage(self.conn, aid, used=used, quota_limit=limit, overage=max(0.0, used - limit),
                                 reset_day=reset_day, read_at=now if read else None)
         if not read:
-            self.conn.execute("UPDATE accounts SET read_at=NULL WHERE id=?", (aid,))
+            self.conn.execute("UPDATE account_slots SET read_at=NULL WHERE account_id=?", (aid,))
         if status != "available":
             db.set_account_status(self.conn, aid, status, now=now)
         if last_lease is not None:
@@ -340,7 +340,7 @@ class ResetTest(Base):
         self.add_acct("C", 9800, reset_day=day)
         self.add_people("p1")
         self.clock.set(_epoch_day(day) + 10)
-        self.assertEqual(sch.effective_reading(sch._account(self.conn, "C"), self.clock.now())[:2], (0.0, True))
+        self.assertEqual(sch.effective_reading(db.slot_for(self.conn, "C", ""), self.clock.now())[:2], (0.0, True))
 
     def test_unparseable_reset_day_is_ignored(self):
         self.add_acct("C", 15110, reset_day="not-a-date")
@@ -422,7 +422,7 @@ class LeaseCheckTest(Base):
         self.add_acct("A", 100)
         self.add_people("p1")
         v = self.acquire("p1").lease
-        self.assertEqual(set(v), {"lease_id", "account_id", "expires_at", "grace_until",
+        self.assertEqual(set(v), {"lease_id", "account_id", "region", "expires_at", "grace_until",
                                   "renew_interval_secs", "switch_at", "stop_at"})
         self.assertEqual(v["expires_at"], self.clock.now() + TTL)
         self.assertEqual(v["grace_until"] - v["expires_at"], GRACE)

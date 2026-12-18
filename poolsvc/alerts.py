@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from . import config, notify, scheduler
+from . import config, db, notify, scheduler
 
 POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF = (
     "pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high")
@@ -44,13 +44,12 @@ def pool_counts(conn, cfg, now: float) -> dict:
     返回 {"available": 可借, "stopped": 到停借线, "relogin": 需重新登录}。"""
     sc = sched_cfg(conn, cfg)
     out = {"available": 0, "stopped": 0, "relogin": 0}
-    for r in conn.execute("SELECT id, alias, tags, status, used, read_at, reset_day, last_lease_at "
-                          "FROM accounts").fetchall():
+    for r in conn.execute("SELECT %s FROM accounts" % scheduler.ACCOUNT_COLS).fetchall():
         a = scheduler._acct_row(r)
         if a["status"] == "relogin":
             out["relogin"] += 1
         elif a["status"] == "available":
-            used, _stale, _missing = scheduler.effective_reading(a, now)
+            used, _stale, _missing = scheduler.effective_reading(db.slot_for(conn, a["id"], ""), now)
             if used >= sc["pool_stop_at"]:
                 out["stopped"] += 1
             elif scheduler.holder_count(conn, a["id"], sc, now=now) < sc["pool_max_users"]:
@@ -71,11 +70,13 @@ def _conditions(conn, cfg, now: float) -> dict:
     if n < low:
         out[(POOL_LOW, "pool")] = "池快空：可借的号只剩 %d 个（阈值 %d）" % (n, int(low))
     stop_at = config.get(conn, cfg, "pool_stop_at")
-    for aid, alias, used in conn.execute("SELECT id, alias, used FROM accounts WHERE status='available'").fetchall():
-        used = scheduler.effective_reading(scheduler._account(conn, aid), now)[0]
-        if used < stop_at:
-            continue
-        out[(ACCOUNT_STOP, aid)] = "号 %s 已用 %g，到停借线 %g，已停借" % (alias, used, stop_at)
+    for aid, alias in conn.execute("SELECT id, alias FROM accounts WHERE status='available'").fetchall():
+        for sl in db.slots_of(conn, aid):
+            used = scheduler.effective_reading(sl, now)[0]
+            if used < stop_at:
+                continue
+            where = sl["region"] or "区域未读到"
+            out[(ACCOUNT_STOP, aid)] = "号 %s（%s）已用 %g，到停借线 %g，已停借" % (alias, where, used, stop_at)
     offline = config.get(conn, cfg, "alert_offline_secs")
     # 「持有租约」= 租约没被撤销。不看 expires_at：默认租约 2 小时、掉线线也是 2 小时，续不上租约就先到期，
     # 加上到期条件会让默认配置下永远不告警（v8 第 8.2 节：持有租约的设备超过 2 小时没续租）。

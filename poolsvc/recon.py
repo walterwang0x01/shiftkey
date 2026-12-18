@@ -25,11 +25,12 @@ def reported_sum(conn, account_id: str, day: str) -> float:
 
 
 def reconcile(conn, day: str, account_id: str, account_delta: float) -> dict:
-    """算并存一号一天的差额（同一天重算会覆盖）。返回 recon 行内容。"""
+    """算并存一号一天的差额（同一天重算会覆盖）。返回 recon 行内容。
+    shortcut: 上报的用量不带区域，差额按账号算，存成区域为空的一行；客户端上报带区域后再按槽拆。"""
     rsum = reported_sum(conn, account_id, day)
     diff = float(account_delta) - rsum
-    conn.execute("INSERT OR REPLACE INTO recon(day, account_id, account_delta, reported_sum, diff) "
-                 "VALUES (?,?,?,?,?)", (day, account_id, float(account_delta), rsum, diff))
+    conn.execute("INSERT OR REPLACE INTO recon(day, account_id, region, account_delta, reported_sum, diff) "
+                 "VALUES (?,?,'',?,?,?)", (day, account_id, float(account_delta), rsum, diff))
     return {"day": day, "account_id": account_id, "account_delta": float(account_delta),
             "reported_sum": rsum, "diff": diff}
 

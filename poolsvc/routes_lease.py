@@ -99,6 +99,15 @@ def _num(value, field: str) -> float:
     return float(value)
 
 
+def _region(value, field: str) -> str:
+    """设备当前区域：空或不给 = 区域未读到。"""
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str) or len(value) > 64 or not all(c.isalnum() or c == "-" for c in value):
+        raise ApiError(400, "invalid_request", "%s 必须是区域名（如 us-east-1）" % field)
+    return value
+
+
 def _optional_object(body: dict, name: str):
     v = body.get(name)
     if v is not None and not isinstance(v, dict):
@@ -137,11 +146,13 @@ def _alert(conn, kind: str, target: str, now: float) -> None:
         conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (kind, target, now))
 
 
-def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
-    """把设备读到的额度写进账号。读数比库里旧的不覆盖。到停借线时写审计和告警。"""
+def _apply_quota(req, identity, lease: dict, quota, cfg: dict) -> None:
+    """把设备读到的额度写进「账号 + 设备区域」的槽。读数比库里旧的不覆盖。到停借线时写审计和告警。
+    quota.region 和租约记的区域不同：以设备报的为准，改租约区域（之后的停借、换号按新区域的槽算）。"""
     if quota is None:
         return
-    conn, now = req.conn, req.now
+    conn, now, account_id = req.conn, req.now, lease["account_id"]
+    region = _region(quota.get("region"), "quota.region") or lease.get("region") or ""
     used = _num(quota.get("used"), "quota.used")
     limit = _num(quota.get("limit", 0), "quota.limit")
     overage = _num(quota.get("overage", 0), "quota.overage")
@@ -151,10 +162,18 @@ def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
         raise ApiError(400, "invalid_request", "quota.reset_at 必须是字符串")
     if read_at > now + FUTURE_READ_SLACK_SECS:      # 设备时钟快或有人填未来时间：改用服务器现在，不让读数被钉住
         read_at = now
-    row = conn.execute("SELECT used, read_at, reset_day FROM accounts WHERE id=?", (account_id,)).fetchone()
-    if row is None:
+    if conn.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone() is None:
         return
-    prev_used, prev_read, prev_reset = row
+    if region and region != lease["region"]:
+        conn.execute("UPDATE leases SET region=? WHERE id=?", (region, lease["id"]))
+        lease["region"] = region
+    row = conn.execute("SELECT used, read_at, reset_day FROM account_slots WHERE account_id=? AND region=?",
+                       (account_id, region)).fetchone()
+    from_unknown = None
+    if row is None and region:      # 这个区域第一次读数，号上还有「区域未读到」那份：不知道它来自哪个区域，不拿来比
+        from_unknown = conn.execute("SELECT reset_day FROM account_slots WHERE account_id=? AND region=''",
+                                    (account_id,)).fetchone()
+    prev_used, prev_read, prev_reset = row or (0.0, None, from_unknown[0] if from_unknown else None)
     if prev_read is not None and read_at < prev_read:
         return
     if used < (prev_used or 0):
@@ -165,8 +184,9 @@ def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
             log.warning("ignored lower reading account=%s", account_id)
             return
     db.update_account_usage(conn, account_id, used=used, quota_limit=limit, overage=overage,
-                            reset_day=reset if reset is not None else prev_reset, read_at=read_at)
-    db.add_used_delta(conn, account_id, prev_used or 0, used, now)
+                            reset_day=reset if reset is not None else prev_reset, read_at=read_at, region=region)
+    if from_unknown is None:        # 换成区域槽那一次没有同区域的上一次读数，不记增量（免得把整月已用算成一天）
+        db.add_used_delta(conn, account_id, prev_used or 0, used, now, region=region)
     if used >= cfg["pool_stop_at"] and (prev_used or 0) < cfg["pool_stop_at"]:
         audit.write(conn, identity.person_id, "account_stop", account_id,
                     before={"used": prev_used}, after={"used": used}, now=now)
@@ -176,7 +196,7 @@ def _apply_quota(req, identity, account_id: str, quota, cfg: dict) -> None:
 def _lease_json(conn, lease: dict) -> dict:
     row = conn.execute("SELECT alias FROM accounts WHERE id=?", (lease["account_id"],)).fetchone()
     return {"lease_id": str(lease["lease_id"]), "account_id": lease["account_id"],
-            "alias": row[0] if row else "",
+            "alias": row[0] if row else "", "region": lease.get("region", ""),
             "expires_at": rfc3339(lease["expires_at"]), "grace_until": rfc3339(lease["grace_until"]),
             "renew_interval_secs": int(lease["renew_interval_secs"]),
             "switch_at": lease["switch_at"], "stop_at": lease["stop_at"]}
@@ -204,6 +224,7 @@ def _hand_usage(req, identity, report) -> None:
 def acquire(req):
     body = _body(req)
     report = _optional_object(body, "usage_report")
+    region = _region(body.get("region"), "region")
     who, conn = req.identity, req.conn
     cfg = _cfg(req)
     failed = False
@@ -211,7 +232,8 @@ def acquire(req):
         _require_active(conn, who)
         _hand_usage(req, who, report)
         try:
-            grant = scheduler.acquire(conn, who.person_id, cfg, now=req.now, person_groups=_all_tags(conn))
+            grant = scheduler.acquire(conn, who.person_id, cfg, now=req.now, person_groups=_all_tags(conn),
+                                      region=region)
         except scheduler.NoAvailableAccount:
             _alert(conn, "pool_low", "", req.now)
             failed = True
@@ -245,7 +267,7 @@ def renew(req):
         _require_active(conn, who)
         row = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now)
         account_id = row["account_id"]
-        _apply_quota(req, who, account_id, quota, cfg)
+        _apply_quota(req, who, row, quota, cfg)
         _hand_usage(req, who, report)
         if login_error is not None and login_error.get("kind") == "login_failed":
             acct = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
@@ -282,7 +304,7 @@ def switch(req):
     with db.tx(conn):
         _require_active(conn, who)
         old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now)
-        _apply_quota(req, who, old["account_id"], quota, cfg)
+        _apply_quota(req, who, old, quota, cfg)
         _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
         try:
             grant = scheduler.switch(conn, lease_id, who.person_id, cfg, now=req.now,

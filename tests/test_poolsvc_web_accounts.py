@@ -28,7 +28,25 @@ class AccountsDataTest(W.WebBase):
             "used": 1234.5, "limit": 10000, "overage": 12.5, "reset_at": "2027-01-01",
             "reading_at": http_ts(now - 60), "reading_stale": False, "last_borrowed_at": http_ts(now - 300),
             "user_count": 1, "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}],
+            "slots": [{"region": "", "region_known": False, "used": 1234.5, "limit": 10000, "overage": 12.5,
+                       "reset_at": "2027-01-01", "reading_at": http_ts(now - 60), "reading_stale": False,
+                       "device_count": 1,
+                       "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}]}],
             "in_review": False})
+
+    def test_slots_one_row_per_region(self):
+        """A2：带区域的读数各占一行，「区域未读到」那份在第一次带区域读数时被删掉（不改名）。"""
+        now = self.clock.now()
+        self.add_account("a1", used=50, read_at=now - 60)
+        db.update_account_usage(self.conn, "a1", used=9600, quota_limit=10000, overage=0, reset_day=None,
+                                read_at=now, region="us-east-1")
+        db.update_account_usage(self.conn, "a1", used=100, quota_limit=10000, overage=0, reset_day=None,
+                                read_at=now, region="eu-central-1")
+        a = self.items()["items"][0]
+        self.assertEqual([(s["region"], s["used"]) for s in a["slots"]],
+                         [("eu-central-1", 100), ("us-east-1", 9600)])
+        self.assertTrue(all(s["region_known"] for s in a["slots"]))
+        self.assertEqual(a["used"], 9600)       # 顶层（sk list 用）取已用最多的槽
 
     def test_users_group_devices_per_person(self):
         now = self.clock.now()
@@ -66,7 +84,7 @@ class AccountsDataTest(W.WebBase):
         self.add_account("a1", read_at=now - 3600)
         self.add_account("a2", read_at=now - 3 * 3600)
         self.add_account("a3", read_at=None)
-        self.conn.execute("UPDATE accounts SET read_at=NULL WHERE id='a3'")
+        self.conn.execute("UPDATE account_slots SET read_at=NULL WHERE account_id='a3'")
         s = {a["account_id"]: (a["reading_stale"], a["reading_at"]) for a in self.items()["items"]}
         self.assertFalse(s["a1"][0])
         self.assertTrue(s["a2"][0])
@@ -126,7 +144,7 @@ class AccountsDataTest(W.WebBase):
             self.assertNotIn(secret, raw)
         body = json.loads(raw)
         allowed = {"account_id", "alias", "labels", "status", "used", "limit", "overage", "reset_at",
-                   "reading_at", "reading_stale", "last_borrowed_at", "user_count", "users", "in_review"}
+                   "reading_at", "reading_stale", "last_borrowed_at", "user_count", "users", "in_review", "slots"}
         self.assertEqual(set(body["items"][0]), allowed)
         self.assertEqual(set(body), {"items", "next_cursor"})
 

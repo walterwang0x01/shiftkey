@@ -91,7 +91,7 @@ class OverviewTest(WebBase):
         self.conn.execute("UPDATE devices SET last_renew_at=? WHERE id='dev-pv'", (now - 3 * HOUR,))
         self.conn.execute("UPDATE devices SET last_renew_at=?, revoked=1 WHERE id='dev-pu'", (now - 60,))
         for rid, end, credit in (("r1", now - 100, 12.5), ("r2", now - 50, 7.5), ("old", now - 40 * 86400, 999)):
-            self.conn.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?)", (rid, end - 10, end, "pa", "dev-pa", "a1", credit))
+            self.conn.execute("INSERT INTO usage(report_id, period_start, period_end, person_id, device_id, account_id, credit) VALUES (?,?,?,?,?,?,?)", (rid, end - 10, end, "pa", "dev-pa", "a1", credit))
         self.conn.execute("INSERT INTO alerts(type,target,created_at,handled) VALUES('pool_low','',?,0)", (now - 5,))
         self.conn.execute("INSERT INTO alerts(type,target,created_at,handled) VALUES('account_stopped','a2',?,0)", (now - 1,))
         self.conn.execute("INSERT INTO alerts(type,target,created_at,handled) VALUES('token_invalid','a3',?,1)", (now - 9,))

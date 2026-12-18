@@ -12,7 +12,8 @@ import sqlite3
 
 from . import crypto
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+NO_REGION = ""      # 区域未读到：老客户端、老数据。页面写「区域未读到」
 
 ACCOUNT_STATUSES = ("available", "relogin", "disabled")   # 可借、需重新登录、停用
 PERSON_STATUSES = ("active", "disabled")                  # 在职、停用
@@ -30,7 +31,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   quota_limit REAL NOT NULL DEFAULT 0,
   overage REAL NOT NULL DEFAULT 0,
   reset_day TEXT,
-  read_at REAL,                           -- 额度读数时间
+  read_at REAL,                           -- 额度读数时间（v1 的账号级读数；v2 起读数在 account_slots）
   last_lease_at REAL,
   created_at REAL NOT NULL,
   updated_at REAL NOT NULL
@@ -59,8 +60,10 @@ CREATE TABLE IF NOT EXISTS leases (
   person_id TEXT NOT NULL REFERENCES people(id),
   expires_at REAL NOT NULL,
   created_at REAL NOT NULL,
-  revoked_at REAL                         -- 非空表示已撤销
+  revoked_at REAL,                        -- 非空表示已撤销
+  region TEXT NOT NULL DEFAULT ''         -- 设备借号时所在区域；空 = 区域未读到
 );
+-- 新列上的索引在 _migrate 补列之后建（老库这时还没有这些列）
 CREATE INDEX IF NOT EXISTS idx_leases_account ON leases(account_id, revoked_at, expires_at);
 CREATE INDEX IF NOT EXISTS idx_leases_person ON leases(person_id, revoked_at, expires_at);
 CREATE TABLE IF NOT EXISTS lease_devices (
@@ -75,7 +78,8 @@ CREATE TABLE IF NOT EXISTS usage (
   person_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
   account_id TEXT NOT NULL,
-  credit REAL NOT NULL
+  credit REAL NOT NULL,
+  region TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_usage_account ON usage(account_id, period_end);
 CREATE TABLE IF NOT EXISTS recon (
@@ -84,13 +88,25 @@ CREATE TABLE IF NOT EXISTS recon (
   account_delta REAL NOT NULL,
   reported_sum REAL NOT NULL,
   diff REAL NOT NULL,
-  PRIMARY KEY (day, account_id)
+  region TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (day, account_id, region)
 );
-CREATE TABLE IF NOT EXISTS used_delta (   -- 设备读数带来的号已用增量，按 UTC 日累加；对账任务读它
+CREATE TABLE IF NOT EXISTS used_delta (   -- 设备读数带来的槽已用增量，按 UTC 日累加；对账任务读它
   day TEXT NOT NULL,
   account_id TEXT NOT NULL,
   delta REAL NOT NULL,
-  PRIMARY KEY (day, account_id)
+  region TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (day, account_id, region)
+);
+CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记，一行一个槽
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  region TEXT NOT NULL,                     -- 空 = 区域未读到（老客户端、v1 老数据）
+  used REAL NOT NULL DEFAULT 0,             -- 含超额
+  quota_limit REAL NOT NULL DEFAULT 0,      -- <= 0 表示上限未知
+  overage REAL NOT NULL DEFAULT 0,
+  reset_day TEXT,
+  read_at REAL,
+  PRIMARY KEY (account_id, region)
 );
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -149,14 +165,74 @@ def connect(path: str) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """建全部表。可重复调用。"""
+    """建全部表并把老库升级到 SCHEMA_VERSION。可重复调用。
+    老库（user_version 小于当前且已有表）升级前先用 VACUUM INTO 在库文件旁边备份一份。"""
+    old = conn.execute("PRAGMA user_version").fetchone()[0]
+    had_tables = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone()
+    if had_tables and old < SCHEMA_VERSION:
+        _backup(conn, old)
     conn.executescript(_SCHEMA)
-    have = {r[1] for r in conn.execute("PRAGMA table_info(device_auth)")}
+    _migrate(conn, old if had_tables else SCHEMA_VERSION)
+    conn.execute("PRAGMA user_version=%d" % SCHEMA_VERSION)
+
+
+def _backup(conn, old_version: int) -> str | None:
+    """升级前备份：<库文件>.v<老版本>-backup[.n]。内存库不备份。返回备份路径。"""
+    import os
+    path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+    if not path:
+        return None
+    dest, n = "%s.v%d-backup" % (path, old_version), 0
+    while os.path.exists(dest):
+        n += 1
+        dest = "%s.v%d-backup.%d" % (path, old_version, n)
+    conn.execute("VACUUM INTO ?", (dest,))
+    return dest
+
+
+def _cols(conn, table: str) -> set:
+    return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+
+
+def _add_col(conn, table: str, col: str, ddl: str) -> None:
+    """老库补列：先查 table_info，没有才 ALTER。"""
+    if col not in _cols(conn, table):
+        conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, ddl))
+
+
+def _rebuild_with_region(conn, table: str, create_sql: str, cols: str) -> None:
+    """主键要加 region：SQLite 改不了主键，建新表、拷数据（region 记空）、删旧表、改名，同一事务。"""
+    if "region" in _cols(conn, table):
+        return
+    with tx(conn):
+        conn.execute(create_sql.replace("CREATE TABLE IF NOT EXISTS %s " % table,
+                                        "CREATE TABLE %s_v2 " % table, 1))
+        conn.execute("INSERT INTO %s_v2(%s, region) SELECT %s, '' FROM %s" % (table, cols, cols, table))
+        conn.execute("DROP TABLE %s" % table)
+        conn.execute("ALTER TABLE %s_v2 RENAME TO %s" % (table, table))
+
+
+def _table_sql(table: str) -> str:
+    start = _SCHEMA.index("CREATE TABLE IF NOT EXISTS %s " % table)
+    return _SCHEMA[start:_SCHEMA.index(");", start) + 2]
+
+
+def _migrate(conn, old: int) -> None:
+    """每一步都可重复执行；新列先补，索引最后建。old 是升级前的 user_version（新库传当前版本）。"""
+    have = _cols(conn, "device_auth")
     for col, ddl in (("confirm_hash", "TEXT"), ("confirm_tries", "INTEGER NOT NULL DEFAULT 0"),
                      ("confirm_cookie_hash", "TEXT")):
-        if col not in have:         # 旧库补列
+        if col not in have:
             conn.execute("ALTER TABLE device_auth ADD COLUMN %s %s" % (col, ddl))
-    conn.execute("PRAGMA user_version=%d" % SCHEMA_VERSION)
+    _add_col(conn, "leases", "region", "TEXT NOT NULL DEFAULT ''")
+    _add_col(conn, "usage", "region", "TEXT NOT NULL DEFAULT ''")
+    _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
+    _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")
+    if old < 2:     # v1 的账号级读数变成「区域未读到」的槽
+        conn.execute("INSERT INTO account_slots(account_id, region, used, quota_limit, overage, reset_day, "
+                     "read_at) SELECT id, '', used, quota_limit, overage, reset_day, read_at FROM accounts a "
+                     "WHERE NOT EXISTS (SELECT 1 FROM account_slots s WHERE s.account_id = a.id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_leases_slot ON leases(account_id, region, revoked_at)")
 
 
 @contextlib.contextmanager
@@ -215,22 +291,65 @@ def set_account_status(conn, account_id: str, status: str, *, now: float) -> boo
     return cur.rowcount == 1
 
 
+def _slot_row(r) -> dict | None:
+    if r is None:
+        return None
+    return {"account_id": r[0], "region": r[1], "used": r[2], "limit": r[3], "overage": r[4],
+            "reset_day": r[5], "read_at": r[6]}
+
+
+_SLOT_COLS = "account_id, region, used, quota_limit, overage, reset_day, read_at"
+
+
+def slots_of(conn, account_id: str) -> list:
+    """某号的全部槽，有区域的在前（按区域名），「区域未读到」排最后。"""
+    return [_slot_row(r) for r in conn.execute(
+        "SELECT %s FROM account_slots WHERE account_id=? ORDER BY region = '', region" % _SLOT_COLS,
+        (account_id,))]
+
+
+def slot_for(conn, account_id: str, region: str | None) -> dict | None:
+    """规则用哪个槽的读数：有这个区域的槽用它；否则用「区域未读到」的槽（账号级老规则）；
+    区域为空且号只有区域槽时，用已用最多的那个（保守）。都没有返回 None（读数缺失）。"""
+    if region:
+        r = conn.execute("SELECT %s FROM account_slots WHERE account_id=? AND region=?" % _SLOT_COLS,
+                         (account_id, region)).fetchone()
+        if r is not None:
+            return _slot_row(r)
+    r = conn.execute("SELECT %s FROM account_slots WHERE account_id=? AND region=''" % _SLOT_COLS,
+                     (account_id,)).fetchone()
+    if r is not None or region:
+        return _slot_row(r)
+    return _slot_row(conn.execute("SELECT %s FROM account_slots WHERE account_id=? ORDER BY used DESC LIMIT 1"
+                                  % _SLOT_COLS, (account_id,)).fetchone())
+
+
 def update_account_usage(conn, account_id: str, *, used: float, quota_limit: float, overage: float,
-                         reset_day: str | None, read_at: float) -> bool:
-    cur = conn.execute("UPDATE accounts SET used=?, quota_limit=?, overage=?, reset_day=?, read_at=? "
-                       "WHERE id=?", (used, quota_limit, overage, reset_day, read_at, account_id))
-    return cur.rowcount == 1
+                         reset_day: str | None, read_at: float, region: str | None = None) -> bool:
+    """写一个槽的读数。region 为空写「区域未读到」的槽。
+    带区域的读数：写这个区域的槽，并删掉「区域未读到」的槽（不改名：那份读数不知道来自哪个区域）。
+    调用方负责事务（两步要一起成功）。账号不存在返回 False。"""
+    if conn.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone() is None:
+        return False
+    region = region or NO_REGION
+    conn.execute("INSERT INTO account_slots(%s) VALUES (?,?,?,?,?,?,?) ON CONFLICT(account_id, region) "
+                 "DO UPDATE SET used=excluded.used, quota_limit=excluded.quota_limit, overage=excluded.overage, "
+                 "reset_day=excluded.reset_day, read_at=excluded.read_at" % _SLOT_COLS,
+                 (account_id, region, used, quota_limit, overage, reset_day, read_at))
+    if region != NO_REGION:
+        conn.execute("DELETE FROM account_slots WHERE account_id=? AND region=''", (account_id,))
+    return True
 
 
-def add_used_delta(conn, account_id: str, prev_used: float, used: float, now: float) -> None:
-    """记一次设备读数的已用增量（读数变小说明月初重置，增量取新读数）。"""
+def add_used_delta(conn, account_id: str, prev_used: float, used: float, now: float, region: str = "") -> None:
+    """记一次设备读数的槽已用增量（读数变小说明月初重置，增量取新读数）。"""
     delta = used - prev_used if used >= prev_used else used
     if delta <= 0:
         return
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
-    conn.execute("INSERT INTO used_delta(day, account_id, delta) VALUES (?,?,?) "
-                 "ON CONFLICT(day, account_id) DO UPDATE SET delta = delta + excluded.delta",
-                 (day, account_id, delta))
+    conn.execute("INSERT INTO used_delta(day, account_id, region, delta) VALUES (?,?,?,?) "
+                 "ON CONFLICT(day, account_id, region) DO UPDATE SET delta = delta + excluded.delta",
+                 (day, account_id, region or NO_REGION, delta))
 
 
 # ---------- 人员、设备 ----------

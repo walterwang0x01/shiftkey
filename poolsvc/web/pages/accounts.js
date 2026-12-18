@@ -41,24 +41,50 @@ export async function render(root, ctx) {
     .map((t) => h('th', {}, t));
   if (ctx.isAdmin) head.push(h('th', {}, '操作'));
 
-  const rows = items.map((a) => h('tr', { 'data-testid': 'accounts-row-' + a.account_id },
-    h('td', {}, a.alias),
+  const who = (users) => users.map((u) => u.person_name + (u.devices.length ? '（' + u.devices.join('、') + '）' : '')).join('；');
+  const reading = (x) => (x.reading_at || '无') + (x.reading_stale ? '（已过期）' : '');
+  const regionName = (sl) => sl.region_known ? sl.region : '区域未读到';
+  const cols = head.length;
+  // 点开一个账号：每个区域一行（已用、上限、超额、读数时间、在用设备）
+  const slotRows = (a) => (a.slots || []).map((sl) => h('tr', {
+    class: 'muted', hidden: true, 'data-testid': 'accounts-slot-' + a.account_id + '-' + (sl.region || 'none'),
+  },
+  h('td', {}, '  └ ' + regionName(sl)), h('td', {}, ''), h('td', {}, ''),
+  h('td', {}, sl.used), h('td', {}, sl.limit), h('td', {}, sl.overage), h('td', {}, sl.device_count),
+  h('td', {}, who(sl.users)), h('td', {}, reading(sl)),
+  h('td', { colspan: Math.max(1, cols - 9) }, '')));
+
+  const rows = items.flatMap((a) => {
+    const subs = slotRows(a);
+    const toggle = subs.length ? h('button', {
+      'data-testid': 'accounts-expand-' + a.account_id,
+      onclick: () => subs.forEach((r) => { r.hidden = !r.hidden; }),
+    }, '区域') : null;
+    return [accountRow(a, toggle), ...subs];
+  });
+
+  function accountRow(a, toggle) { return h('tr', { 'data-testid': 'accounts-row-' + a.account_id },
+    h('td', {}, a.alias, toggle ? ' ' : '', toggle),
     h('td', {}, a.labels.join(', ')),
     h('td', {}, STATUS[a.status] || a.status),
     h('td', {}, a.used),
     h('td', {}, a.limit),
     h('td', {}, a.overage),
     h('td', {}, a.user_count),
-    h('td', {}, a.users.map((u) => u.person_name + (u.devices.length ? '（' + u.devices.join('、') + '）' : '')).join('；')),
-    h('td', {}, (a.reading_at || '无') + (a.reading_stale ? '（已过期）' : '')),
+    h('td', {}, who(a.users)),
+    h('td', {}, reading(a)),
     h('td', {}, a.last_borrowed_at || '从未'),
     h('td', {}, a.in_review ? '是' : ''),
-    rowButtons(a)));
+    rowButtons(a)); }
 
   const joinHelp = h('p', { class: 'muted', 'data-testid': 'accounts-join-help', hidden: true },
     '入池要在已登录该账号的机器上执行：sk pool push（批量用 sk pool import）。网页不收账号令牌。');
   root.append(
     ctx.isAdmin ? h('p', {}, h('button', {
+      'data-testid': 'accounts-add-button',
+      // 弹窗由 add_account.js 提供（window.poolAddAccount）；没装时只提示
+      onclick: () => { if (window.poolAddAccount) window.poolAddAccount(); else msg.textContent = '功能未装'; },
+    }, '添加账号'), ' ', h('button', {
       'data-testid': 'accounts-join-button',
       onclick: () => { joinHelp.hidden = !joinHelp.hidden; },
     }, '入池'), joinHelp) : null,
