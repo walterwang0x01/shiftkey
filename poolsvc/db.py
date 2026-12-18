@@ -326,11 +326,26 @@ def read_account_token(conn, key: bytes, account_id: str) -> str:
     return crypto.decrypt(key, row[0], _aad(account_id)).decode("utf-8")
 
 
-def write_account_token(conn, key: bytes, account_id: str, token: str, *, now: float) -> bool:
-    """只换令牌密文（刷新访问令牌用）：状态、别名、标签不动。账号不存在返回 False。调用方负责事务。"""
-    cur = conn.execute("UPDATE accounts SET token_cipher=?, updated_at=? WHERE id=? AND length(token_cipher) > 0",
-                       (crypto.encrypt(key, token, _aad(account_id)), now, account_id))
-    return cur.rowcount == 1
+def read_account_token_with_cipher(conn, key: bytes, account_id: str):
+    """(令牌明文, 当时的密文)。刷新任务读完去联网，写回时用这份密文做比对，中途被改过（重新入池）就放弃写回。"""
+    row = conn.execute("SELECT token_cipher FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if row is None:
+        raise KeyError(account_id)
+    if not row[0]:
+        raise TokenWiped("account token was wiped on remove: %s" % account_id)
+    return crypto.decrypt(key, row[0], _aad(account_id)).decode("utf-8"), bytes(row[0])
+
+
+def write_account_token(conn, key: bytes, account_id: str, token: str, *, now: float,
+                        expect_cipher: bytes | None = None) -> bool:
+    """只换令牌密文（刷新访问令牌用）：状态、别名、标签不动。账号不存在返回 False。调用方负责事务。
+    给了 expect_cipher 时只在库里密文还是它的时候才写（比对和写入同一条 UPDATE），否则返回 False。"""
+    sql = "UPDATE accounts SET token_cipher=?, updated_at=? WHERE id=? AND length(token_cipher) > 0"
+    args = [crypto.encrypt(key, token, _aad(account_id)), now, account_id]
+    if expect_cipher is not None:
+        sql += " AND token_cipher=?"
+        args.append(expect_cipher)
+    return conn.execute(sql, args).rowcount == 1
 
 
 def wipe_account_token(conn, account_id: str, *, now: float) -> bool:

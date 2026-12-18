@@ -4,8 +4,7 @@
 刷新失败：
   永久（AWS 说长期令牌不能用了、令牌包里没有长期令牌）：号标「需重新登录」，不再借出，写审计，记 token_invalid 告警（和设备报登录失效同一条告警线）。
   暂时（连不上、AWS 5xx、限流）：只写一行日志，下一轮再试；访问令牌过期前设备手里的还能用，过期后借号和换号报 503 token_refreshing。
-shortcut: 刷新在事务外联网，写回前不重读密文；同一刻有人重新登录同一个号会被这次刷新的旧令牌盖掉，
-下一轮会按新令牌的剩余时间再刷，影响不超过一轮，要杜绝就在写回时比对令牌版本。
+刷新在事务外联网：写回时比对读的时候的密文，期间被换过（管理员重新入池同一个号）就放弃这一轮，不盖掉新令牌。
 """
 from __future__ import annotations
 
@@ -25,11 +24,12 @@ def register(runner):
 def refresh_due(ctx) -> dict:
     conn, now = ctx.conn, ctx.now
     post = ctx.app.services.get("oidc_post") or kiro_login.http_post
-    out = {"refreshed": [], "relogin": [], "retry": []}
+    out = {"refreshed": [], "relogin": [], "retry": [], "conflict": []}
     rows = conn.execute("SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0 ORDER BY id").fetchall()
     for (aid,) in rows:
         try:
-            stored = json.loads(db.read_account_token(conn, ctx.app.key, aid))
+            text, cipher = db.read_account_token_with_cipher(conn, ctx.app.key, aid)
+            stored = json.loads(text)
         except Exception as e:
             log.warning("token_refresh: cannot read account=%s type=%s", aid, type(e).__name__)
             continue
@@ -47,8 +47,12 @@ def refresh_due(ctx) -> dict:
                 out["retry"].append(aid)
             continue
         with db.tx(conn):
-            db.write_account_token(conn, ctx.app.key, aid, json.dumps(new), now=now)
-        out["refreshed"].append(aid)
+            written = db.write_account_token(conn, ctx.app.key, aid, json.dumps(new), now=now, expect_cipher=cipher)
+        if written:
+            out["refreshed"].append(aid)
+        else:       # 联网期间令牌被换过（管理员重新入池）：放弃这一轮，下一轮按新令牌再看
+            log.warning("token_refresh: token changed while refreshing, dropped account=%s", aid)
+            out["conflict"].append(aid)
     return out
 
 

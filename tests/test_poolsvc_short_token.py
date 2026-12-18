@@ -194,6 +194,21 @@ class RefreshJobTests(ShortCase):
         self.reply = (200, {"accessToken": "ACCESS-NEW", "expiresIn": 3600})
         self.assertEqual(self.job.refresh_due(self.ctx)["refreshed"], ["a1"])
 
+    def test_account_re_pushed_while_refreshing_is_not_overwritten(self):
+        """联网刷新期间管理员重新入池了同一个号：旧令牌换来的结果不能盖掉新令牌，这一轮放弃。"""
+        self.account("a1", expires_in=600)
+        new_cred = dict(stored_bundle(self.clock.now() + 3000, refresh="REFRESH-NEW"), version=2)
+
+        def post(url, headers, raw):
+            db.upsert_account(self.conn, self.key, "a1", "别名-a1", json.dumps(new_cred), now=self.clock.now())
+            return 200, json.dumps({"accessToken": "ACCESS-FROM-OLD", "expiresIn": 3600})
+        self.japp.services["oidc_post"] = post
+        out = self.job.refresh_due(self.ctx)
+        self.assertEqual((out["refreshed"], out["conflict"]), ([], ["a1"]))
+        tok = decode(self.stored("a1"))[0]
+        self.assertEqual((tok["access_token"], tok["refresh_token"]), (ACCESS, "REFRESH-NEW"))
+        self.assertEqual(self.stored("a1")["version"], 2)
+
     def test_job_is_registered_with_the_startup_loader(self):
         from poolsvc import jobs_runner
         runner = jobs_runner.JobRunner(self.japp)
