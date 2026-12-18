@@ -12,6 +12,7 @@ import time
 
 import i18n
 import pool_client
+import settings
 
 # 测试替身入口：证书信任、睡眠、单调时钟
 CONTEXT = None
@@ -56,15 +57,49 @@ def _fail(out, result):
 
 def run(args, out=print):
     """join 的入口，返回退出码（0 成功、1 失败、2 用法不对）。"""
-    if args:
+    opts = _parse_args(args)
+    if opts is None:
         out(i18n.t("pool.join_usage"))
         return 2
     try:
-        return _join(out)
+        if opts.get("--url"):
+            settings.save({"pool_url": opts["--url"]})
+        return _join_code(out, opts["--code"]) if opts.get("--code") else _join(out)
     except KeyboardInterrupt:
         _clean_tmp()
         out(i18n.t("pool.join_cancelled"))
         return 1
+
+
+def _parse_args(args):
+    """只认 --code 码 和 --url 地址（各一次，都要带值）；别的返回 None。--url 单独用没意义，必须带 --code。"""
+    opts, i = {}, 0
+    while i < len(args):
+        if args[i] not in ("--code", "--url") or args[i] in opts or i + 1 >= len(args):
+            return None
+        opts[args[i]] = args[i + 1]
+        i += 2
+    return opts if ("--url" not in opts or "--code" in opts) else None
+
+
+def _join_code(out, code):
+    """服务器用一次性码加入：登记后等管理员批准，批准后拿设备令牌。"""
+    try:
+        reg = pool_client.request("POST", "/auth/server/register", {"code": code, "device_name": _device_name(),
+                                                                    "os": _os_name()}, auth=False, context=CONTEXT)
+    except pool_client.PoolClientError as exc:
+        out(i18n.t("cli.failed", why=str(exc)))
+        return 1
+    data = reg.data if isinstance(reg.data, dict) else {}
+    if reg.code == "invalid_code":
+        out(i18n.t("pool.join_code_bad"))
+        return 1
+    if not reg.ok or not isinstance(data.get("poll_code"), str):
+        return _fail(out, reg)
+    interval = _int_in(data.get("interval"), MIN_INTERVAL, MAX_INTERVAL, DEFAULT_INTERVAL)
+    deadline = CLOCK() + _int_in(data.get("expires_in"), 1, 86400, 3600)
+    out(i18n.t("pool.join_wait_approval"))
+    return _poll_loop(out, data["poll_code"], "/auth/server/poll", interval, deadline)
 
 
 def _join(out):
@@ -81,13 +116,16 @@ def _join(out):
     expires = _int_in(data.get("expires_in"), 1, 3600, DEFAULT_EXPIRES)
     out(i18n.t("pool.join_open_link", url=data["auth_url"], mins=max(1, expires // 60),
                code=str(data.get("confirm_code") or "")))
-    deadline = CLOCK() + expires
+    return _poll_loop(out, data["poll_code"], "/auth/device/poll", interval, CLOCK() + expires)
+
+
+def _poll_loop(out, poll_code, path, interval, deadline):
     while True:
         SLEEP(interval)
         if CLOCK() >= deadline:
             out(i18n.t("pool.join_timeout"))
             return 1
-        res = pool_client.device_poll(data["poll_code"], context=CONTEXT)
+        res = pool_client.request("POST", path, {"poll_code": poll_code}, auth=False, context=CONTEXT)
         if res.ok:
             body = res.data if isinstance(res.data, dict) else {}
             if body.get("status") == "pending":

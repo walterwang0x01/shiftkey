@@ -1,0 +1,202 @@
+"""号池服务端自己走 Kiro 设备码登录（G）：直接调 AWS SSO OIDC，不装 kiro-cli。
+
+流程：注册客户端 -> 发起设备授权（得到登录网址和代码）-> 轮询取令牌 -> 查 Kiro 配置、邮箱、各区域额度
+-> 拼成客户端装得上的令牌包（和 .skex 里一个账号同形）。格式依据见 records/t47-g-spike.md。
+网络调用都走可替换的 post(url, headers, body) -> (状态码, 文字)，测试不联网。令牌只在返回值里，不写日志。
+"""
+from __future__ import annotations
+
+import base64
+import json
+import math
+import re
+import ssl
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+from .skex import account_id_of
+
+SCOPES = ["codewhisperer:completions", "codewhisperer:analysis", "codewhisperer:conversations",
+          "codewhisperer:transformations", "codewhisperer:taskassist"]
+DEFAULT_START_URL = "https://view.awsapps.com/start"
+DEFAULT_REGION = "us-east-1"
+REGIONS = ("us-east-1", "eu-central-1")                   # kiro-cli 也只在这两处找 Kiro 配置
+_HOSTS = {"us-east-1": "https://management.us-east-1.kiro.dev/", "eu-central-1": "https://management.eu-central-1.kiro.dev/"}
+_SVC = "com.amazon.aws.codewhisperer.runtime.AmazonCodeWhispererService"
+_UA = "ShiftKey-pool/1.0"
+_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$")
+_ARN_RE = re.compile(r"^arn:aws:codewhisperer:([a-z]{2}(?:-[a-z]+)+-\d{1,2}):\d{12}:profile/[A-Za-z0-9]{1,64}$")
+_URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/#?=&%-]*)?$")
+GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+MAX_EXPIRES = 900
+
+
+class LoginError(Exception):
+    """kind：denied 本人拒绝 / expired 码过期 / failed 其他。文字固定，不带 AWS 回包。"""
+
+    def __init__(self, kind, text="登录没有成功，请重新开始"):
+        super().__init__(text)
+        self.kind, self.text = kind, text
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None
+
+
+def http_post(url, headers, body, timeout=15):
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return r.status, r.read(1_000_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(1_000_000).decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError, ValueError):
+        raise LoginError("failed", "连不上 AWS，请稍后重试") from None
+
+
+def _json(text):
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _oidc(region, path, body, post):
+    status, text = post("https://oidc.%s.amazonaws.com%s" % (region, path),
+                        {"Content-Type": "application/json", "User-Agent": _UA}, json.dumps(body).encode("utf-8"))
+    return status, _json(text)
+
+
+def check_params(start_url, region):
+    """登录地址和区域只收规整的值，防被拿去请求别的主机。"""
+    if not isinstance(start_url, str) or len(start_url) > 200 or not _URL_RE.fullmatch(start_url):
+        raise LoginError("failed", "登录地址不合法")
+    if not isinstance(region, str) or not _REGION_RE.fullmatch(region):
+        raise LoginError("failed", "区域不合法")
+
+
+def start(start_url=DEFAULT_START_URL, region=DEFAULT_REGION, post=http_post) -> dict:
+    """发起一次登录。返回的会话里有客户端密钥和设备码，只能留在服务端内存。"""
+    check_params(start_url, region)
+    st, reg = _oidc(region, "/client/register", {"clientName": "ShiftKey pool", "clientType": "public",
+                                                 "scopes": SCOPES}, post)
+    if st != 200 or not reg.get("clientId") or not reg.get("clientSecret"):
+        raise LoginError("failed")
+    st, dev = _oidc(region, "/device_authorization", {"clientId": reg["clientId"], "clientSecret": reg["clientSecret"],
+                                                      "startUrl": start_url}, post)
+    url, code = dev.get("verificationUriComplete") or dev.get("verificationUri"), dev.get("userCode")
+    if st != 200 or not dev.get("deviceCode") or not isinstance(url, str) or not url.startswith("https://") \
+            or not isinstance(code, str):
+        raise LoginError("failed")
+    return {"region": region, "start_url": start_url, "client_id": reg["clientId"], "client_secret": reg["clientSecret"],
+            "client_secret_expires_at": reg.get("clientSecretExpiresAt"), "device_code": dev["deviceCode"],
+            "url": url, "code": code, "interval": max(1, min(int(dev.get("interval") or 5), 30)),
+            "expires_in": max(1, min(int(dev.get("expiresIn") or 600), MAX_EXPIRES))}
+
+
+def poll(sess: dict, post=http_post, now=None):
+    """轮询一次。还在等返回 None；拿到令牌返回 {access_token, refresh_token, expires_at}。"""
+    st, body = _oidc(sess["region"], "/token", {"clientId": sess["client_id"], "clientSecret": sess["client_secret"],
+                                                "deviceCode": sess["device_code"], "grantType": GRANT}, post)
+    if st == 200 and body.get("accessToken") and body.get("refreshToken"):
+        exp = max(60, min(int(body.get("expiresIn") or 3600), 86400))
+        return {"access_token": body["accessToken"], "refresh_token": body["refreshToken"],
+                "expires_at": (now or time.time()) + exp}
+    err = body.get("error")
+    if err in ("authorization_pending", "slow_down"):
+        return None
+    if err == "access_denied":
+        raise LoginError("denied", "你在登录页拒绝了授权")
+    if err == "expired_token":
+        raise LoginError("expired", "登录码已过期，请重新开始")
+    raise LoginError("failed")
+
+
+# ---------- 登录后：Kiro 配置、邮箱、额度 ----------
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) and 0 <= f <= 1_000_000 else None
+
+
+def _kiro(access, target, body, region, post):
+    st, text = post(_HOSTS[region], {"Authorization": "Bearer " + access, "Content-Type": "application/x-amz-json-1.0",
+                                     "X-Amz-Target": _SVC + "." + target, "User-Agent": _UA}, json.dumps(body).encode())
+    return st, _json(text)
+
+
+def profiles_and_usage(access, post=http_post) -> list[dict]:
+    """每个 Kiro 配置：{arn, name, region, email, used, limit, overage}。读不到额度的留空，不猜。"""
+    out = []
+    for region in REGIONS:
+        st, body = _kiro(access, "ListAvailableProfiles", {}, region, post)
+        for p in body.get("profiles") or [] if st == 200 else []:
+            arn = p.get("arn") if isinstance(p, dict) else None
+            if not isinstance(arn, str) or not _ARN_RE.match(arn) or any(o["arn"] == arn for o in out):
+                continue
+            item = {"arn": arn, "name": str(p.get("profileName") or "")[:100], "region": _ARN_RE.match(arn).group(1),
+                    "email": "", "used": None, "limit": None, "overage": None}
+            st2, usage = _kiro(access, "GetUsageLimits", {"origin": "AI_EDITOR", "profileArn": arn,
+                                                          "isEmailRequired": True}, item["region"], post)
+            if st2 == 200:
+                _fill(item, usage)
+            out.append(item)
+    return out
+
+
+def _fill(item, usage):
+    email = (usage.get("userInfo") or {}).get("email") if isinstance(usage.get("userInfo"), dict) else ""
+    if isinstance(email, str) and "@" in email and len(email) <= 254 and email.isprintable() and " " not in email:
+        item["email"] = email
+    pools = [b for b in usage.get("usageBreakdownList") or [] if isinstance(b, dict)]
+    pool = next((b for b in pools if b.get("resourceType") == "CREDIT"), None)
+    if pool:
+        used = _num(pool.get("currentUsageWithPrecision", pool.get("currentUsage")))
+        limit = _num(pool.get("usageLimitWithPrecision", pool.get("usageLimit")))
+        if used is not None and limit and limit > 0:
+            item["used"], item["limit"] = used, limit
+            item["overage"] = _num(pool.get("currentOverages")) or max(0.0, used - limit)
+
+
+# ---------- 拼令牌包 ----------
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _time(seconds):
+    return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def build_files(sess: dict, tokens: dict, profile: dict) -> dict:
+    """令牌包里一个账号的文件（值是 base64）。格式同 backend 的账号备份。"""
+    tok = json.dumps({"access_token": tokens["access_token"], "expires_at": _time(tokens["expires_at"]),
+                      "oauth_flow": "DeviceCode", "refresh_token": tokens["refresh_token"], "region": sess["region"],
+                      "scopes": SCOPES, "start_url": sess["start_url"]}, separators=(",", ":"))
+    dev = json.dumps({"client_id": sess["client_id"], "client_secret": sess["client_secret"],
+                      "client_secret_expires_at": sess["client_secret_expires_at"], "oauth_flow": "DeviceCode",
+                      "region": sess["region"], "scopes": SCOPES}, separators=(",", ":"))
+    head = json.dumps({"accountType": "IamIdentityCenter", "startUrl": sess["start_url"], "region": sess["region"],
+                       "email": profile["email"]}, separators=(",", ":"))
+    kv = "kirocli:odic:token\t%s\nkirocli:odic:device-registration\t%s\n" % (
+        tok.encode().hex().upper(), dev.encode().hex().upper())
+    return {"token.hex": _b64(tok.encode().hex()), "devreg.hex": _b64(dev.encode().hex()), "auth_kv.tsv": _b64(kv),
+            "state.tsv": _b64("api.codewhisperer.profile\thex:%s\n" % profile["arn"].encode().hex()),
+            "whoami.json": _b64("%s\n\nProfile:\n%s\n%s\n" % (head, profile["name"] or "KiroProfile", profile["arn"]))}
+
+
+def credential_of(alias: str, files: dict) -> dict:
+    raw = json.dumps({"v": 1, "accounts": {alias: files}}, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return {"kind": "full", "data_b64": base64.b64encode(raw).decode("ascii")}
+
+
+def account_id(sess: dict, email: str) -> str:
+    return account_id_of(email, sess["start_url"])
