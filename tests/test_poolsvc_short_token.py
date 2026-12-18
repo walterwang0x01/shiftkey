@@ -74,6 +74,7 @@ class ServeShortTests(ShortCase):
     def test_expiring_access_token_refuses_acquire_and_leaves_no_lease(self):
         self.person("p1")
         self.account("a1", expires_in=60)
+        self.conn.execute("UPDATE accounts SET token_expires_at=NULL")      # 老库还没补上过期时刻：挑号看不出，发令牌时兜底
         st, js = self.acquire("p1-d1")
         self.assertEqual((st, js["code"]), (503, "token_refreshing"))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM leases").fetchone()[0], 0)
@@ -91,6 +92,32 @@ class ServeShortTests(ShortCase):
         st, js = self.renew("p1-d1", lid, credential_version=0)
         self.assertEqual(st, 200)
         self.assertNotIn("credential", js)
+
+
+class PickSkipsExpiringTokenTests(ShortCase):
+    def test_account_whose_token_is_about_to_expire_is_not_picked_and_does_not_block_others(self):
+        """一个号刷新暂时失败、访问令牌快过期：挑号直接跳过它，别的号照常借；只剩它时是「没有可借的号」不是 503。"""
+        self.person("p1", devices=("d1", "d2"))
+        self.account("a1", expires_in=60)               # 快过期，且挑号时排在最前（已用最少）
+        self.account("a2", used=500)
+        st, js = self.acquire("p1-d1")
+        self.assertEqual((st, js["lease"]["account_id"]), (200, "a2"))
+        self.conn.execute("UPDATE accounts SET status='disabled' WHERE id='a2'")
+        st, js = self.acquire("p1-d2")
+        self.assertEqual((st, js["code"]), (409, "no_available_account"))
+
+    def test_page_shows_why_and_account_is_lent_again_after_refresh(self):
+        from poolsvc import scheduler, short_token as st_mod
+        self.account("a1", expires_in=60)
+        acct = scheduler._account(self.conn, "a1")
+        self.assertEqual(scheduler.lend_state(self.conn, acct, "", scheduler.resolve_cfg(None), now=self.clock.now()),
+                         (False, "token_refreshing"))
+        self.assertEqual(scheduler.why_text("token_refreshing", {"pool_max_users": 3}), "令牌刷新中，稍后可借")
+        new = stored_bundle(self.clock.now() + 3600)
+        db.write_account_token(self.conn, self.key, "a1", json.dumps(new), now=self.clock.now())
+        self.assertEqual(self.conn.execute("SELECT token_expires_at FROM accounts WHERE id='a1'").fetchone()[0],
+                         self.clock.now() + 3600)
+        self.assertTrue(scheduler.lend_state(self.conn, acct, "", scheduler.resolve_cfg(None), now=self.clock.now())[0])
 
 
 class RefreshTests(S.PoolCase):
@@ -193,6 +220,12 @@ class RefreshJobTests(ShortCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0], 0)
         self.reply = (200, {"accessToken": "ACCESS-NEW", "expiresIn": 3600})
         self.assertEqual(self.job.refresh_due(self.ctx)["refreshed"], ["a1"])
+
+    def test_job_fills_in_the_expiry_column_for_old_rows(self):
+        self.account("a1", expires_in=3000)
+        self.conn.execute("UPDATE accounts SET token_expires_at=NULL")
+        self.job.refresh_due(self.ctx)
+        self.assertEqual(self.conn.execute("SELECT token_expires_at FROM accounts").fetchone()[0], self.stored_exp)
 
     def test_account_re_pushed_while_refreshing_is_not_overwritten(self):
         """联网刷新期间管理员重新入池了同一个号：旧令牌换来的结果不能盖掉新令牌，这一轮放弃。"""

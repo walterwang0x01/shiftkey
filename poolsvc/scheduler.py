@@ -15,7 +15,7 @@ import datetime as _dt
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
-from . import db
+from . import db, short_token
 
 # 默认值照 v8 第 5、6 节；T03 集成时用配置覆盖。键名和 api-contract 第 4 节一致。
 DEFAULT_CFG = {
@@ -34,8 +34,9 @@ SWITCH_RATIO = 0.95         # 换号线 = min(pool_switch_at, 停借线 × 0.95)
 
 # 不借出的原因。页面、sk list、借号失败提示都用这一份（lend_state）
 WHY_RELOGIN, WHY_DISABLED, WHY_STOP, WHY_FULL = "needs_relogin", "disabled", "stop_line", "devices_full"
+WHY_TOKEN = "token_refreshing"      # 访问令牌快过期、号池还没刷新到：先不借，别让一个刷新卡住的号挡住所有借号
 WHY_TEXT = {WHY_RELOGIN: "需要重新登录", WHY_DISABLED: "已停用", WHY_STOP: "已用到停借线",
-            WHY_FULL: DEVICES_FULL_TEXT}
+            WHY_FULL: DEVICES_FULL_TEXT, WHY_TOKEN: "令牌刷新中，稍后可借"}
 REASON_RELOGIN = "account_needs_relogin"
 
 
@@ -161,6 +162,9 @@ def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple
         return False, WHY_DISABLED
     if acct["status"] == "relogin":
         return False, WHY_RELOGIN
+    exp = conn.execute("SELECT token_expires_at FROM accounts WHERE id=?", (acct["id"],)).fetchone()
+    if exp is not None and exp[0] is not None and exp[0] - now < short_token.MIN_LEFT_SECS:
+        return False, WHY_TOKEN
     slot = db.slot_for(conn, acct["id"], region)
     used, _stale, _missing = effective_reading(slot, now)
     if used >= lines(acct, slot, cfg)[1]:

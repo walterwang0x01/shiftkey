@@ -34,6 +34,7 @@ def refresh_due(ctx) -> dict:
             log.warning("token_refresh: cannot read account=%s type=%s", aid, type(e).__name__)
             continue
         exp = short_token.access_expiry(stored)
+        conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=? AND token_expires_at IS NOT ?", (exp, aid, exp))   # 老库补列、保持一致
         if exp is None or exp - now > short_token.REFRESH_BEFORE_SECS:
             continue                        # 认不出的令牌包（不是 kiro-cli 令牌）不碰；还有余量的下一轮再看
         try:

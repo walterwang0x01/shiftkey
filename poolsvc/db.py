@@ -238,6 +238,7 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "leases", "device_id", "TEXT")
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
     _add_col(conn, "accounts", "overage_set_at", "REAL")
+    _add_col(conn, "accounts", "token_expires_at", "REAL")      # 访问令牌过期时刻（短期令牌，挑号时用）；未知为空
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")
@@ -290,6 +291,15 @@ def _aad(account_id: str) -> bytes:
     return ("account:" + account_id).encode("utf-8")
 
 
+def _expiry_of(token: str):
+    """令牌包里访问令牌的过期时刻；认不出（不是 kiro-cli 令牌包）返回 None。"""
+    from . import short_token       # 放在函数里：short_token 经 kiro_login 引用别的模块
+    try:
+        return short_token.access_expiry(json.loads(token))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def upsert_account(conn, key: bytes, account_id: str, alias: str, token: str, *, now: float,
                    tags=None) -> bool:
     """入池或更新令牌。令牌加密后才落库。返回 True 表示新增，False 表示更新。
@@ -305,10 +315,12 @@ def upsert_account(conn, key: bytes, account_id: str, alias: str, token: str, *,
             conn.execute("UPDATE accounts SET alias=?, token_cipher=?, status='available', tags=?, "
                          "updated_at=? WHERE id=?",
                          (alias, cipher, json.dumps(list(tags), ensure_ascii=False), now, account_id))
+        conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=?", (_expiry_of(token), account_id))
         return False
     conn.execute("INSERT INTO accounts(id, alias, tags, token_cipher, created_at, updated_at) "
                  "VALUES (?,?,?,?,?,?)",
                  (account_id, alias, json.dumps(list(tags or []), ensure_ascii=False), cipher, now, now))
+    conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=?", (_expiry_of(token), account_id))
     return True
 
 
@@ -340,8 +352,8 @@ def write_account_token(conn, key: bytes, account_id: str, token: str, *, now: f
                         expect_cipher: bytes | None = None) -> bool:
     """只换令牌密文（刷新访问令牌用）：状态、别名、标签不动。账号不存在返回 False。调用方负责事务。
     给了 expect_cipher 时只在库里密文还是它的时候才写（比对和写入同一条 UPDATE），否则返回 False。"""
-    sql = "UPDATE accounts SET token_cipher=?, updated_at=? WHERE id=? AND length(token_cipher) > 0"
-    args = [crypto.encrypt(key, token, _aad(account_id)), now, account_id]
+    sql = "UPDATE accounts SET token_cipher=?, updated_at=?, token_expires_at=? WHERE id=? AND length(token_cipher) > 0"
+    args = [crypto.encrypt(key, token, _aad(account_id)), now, _expiry_of(token), account_id]
     if expect_cipher is not None:
         sql += " AND token_cipher=?"
         args.append(expect_cipher)
@@ -350,8 +362,8 @@ def write_account_token(conn, key: bytes, account_id: str, token: str, *, now: f
 
 def wipe_account_token(conn, account_id: str, *, now: float) -> bool:
     """移出：令牌密文写成空 blob（列约束不改），状态置停用。调用方负责事务和收回租约。"""
-    cur = conn.execute("UPDATE accounts SET token_cipher=?, status='disabled', updated_at=? WHERE id=?",
-                       (b"", now, account_id))
+    cur = conn.execute("UPDATE accounts SET token_cipher=?, status='disabled', updated_at=?, "
+                       "token_expires_at=NULL WHERE id=?", (b"", now, account_id))
     return cur.rowcount == 1
 
 
