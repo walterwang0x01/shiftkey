@@ -4,6 +4,8 @@
 可在线调的项（TUNABLE）另有一层：数据库 config 表（T12 的接口读写），用 get / set_value 读写，
 值在表里存 JSON 文本。其余项只在启动时读一次。
 密钥类字段（飞书应用密钥、告警机器人地址）不进 repr，也不进日志。
+飞书参数、公网地址、告警机器人地址还可以在管理网页「敏感参数」页设置（sensitive.py），
+那里设的值加密存库，服务启动和保存时写进 Config，优先于上面几层。
 """
 from __future__ import annotations
 

@@ -69,6 +69,18 @@ sudo cut -d= -f1 /etc/shiftkey-pool/pool.env
 
 成功：打印 10 个键名，从 `POOL_DATA_DIR` 到 `POOL_ALERT_WEBHOOK`。
 
+上线后，飞书参数、公网地址和告警群机器人地址也可以在管理网页的「敏感参数」页改，只有管理员能进。那里设的值用 `pool.key` 加密后存进数据库，优先于 `pool.env`，保存后马上生效。密钥类的值保存后不再显示。飞书参数也可以先不填：用第 5 步生成的本地管理员账号 `admin` 在 `https://<池服务器>:8443/login` 用用户名密码登录，再到「敏感参数」页填。飞书用户的角色仍然来自飞书群。
+
+如果在网页里填错了飞书参数，导致没人能登录，在池服务器上执行下面两条，清掉网页里设的值，回到 `pool.env`：
+
+```bash
+cd /opt/shiftkey
+sudo -u shiftkey-pool env POOL_DATA_DIR=/var/lib/shiftkey-pool python3 -m poolsvc.main clear-sensitive
+sudo systemctl restart shiftkey-pool
+```
+
+成功：第一条打印 `已清除 N 项网页里设的敏感参数。…`。只清一项时加 `--name 项名`，比如 `--name feishu_app_secret`。
+
 ## 4. 放证书
 
 在你的 Mac 上执行，把公司内网证书传到池服务器：
@@ -102,7 +114,18 @@ sudo chmod 750 /etc/shiftkey-pool
 
 密钥文件放在 `/etc/shiftkey-pool/`，和数据库不在同一个目录，按目录做的备份或快照不会把两者一起带走。上面前两条和最后一条只是让服务用户在 init 时能写入，init 完把目录收回 750。
 
-成功：打印两行，`已生成密钥文件（0600）：/etc/shiftkey-pool/pool.key。...` 和 `数据库已就绪：/var/lib/shiftkey-pool/pool.db`。重复执行时第一行变成「密钥文件已存在，保持不动」，不会覆盖。
+成功：打印四行，`已生成密钥文件（0600）：/etc/shiftkey-pool/pool.key。...`、`数据库已就绪：/var/lib/shiftkey-pool/pool.db`，以及本地管理员账号的两行：`已建本地管理员账号：用户名 admin，密码 <随机密码>` 和密码文件的位置 `/var/lib/shiftkey-pool/admin-initial-password`。重复执行时第一行变成「密钥文件已存在，保持不动」，不会覆盖，也不再生成管理员密码。
+
+用 `admin` 和这个密码在 `https://<池服务器>:8443/login` 登录，系统会直接打开「修改密码」页，先改成自己的密码。改完后密码文件自动删除。
+
+忘了 admin 密码时，在池服务器上执行下面两条，重新生成一个，旧密码和 admin 已登录的网页马上失效，不用重启服务：
+
+```bash
+cd /opt/shiftkey
+sudo -u shiftkey-pool env POOL_DATA_DIR=/var/lib/shiftkey-pool POOL_KEY_PATH=/etc/shiftkey-pool/pool.key python3 -m poolsvc.main reset-admin-password
+```
+
+成功：打印 `已重置本地管理员账号：用户名 admin，密码 <新随机密码>`。
 
 马上把密钥文件另存两处离线保管。备份不带它，丢了它，库里的令牌就解不开。
 

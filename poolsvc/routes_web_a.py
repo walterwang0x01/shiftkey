@@ -9,12 +9,12 @@ import json
 import os
 from datetime import datetime, timezone
 
-from . import alerts as alerts_mod, auth, config, jobs_reports
+from . import alerts as alerts_mod, auth, config, jobs_reports, local_login
 from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-PAGE_ORDER = ("overview", "accounts", "people", "audit", "reports")
+PAGE_ORDER = ("overview", "accounts", "people", "audit", "reports", "settings", "password")
 ONLINE_SECS = 2 * 3600          # 2 小时内续租过算在线（接口约定 8.2）
 READING_STALE_SECS = 2 * 3600   # shortcut: 约定没写读数多久算过期，先取 2 小时，T00 定了再改
 _ROLE_OUT = {"user": "member"}      # 库里叫 user，接口约定叫 member
@@ -71,8 +71,10 @@ def static(req):
 
 def session(req):
     who = req.identity
+    local = local_login.info_for_person(req.conn, who.person_id)
     return {"person": {"person_id": who.person_id, "name": who.name, "role": _ROLE_OUT.get(who.role, who.role)},
-            "csrf_token": auth.csrf_for(who.session_token)}
+            "csrf_token": auth.csrf_for(who.session_token),
+            "local_login": local is not None, "must_change_password": bool(local and local["must_change"])}
 
 
 def _month_start(now: float) -> float:
