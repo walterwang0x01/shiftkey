@@ -95,7 +95,7 @@ class Stage1(E2ECase):
                          "disabled")
         self.assertEqual(self.server.sql("SELECT COUNT(*) FROM leases WHERE person_id=? AND revoked_at IS NULL",
                                          (carl.person_id,))[0][0], 0)
-        self.assertEqual(self.server.sql("SELECT status FROM accounts WHERE id=?", (a.id,))[0][0], "relogin")
+        self.assertEqual(self.server.sql("SELECT status FROM accounts WHERE id=?", (a.id,))[0][0], "available")     # 设备只有短期令牌，号不用重新登录
         # 设备下次周期：服务明确说不是你的，本机借来的号被删，自己的号还在
         carl.tick()
         self.assertEqual(carl.borrowed(), [])

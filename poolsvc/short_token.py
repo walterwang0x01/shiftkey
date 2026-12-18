@@ -111,8 +111,10 @@ def short_of(stored: dict, log=None) -> dict:
             log.warning("short_token: credential not recognised, passed through")
         return dict(stored)
     exp = expires_epoch(tok)
-    tok = {k: v for k, v in tok.items() if k != "refresh_token"}
-    out = _repack(stored, data, name, files, tok, kind="short")
+    if "refresh_token" in tok:
+        out = _repack(stored, data, name, files, {k: v for k, v in tok.items() if k != "refresh_token"}, kind="short")
+    else:
+        out = dict(stored, kind="short")        # 没有长期令牌可去：令牌行原样不动（不改写格式）
     if exp is not None:
         out["version"] = int(exp)
         out["expires_at"] = datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

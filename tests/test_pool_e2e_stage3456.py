@@ -155,7 +155,7 @@ class Stage4(E2ECase):
         self.assertEqual(self.server.sql("SELECT revoked FROM devices WHERE id=?", (carl.device_id,))[0][0], 1)
         self.assertEqual(self.server.sql("SELECT COUNT(*) FROM leases WHERE person_id=? AND revoked_at IS NULL",
                                          (carl.person_id,))[0][0], 0)                   # 已借的号被收回
-        self.assertEqual(self.server.sql("SELECT status FROM accounts WHERE id=?", (a.id,))[0][0], "relogin")
+        self.assertEqual(self.server.sql("SELECT status FROM accounts WHERE id=?", (a.id,))[0][0], "available")     # 设备只有短期令牌，号不用重新登录
         res = carl.call(pool_client.lease_acquire)                                      # 借不到号
         self.assertEqual((res.kind, res.code), (pool_client.NOT_YOURS, "device_revoked"))
         lines = carl.tick()                                                             # 设备端删借来的号
