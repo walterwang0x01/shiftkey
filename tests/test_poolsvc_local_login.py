@@ -92,7 +92,13 @@ class LoginTest(LoginCase):
         self.assertNotIn("login-feishu-link", text)        # 没配飞书不显示
         self.assertIn("SameSite=Strict", resp.headers["Set-Cookie"])
         self.cfg.feishu_app_id, self.cfg.public_url = "cli_x", "https://pool.example.cn"
-        self.assertIn('href="/auth/web/login"', self.req("GET", "/login").body.decode())
+        both = self.req("GET", "/login").body.decode()
+        self.assertIn('href="/auth/web/login"', both)
+        # 飞书按钮在前（主按钮），账号密码表单在后
+        self.assertLess(both.index("login-feishu-link"), both.index('data-testid="login-form"'))
+        self.assertIn("btn blue big", both)
+        self.assertIn("或用账号密码", both)
+        self.assertNotIn("或用账号密码", text)             # 没配飞书只有表单
 
     def test_success_creates_session_and_asks_to_change(self):
         token = self.session_of(self.login())

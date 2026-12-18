@@ -1,6 +1,6 @@
 """用户名密码登录的页面和接口（local_login.py 是存取和校验）。
 
-GET  /login                 登录页：用户名密码表单；配了飞书时另有「用飞书登录」链接（/auth/web/login，原流程不变）
+GET  /login                 登录页：配了飞书时「用飞书登录」是主按钮，用户名密码表单在下面；没配飞书只有表单（/auth/web/login，原流程不变）
 POST /login                 表单提交。成功建网页会话跳回 /；失败回登录页，不区分「没这个人」和「密码错」
 GET  /api/v1/web/password   自己有没有本地账号、要不要改密码
 PUT  /api/v1/web/password   改自己的密码 {"current_password", "new_password"}；成功后踢掉自己的其他网页会话
@@ -34,23 +34,25 @@ def register(app):
 def _form_page(req, status: int = 200, error: str = "", username: str = "") -> Response:
     token = crypto.new_token()
     cfg = req.app.cfg
-    feishu = ('<p class="alt"><a href="/auth/web/login" data-testid="login-feishu-link">用飞书登录</a></p>'
-              if cfg.feishu_app_id and cfg.public_url else "")
-    err = '<p class="error" data-testid="login-error">%s</p>' % html.escape(error) if error else ""
+    # 配了飞书：飞书是主按钮，账号密码放下面做次要样式；没配飞书只显示表单
+    feishu = ('<a class="btn blue big" href="/auth/web/login" data-testid="login-feishu-link">用飞书登录</a>'
+              '<div class="or">或用账号密码</div>' if cfg.feishu_app_id and cfg.public_url else "")
+    err = '<div class="banner red" data-testid="login-error">%s</div>' % html.escape(error) if error else ""
     body = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>登录 - ShiftKey 账号池</title><link rel="stylesheet" href="/web/app.css"></head>
-<body><main class="login">
+<body class="login-body"><main class="login-box">
+<div class="logo">SK</div>
 <h1>ShiftKey 账号池</h1>
-%s
+<p class="mut">登录后管理号池里的账号、人员和设备</p>
+%s%s
 <form method="post" action="/login" data-testid="login-form">
 <input type="hidden" name="form_token" value="%s">
 <label>用户名<input name="username" autocomplete="username" required value="%s" data-testid="login-username"></label>
 <label>密码<input name="password" type="password" autocomplete="current-password" required data-testid="login-password"></label>
-<button type="submit" data-testid="login-submit">登录</button>
+<button type="submit" class="btn sec" data-testid="login-submit">登录</button>
 </form>
-%s
-</main></body></html>""" % (err, html.escape(token, quote=True), html.escape(username, quote=True), feishu)
+</main></body></html>""" % (feishu, err, html.escape(token, quote=True), html.escape(username, quote=True))
     resp = html_response(body, status, headers={**routes_web_a._STATIC_HEADERS, "Cache-Control": "no-store"})
     resp.headers["Set-Cookie"] = "%s=%s; Path=/login; Max-Age=%d; Secure; HttpOnly; SameSite=Strict" % (
         FORM_COOKIE, token, FORM_TTL)
