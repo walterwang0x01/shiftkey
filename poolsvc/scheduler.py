@@ -29,6 +29,7 @@ DEFAULT_CFG = {
 
 REASON_QUOTA = "quota_at_switch_line"
 DEVICES_FULL_TEXT = "这个号已有 %d 台设备在用"
+HANDOFF_SECS = 1800         # 一起换号：偏好目标号保留 30 分钟
 SWITCH_RATIO = 0.95         # 换号线 = min(pool_switch_at, 停借线 × 0.95)
 
 # 不借出的原因。页面、sk list、借号失败提示都用这一份（lend_state）
@@ -386,12 +387,38 @@ def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_
     NoAvailableAccount，旧租约保持原样。旧号自动排除（刚换下来的号不再挑给同一个人）。"""
     cfg = resolve_cfg(cfg)
     old = check_lease(conn, lease_id, person_id, cfg, now=now)
-    grant = _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups,
-                        exclude=set(exclude) | {old["account_id"]}, region=old["region"],
-                        device_id=device_id or old["device_id"])
+    skip = set(exclude) | {old["account_id"]}
+    dev = device_id or old["device_id"]
+    grant = _claim_handoff(conn, old, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
+                           device_id=dev)
+    if grant is None:
+        grant = _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
+                            region=old["region"], device_id=dev)
+        conn.execute("INSERT OR REPLACE INTO handoffs(account_id, target_account, expires_at) VALUES (?,?,?)",
+                     (old["account_id"], grant.account_id, now + HANDOFF_SECS))
     db.revoke_lease(conn, lease_id, now=now)
     grant.previous_lease_id = lease_id
     return grant
+
+
+def _claim_handoff(conn, old: dict, person_id: str, cfg: dict, *, now: float, person_groups, exclude,
+                   device_id) -> Optional[Grant]:
+    """一起换号（轻量）：同一个号上先换走的设备留下「偏好目标号」，30 分钟内后面的设备先试它。
+    目标不合格（到停借线、满员、状态、标签、被排除）就丢掉它，返回 None 让调用方按原办法挑。不占位、不告警。"""
+    row = conn.execute("SELECT target_account FROM handoffs WHERE account_id=? AND expires_at > ?",
+                       (old["account_id"], now)).fetchone()
+    if row is None:
+        return None
+    target = _account(conn, row[0])
+    lid = None
+    if (target is not None and target["id"] not in exclude and _tags_ok(target["tags"], person_groups)
+            and lend_state(conn, target, old["region"], cfg, now=now)[0]):
+        lid = _claim(conn, target["id"], person_id, cfg, now=now, region=old["region"], device_id=device_id)
+    if lid is None:
+        conn.execute("DELETE FROM handoffs WHERE account_id=?", (old["account_id"],))
+        return None
+    _u, stale, _m = effective_reading(db.slot_for(conn, target["id"], old["region"]), now)
+    return Grant(lease=_view(conn, lid, cfg), account_id=target["id"], reading_stale=stale)
 
 
 def release(conn, lease_id: int, person_id: str, cfg=None, *, now: float) -> bool:

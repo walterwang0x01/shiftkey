@@ -111,6 +111,11 @@ CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记
   read_at REAL,
   PRIMARY KEY (account_id, region)
 );
+CREATE TABLE IF NOT EXISTS handoffs (       -- 一起换号：同一个号上的设备换号时先试这个目标号（只是偏好，不占位）
+  account_id TEXT PRIMARY KEY,
+  target_account TEXT NOT NULL,
+  expires_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
