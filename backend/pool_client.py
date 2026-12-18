@@ -256,11 +256,12 @@ def lease_acquire(usage_report=None, region=None, **kw):
 
 
 def lease_renew(lease_id, quota, usage_report=None, login_error=None, credential_version=None,
-                credential_update=None, **kw):
+                credential_update=None, device_settings=None, settings_version=None, **kw):
     """4.3 POST /api/v1/leases/{lease_id}/renew。quota 读不到传 None；可选字段为 None 就不发。"""
     body = {"quota": quota}
     for key, value in (("usage_report", usage_report), ("login_error", login_error),
-                       ("credential_version", credential_version), ("credential_update", credential_update)):
+                       ("credential_version", credential_version), ("credential_update", credential_update),
+                       ("device_settings", device_settings), ("settings_version", settings_version)):
         if value is not None:
             body[key] = value
     return request("POST", f"/api/v1/leases/{_seg(lease_id)}/renew", body, **kw)

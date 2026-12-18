@@ -63,6 +63,8 @@ def load_state(root=None):
             out["segments"] = [s for s in data["segments"] if isinstance(s, list) and len(s) == 2]
         out["login_failed"] = bool(data.get("login_failed"))
         out["install_failed"] = bool(data.get("install_failed"))
+        if isinstance(data.get("settings_version"), str):      # 服务端下发的设置，本机写入的最后一版
+            out["settings_version"] = data["settings_version"][:32]
     return out
 
 
@@ -315,13 +317,34 @@ class _Tick:
         self.committed()
         self.grant(res.data or {}, "pool.agent_switched")
 
+    def my_settings(self):
+        """本机现在的四项自动切换设置，续租时报给服务端，页面上能看到。"""
+        cfg = settings.load(self.root)
+        return {"auto_switch": cfg["auto_switch"], "threshold": cfg["threshold"],
+                "amount": cfg["threshold_amount"], "manual_gate": cfg["manual_switch_gate"]}
+
+    def apply_settings(self, new):
+        """服务端在续租里下发了设置：四项都合格才写进本机 settings.json，并记下版本；
+        没下发、格式不对、哪一项不合格都不动本机设置（旧服务端、旧客户端互不影响）。"""
+        if not isinstance(new, dict) or not isinstance(new.get("version"), str):
+            return
+        ok = (settings._is_bool(new.get("auto_switch")) and settings._is_threshold(new.get("threshold"))
+              and settings._is_amount(new.get("amount")) and settings._is_bool(new.get("manual_gate")))
+        if not ok:
+            return
+        settings.save({"auto_switch": new["auto_switch"], "threshold": new["threshold"],
+                       "threshold_amount": new["amount"], "manual_switch_gate": new["manual_gate"]}, self.root)
+        self.state["settings_version"] = new["version"][:32]
+        save_state(self.state, self.root)
+
     def renew(self, quota=None):
         lease = self.state["lease"]
         if quota is None:
             quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
         login_error = {"kind": "login_failed"} if self.state["login_failed"] else None
         res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
-                        login_error=login_error, credential_version=lease.get("cred_version"))
+                        login_error=login_error, credential_version=lease.get("cred_version"),
+                        device_settings=self.my_settings(), settings_version=self.state.get("settings_version"))
         if not self.settle(res):
             return
         self.committed()
@@ -331,6 +354,7 @@ class _Tick:
                 if key in data["lease"]:
                     lease[key] = data["lease"][key]
             save_state(self.state, self.root)
+        self.apply_settings(data.get("settings"))
         if data.get("action") == "switch":
             reason = "login_failed" if data.get("reason") == "account_needs_relogin" else "quota_line"
             self.switch(reason, quota)
