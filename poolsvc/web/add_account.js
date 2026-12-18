@@ -38,12 +38,78 @@ function skexSection(msg, done) {
     file, pass, h('button', { 'data-testid': 'add-account-skex-submit', onclick: () => submit(false) }, '入池'));
 }
 
+const LOGIN = '/api/v1/admin/accounts/login/';
+
+function loginSection(msg, done) {
+  const box = h('div', { 'data-testid': 'add-account-login-box' });
+  const startUrl = h('input', { 'data-testid': 'add-account-start-url', placeholder: '登录地址，留空用 Builder ID' });
+  const region = h('input', { 'data-testid': 'add-account-region', placeholder: '登录区域，留空用 us-east-1' });
+  let timer = null;
+  const stop = () => { clearInterval(timer); timer = null; };
+
+  function showReady(r) {
+    stop();
+    const alias = h('input', { value: r.alias, maxlength: 64, 'data-testid': 'add-account-alias' });
+    const rows = r.regions.map((x) => h('li', {}, x.region + (x.name ? '（' + x.name + '）' : '') + '：' +
+      (x.used == null ? '读不到额度' : x.used + ' / ' + x.limit + (x.overage ? '，超额 ' + x.overage : ''))));
+    async function save(confirmOverwrite) {
+      try {
+        await api(LOGIN + 'confirm', { method: 'POST', body: { alias: alias.value, confirm_overwrite: confirmOverwrite } });
+        done('已入池 ' + alias.value);
+      } catch (e) {
+        if (!confirmOverwrite && e.message.startsWith(OVERWRITE_PREFIX)) {
+          if (confirm(e.message + '\n确定覆盖？')) return save(true);
+          return;
+        }
+        msg.textContent = e.message;
+      }
+    }
+    box.replaceChildren(h('p', {}, '登录成功：' + r.email_masked), h('ul', {}, rows), alias,
+      h('button', { 'data-testid': 'add-account-login-confirm', onclick: () => save(false) }, '确认入池'));
+  }
+
+  async function tick() {
+    try {
+      const r = await api(LOGIN + 'poll', { method: 'POST', body: {} });
+      if (r.status === 'ready') showReady(r);
+    } catch (e) { stop(); msg.textContent = e.message; box.replaceChildren(startButton); }
+  }
+
+  const startButton = h('button', {
+    'data-testid': 'add-account-login-start',
+    onclick: async () => {
+      msg.textContent = '';
+      try {
+        const body = {};
+        if (startUrl.value) body.start_url = startUrl.value;
+        if (region.value) body.region = region.value;
+        const r = await api(LOGIN + 'start', { method: 'POST', body });
+        box.replaceChildren(h('p', {}, '在浏览器打开下面的网址，用要加入的号登录（' + Math.floor(r.expires_in / 60) + ' 分钟内有效）：'),
+          h('p', {}, h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'add-account-login-url' }, r.url)),
+          h('p', { class: 'codebox', 'data-testid': 'add-account-login-code' }, r.code),
+          h('p', { class: 'muted' }, '等待登录完成……'));
+        timer = setInterval(tick, Math.max(2, r.interval) * 1000);
+      } catch (e) { msg.textContent = e.message; }
+    },
+  }, '开始登录');
+  box.append(startUrl, region, startButton);
+  const wrap = h('section', {}, h('h4', {}, '页面登录'), box);
+  wrap.stop = stop;
+  return wrap;
+}
+
 export function addAccount(reload) {
   const msg = h('p', { class: 'error', 'data-testid': 'add-account-message' });
   const dlg = h('dialog', { class: 'dialog', 'data-testid': 'add-account-dialog' });
-  const close = () => { dlg.close(); dlg.remove(); };
+  const login = loginSection(msg, (t) => done(t));
+  const close = () => {
+    login.stop();
+    api('/api/v1/admin/accounts/login/cancel', { method: 'POST', body: {} }).catch(() => {});
+    dlg.close();
+    dlg.remove();
+  };
   const done = (text) => { close(); if (reload) reload(); else alert(text); };
-  dlg.append(h('h3', {}, '添加账号'), skexSection(msg, done), msg,
+  dlg.append(h('h3', {}, '添加账号'), login, skexSection(msg, done), msg,
     h('p', {}, h('button', { 'data-testid': 'add-account-close', onclick: close }, '关闭')));
   document.body.append(dlg);
   dlg.showModal();
