@@ -1,0 +1,61 @@
+"""号池代管长期令牌（J）：每 5 分钟看一遍，访问令牌剩余不到 35 分钟的号，用长期令牌刷新，新令牌存回库。
+
+设备续租时拿到的是 short_token.short_of() 去掉长期令牌后的包，所以长期令牌只在号池里用。
+刷新失败：
+  永久（AWS 说长期令牌不能用了、令牌包里没有长期令牌）：号标「需重新登录」，不再借出，写审计，记 token_invalid 告警（和设备报登录失效同一条告警线）。
+  暂时（连不上、AWS 5xx、限流）：只写一行日志，下一轮再试；访问令牌过期前设备手里的还能用，过期后借号和换号报 503 token_refreshing。
+shortcut: 刷新在事务外联网，写回前不重读密文；同一刻有人重新登录同一个号会被这次刷新的旧令牌盖掉，
+下一轮会按新令牌的剩余时间再刷，影响不超过一轮，要杜绝就在写回时比对令牌版本。
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+from . import audit, db, kiro_login, routes_lease, short_token
+
+log = logging.getLogger("poolsvc")
+ACTOR = "system:token-refresh"
+
+
+def register(runner):
+    runner.add("token_refresh", refresh_due, every_secs=300)
+
+
+def refresh_due(ctx) -> dict:
+    conn, now = ctx.conn, ctx.now
+    post = ctx.app.services.get("oidc_post") or kiro_login.http_post
+    out = {"refreshed": [], "relogin": [], "retry": []}
+    rows = conn.execute("SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0 ORDER BY id").fetchall()
+    for (aid,) in rows:
+        try:
+            stored = json.loads(db.read_account_token(conn, ctx.app.key, aid))
+        except Exception as e:
+            log.warning("token_refresh: cannot read account=%s type=%s", aid, type(e).__name__)
+            continue
+        exp = short_token.access_expiry(stored)
+        if exp is None or exp - now > short_token.REFRESH_BEFORE_SECS:
+            continue                        # 认不出的令牌包（不是 kiro-cli 令牌）不碰；还有余量的下一轮再看
+        try:
+            new = short_token.refresh(stored, post, now)
+        except short_token.RefreshError as e:
+            if e.permanent:
+                _needs_relogin(conn, aid, now, str(e))
+                out["relogin"].append(aid)
+            else:
+                log.warning("token_refresh: retry later account=%s", aid)
+                out["retry"].append(aid)
+            continue
+        with db.tx(conn):
+            db.write_account_token(conn, ctx.app.key, aid, json.dumps(new), now=now)
+        out["refreshed"].append(aid)
+    return out
+
+
+def _needs_relogin(conn, aid: str, now: float, why: str) -> None:
+    with db.tx(conn):
+        if conn.execute("UPDATE accounts SET status='relogin', updated_at=? WHERE id=? AND status='available'",
+                        (now, aid)).rowcount:
+            audit.write(conn, ACTOR, "account_relogin", aid, before={"status": "available"},
+                        after={"status": "relogin", "why": why}, now=now)
+            routes_lease._alert(conn, "token_invalid", aid, now)

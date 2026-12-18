@@ -325,6 +325,13 @@ def read_account_token(conn, key: bytes, account_id: str) -> str:
     return crypto.decrypt(key, row[0], _aad(account_id)).decode("utf-8")
 
 
+def write_account_token(conn, key: bytes, account_id: str, token: str, *, now: float) -> bool:
+    """只换令牌密文（刷新访问令牌用）：状态、别名、标签不动。账号不存在返回 False。调用方负责事务。"""
+    cur = conn.execute("UPDATE accounts SET token_cipher=?, updated_at=? WHERE id=? AND length(token_cipher) > 0",
+                       (crypto.encrypt(key, token, _aad(account_id)), now, account_id))
+    return cur.rowcount == 1
+
+
 def wipe_account_token(conn, account_id: str, *, now: float) -> bool:
     """移出：令牌密文写成空 blob（列约束不改），状态置停用。调用方负责事务和收回租约。"""
     cur = conn.execute("UPDATE accounts SET token_cipher=?, status='disabled', updated_at=? WHERE id=?",

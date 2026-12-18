@@ -137,3 +137,60 @@ class RefreshTests(S.PoolCase):
         with self.assertRaises(short_token.RefreshError) as cm:
             short_token.refresh(short_token.short_of(self.stored()), boom, time.time())
         self.assertTrue(cm.exception.permanent)
+
+
+class RefreshJobTests(ShortCase):
+    def setUp(self):
+        super().setUp()
+        from poolsvc import config, http_app, jobs_runner, jobs_token_refresh
+        self.job = jobs_token_refresh
+        self.japp = http_app.App(config.load(overrides={"data_dir": self.tmp}), self.key, clock=self.clock.now)
+        self.reply = (200, {"accessToken": "ACCESS-NEW", "expiresIn": 3600})
+        self.japp.services["oidc_post"] = lambda url, headers, raw: (self.reply[0], json.dumps(self.reply[1]))
+        self.ctx = jobs_runner.JobContext(self.japp, self.conn, self.clock.now())
+
+    def status(self, aid):
+        return self.conn.execute("SELECT status FROM accounts WHERE id=?", (aid,)).fetchone()[0]
+
+    def stored(self, aid):
+        return json.loads(db.read_account_token(self.conn, self.key, aid))
+
+    def test_refreshes_only_tokens_close_to_expiry_and_keeps_long_token(self):
+        self.account("soon", expires_in=1800)
+        self.account("later", expires_in=3000)
+        out = self.job.refresh_due(self.ctx)
+        self.assertEqual(out["refreshed"], ["soon"])
+        tok = decode(self.stored("soon"))[0]
+        self.assertEqual((tok["access_token"], tok["refresh_token"]), ("ACCESS-NEW", REFRESH))
+        self.assertEqual(int(short_token.access_expiry(self.stored("soon"))), int(self.clock.now() + 3600))
+        self.assertEqual(decode(self.stored("later"))[0]["access_token"], ACCESS)
+        self.assertEqual(self.stored("soon")["version"], 1)             # 入池版本号不动
+
+    def test_permanent_failure_marks_relogin_alerts_and_stops_lending(self):
+        self.account("a1", expires_in=600)
+        self.reply = (400, {"error": "invalid_grant"})
+        out = self.job.refresh_due(self.ctx)
+        self.assertEqual((out["relogin"], self.status("a1")), (["a1"], "relogin"))
+        self.assertEqual(self.conn.execute("SELECT type, target FROM alerts").fetchall(), [("token_invalid", "a1")])
+        self.assertEqual(self.conn.execute("SELECT actor, action FROM audit WHERE action='account_relogin'").fetchall(),
+                         [("system:token-refresh", "account_relogin")])
+        self.person("p1")
+        st, js = self.acquire("p1-d1")                                  # 不再借出
+        self.assertEqual((st, js["code"]), (409, "no_available_account"))
+        self.assertEqual(self.job.refresh_due(self.ctx)["relogin"], [])  # 已标需重新登录的号不再重复处理
+
+    def test_transient_failure_keeps_account_and_retries(self):
+        self.account("a1", expires_in=600)
+        for reply in ((500, {}), (429, {}), (400, {"error": "slow_down"})):
+            self.reply = reply
+            self.assertEqual(self.job.refresh_due(self.ctx)["retry"], ["a1"])
+            self.assertEqual(self.status("a1"), "available")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0], 0)
+        self.reply = (200, {"accessToken": "ACCESS-NEW", "expiresIn": 3600})
+        self.assertEqual(self.job.refresh_due(self.ctx)["refreshed"], ["a1"])
+
+    def test_job_is_registered_with_the_startup_loader(self):
+        from poolsvc import jobs_runner
+        runner = jobs_runner.JobRunner(self.japp)
+        self.assertIn("jobs_token_refresh", jobs_runner.discover(self.japp, runner))
+        self.assertIn("token_refresh", runner.jobs)
