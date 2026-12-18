@@ -1,26 +1,16 @@
 // 外壳：登录（飞书或用户名密码，未登录跳 /login）后的会话、菜单（按 web/pages/ 下的文件自动列出）、页面切换。
 // 页面模块约定：export const title；export async function render(root, ctx)。
-// ctx = { api(path, opts), h(tag, attrs, ...children), isAdmin, role, person }
+// ctx = { api(path, opts), h(tag, attrs, ...children), ui（ui.js 里的共用部件）, isAdmin, role, person }
 // 浏览器只拿到 HttpOnly 会话，页面脚本读不到它；改动请求带 X-CSRF-Token。
+
+import * as ui from '/web/ui.js';
 
 const PAGE_LIST = JSON.parse(document.getElementById('pages-data').textContent);
 const ROLE_NAME = { admin: '管理员', viewer: '查看者', member: '成员' };
 
 let csrf = '';
 
-// 建元素。文字一律走 textContent，数据里有 < > 也不会被当成标签。
-export function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (k === 'class') el.className = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const c of children.flat()) {
-    if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
-  return el;
-}
+export const h = ui.h;
 
 export async function api(path, opts = {}) {
   const init = { method: opts.method || 'GET', headers: {} };
@@ -42,7 +32,7 @@ export async function api(path, opts = {}) {
 async function boot() {
   const s = await api('/api/v1/web/session');
   csrf = s.csrf_token;
-  const ctx = { api, h, person: s.person, role: s.person.role, isAdmin: s.person.role === 'admin',
+  const ctx = { api, h, ui, person: s.person, role: s.person.role, isAdmin: s.person.role === 'admin',
     localLogin: !!s.local_login, mustChangePassword: !!s.must_change_password };
   document.getElementById('who').textContent = s.person.name + '（' + (ROLE_NAME[s.person.role] || s.person.role) + '）';
   document.getElementById('logout').addEventListener('click', async () => {
@@ -62,6 +52,7 @@ async function boot() {
     const want = ctx.mustChangePassword && PAGE_LIST.includes('password') ? 'password' : location.hash.slice(1);
     const name = PAGE_LIST.includes(want) ? want : PAGE_LIST[0];
     for (const a of menu.children) a.classList.toggle('active', a.getAttribute('href') === '#' + name);
+    document.querySelectorAll('aside.drawer, .modal-bg').forEach((el) => el.remove());
     const root = document.getElementById('page');
     root.replaceChildren();
     try {
