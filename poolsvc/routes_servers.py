@@ -6,14 +6,19 @@
 """
 from __future__ import annotations
 
+import os
+import re
 import secrets
 
 from . import audit, auth, crypto, db, servers_db
 from .auth import ApiError
-from .http_app import rfc3339
+from .http_app import bytes_response, rfc3339
 
 OS_NAMES = ("darwin", "linux", "windows")
 POLL_INTERVAL_SECS = 5
+DEFAULT_BRANCH = "feat/pool-loop-probe"      # 客户端分支，生成命令时可改
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "install_client.sh")
 HITS_PER_MIN = 10          # 同一来源（取代理头，没有就算同一个）每分钟登记次数
 FAILS_PER_MIN = 30         # 全局每分钟失败次数，超了先锁
 LOCK_SECS = 300
@@ -28,6 +33,7 @@ def register(app):
     app.route("POST", base + "/requests/{request_id}/reject", reject, auth.WEB)
     app.route("GET", base, servers, auth.VIEWER)
     app.route("POST", base + "/{device_id}/transfer", transfer, auth.WEB, max_body=2048)
+    app.route("GET", "/install-client.sh", install_script, auth.PUBLIC)
     app.route("POST", "/auth/server/register", register_server, auth.PUBLIC, max_body=2048)
     app.route("POST", "/auth/server/poll", poll, auth.PUBLIC, max_body=1024)
 
@@ -68,6 +74,9 @@ def create_code(req):
     body = req.json()
     name = _name(body.get("name"))
     owner = _active_person(conn, body.get("owner_person_id"))
+    branch = body.get("branch") or DEFAULT_BRANCH
+    if not isinstance(branch, str) or not _BRANCH_RE.fullmatch(branch):
+        raise _bad("branch 不合法")
     code = servers_db.new_code()
     with db.tx(conn):
         conn.execute("INSERT INTO join_codes(code_hash, name, owner, created_by, created_at, expires_at) "
@@ -75,12 +84,20 @@ def create_code(req):
                                               req.identity.person_id, now, now + servers_db.CODE_TTL_SECS))
         audit.write(conn, req.identity.person_id, "server_code_create", name, after={"owner": owner[0]}, now=now)
     url = req.app.cfg.public_url.rstrip("/") if req.app.cfg.public_url else ""
-    cmd = "sk pool join %s--code %s" % (("--url %s " % url) if url else "", code)
+    # 有对外地址：一条命令装完（下载客户端、加入、常驻服务）；没有就只给加入命令
+    cmd = ("curl -fsSL %s/install-client.sh | sh -s -- --url %s --code %s --branch %s" % (url, url, code, branch)
+           if url else "sk pool join --code %s" % code)
     return 201, {"code": code, "command": cmd, "expires_in": servers_db.CODE_TTL_SECS,
                  "expires_at": rfc3339(now + servers_db.CODE_TTL_SECS)}
 
 
-# ---------- 服务器：用码登记、轮询 ----------
+# ---------- 服务器：安装脚本、用码登记、轮询 ----------
+
+def install_script(req):
+    """一键安装脚本。里面没有密钥和码，码由命令行参数带进来。"""
+    with open(SCRIPT, "rb") as f:
+        return bytes_response(f.read(), "text/x-shellscript; charset=utf-8")
+
 
 def _limiter(app) -> dict:
     return app.services.setdefault("server_register_limiter", {"hits": {}, "fails": [], "locked_until": 0.0})

@@ -100,11 +100,31 @@ class FlowTests(ServersCase):
         self.assertEqual([(i["name"], i["status"], i["owner_person_id"]) for i in js["items"]],
                          [("srv-1", "active", "pu")])                            # 名称用管理员定的，不是设备自报的
 
-    def test_command_is_one_line_with_code(self):
+    def test_command_is_one_line_that_installs_everything(self):
         st, js = self.call("POST", "/api/v1/admin/servers/codes", {"name": "s", "owner_person_id": "pu"}, who="pa")
-        self.assertEqual(js["command"], "sk pool join --url https://pool.example.test --code " + js["code"])
+        self.assertEqual(js["command"], "curl -fsSL https://pool.example.test/install-client.sh | sh -s -- "
+                         "--url https://pool.example.test --code %s --branch feat/pool-loop-probe" % js["code"])
+        self.assertNotIn("\n", js["command"])
         self.assertEqual(js["expires_in"], 600)
         self.assertEqual(len(servers_db.normalize_code(js["code"])), 26)       # 26 x 5 = 130 位
+        st, js = self.call("POST", "/api/v1/admin/servers/codes",
+                           {"name": "s", "owner_person_id": "pu", "branch": "release/1.0"}, who="pa")
+        self.assertTrue(js["command"].endswith("--branch release/1.0"))
+
+    def test_bad_branch_rejected_and_no_code_left_behind(self):
+        for branch in ("a b", "x;rm -rf /", "a\n", 5, "x" * 101):
+            self.assertEqual(self.call("POST", "/api/v1/admin/servers/codes",
+                                       {"name": "s", "owner_person_id": "pu", "branch": branch}, who="pa")[0], 400)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM join_codes").fetchone()[0], 0)
+
+    def test_install_script_is_public_and_has_no_secrets(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/install-client.sh")
+        r = c.getresponse()
+        body = r.read().decode()
+        c.close()
+        self.assertEqual(r.status, 200)
+        self.assertTrue(body.startswith("#!/bin/sh"))
 
     def test_reject_blocks_token_for_good(self):
         code = self.new_code()
