@@ -136,9 +136,10 @@ def remove(req):
         for lid in lease_ids:
             audit.write(conn, actor, "lease_revoke", str(lid), now=req.now)
         before = _status(conn, aid)
-        db.set_account_status(conn, aid, "disabled", now=req.now)
+        db.wipe_account_token(conn, aid, now=req.now)       # 移出即删令牌：库里不再留这个号的令牌
         audit.write(conn, actor, "account_remove", aid, before={"status": before},
-                    after={"status": "disabled", "revoked_leases": len(lease_ids)}, now=req.now)
+                    after={"status": "disabled", "revoked_leases": len(lease_ids), "token_wiped": True},
+                    now=req.now)
     return {"account_id": aid, "revoked_leases": len(lease_ids)}
 
 

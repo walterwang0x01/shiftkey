@@ -32,7 +32,7 @@ export async function render(root, ctx) {
     h('button', {
       'data-testid': 'accounts-remove-' + a.account_id,
       onclick: () => {
-        if (!confirm('移出 ' + a.alias + '？正在用的人会被收回')) return;
+        if (!confirm('移出 ' + a.alias + '？正在用的设备会被收回。令牌将被删除，不能恢复，再入池要重新 push。')) return;
         act(() => ctx.api(base + encodeURIComponent(a.account_id) + '/remove', { method: 'POST' }));
       },
     }, '移出')) : null;

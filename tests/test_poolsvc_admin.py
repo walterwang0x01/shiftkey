@@ -95,7 +95,8 @@ class RevokeTest(AdminCase):
         lid = self.borrow("u1-d1")
         st, js, _ = self.call("adm1-d1", "POST", "/api/v1/admin/devices/u1-d1/revoke")
         self.assertEqual(st, 200)
-        self.assertEqual(js, {"device_id": "u1-d1", "revoked_leases": 1, "accounts_marked_relogin": ["acc1"]})
+        self.assertEqual(js, {"device_id": "u1-d1", "revoked_leases": 1, "accounts_marked_relogin": ["acc1"],
+                              "notice": "令牌仍在设备上，直到号重新登录。"})
         # 令牌立即失效
         st, js, _ = self.call("u1-d1", "POST", "/api/v1/leases/%s/renew" % lid, {"quota": None})
         self.assertEqual((st, js.get("code")), (401, "device_revoked"))
@@ -114,11 +115,13 @@ class RevokeTest(AdminCase):
         import re
         with open(os.path.join(S.ROOT, "poolsvc", "web", "pages", "people.js"), encoding="utf-8") as f:
             src = f.read()
-        m = re.search(r"api\('(/api/v1/admin/devices/)' \+ encodeURIComponent\(dev\.device_id\) \+ '(/revoke)', "
-                      r"\{ method: '(\w+)' \}", src)
+        m = re.search(r"act\('(/api/v1/admin/devices/)' \+ encodeURIComponent\(dev\.device_id\) \+ '(/revoke)'", src)
+        self.assertRegex(src, r"function act\(path, done\) \{\s+try \{\s+const d = await ctx\.api\(path, "
+                              r"\{ method: 'POST' \}\)")
+        m = m and (m.group(1), m.group(2), "POST")
         self.assertIsNotNone(m, "people.js 里找不到吊销请求")
         self.borrow("u1-d1")
-        st, js, _ = self.call("adm1-d1", m.group(3), m.group(1) + "u1-d1" + m.group(2))
+        st, js, _ = self.call("adm1-d1", m[2], m[0] + "u1-d1" + m[1])
         self.assertEqual((st, js["device_id"], js["revoked_leases"]), (200, "u1-d1", 1))
 
     def test_revoke_is_idempotent_and_audited_once(self):

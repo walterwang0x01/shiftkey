@@ -32,6 +32,7 @@ def register(app):
     app.route("GET", "/api/v1/admin/devices", devices, auth.VIEWER)
     app.route("GET", "/api/v1/admin/people", people, auth.VIEWER)
     app.route("POST", "/api/v1/admin/devices/{device_id}/revoke", revoke_device, auth.ADMIN)
+    app.route("POST", "/api/v1/admin/people/{person_id}/revoke", revoke_person, auth.ADMIN)
     app.route("GET", "/api/v1/admin/audit", audit_list, auth.VIEWER)
     app.route("GET", "/api/v1/admin/config", config_get, auth.VIEWER)
     app.route("PUT", "/api/v1/admin/config", config_put, auth.ADMIN)
@@ -206,7 +207,28 @@ def revoke_device(req):
             audit.write(conn, who.person_id, "device_revoke", device_id,
                         {"revoked": False}, {"revoked": True, "revoked_leases": revoked,
                                              "accounts_marked_relogin": accounts}, now=now)
-    return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": accounts}
+    return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": accounts,
+            "notice": "令牌仍在设备上，直到号重新登录。"}
+
+
+def revoke_person(req):
+    """吊销一个人：他的全部设备和租约立刻失效，他用过的号标「需重新登录」，人标停用。
+    不能吊销自己，不能让管理员少于 MIN_ADMINS。逻辑复用飞书同步的 revoke_person（同一条路径）。"""
+    from . import jobs_feishu_sync      # 放在函数里：jobs_feishu_sync 也引用本模块
+    conn, who, now, pid = req.conn, req.identity, req.now, req.params["person_id"]
+    row = conn.execute("SELECT status FROM people WHERE id=?", (pid,)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "没有这个人")
+    if pid == who.person_id:
+        raise ApiError(409, "invalid_request", "不能吊销自己")
+    ensure_min_admins(conn, pid)
+    res = jobs_feishu_sync.revoke_person(conn, pid, now=now)
+    audit.write(conn, who.person_id, "person_revoke", pid, before={"status": row[0]},
+                after={"status": "disabled", "devices_revoked": res["devices"], "leases_revoked": res["leases"],
+                       "accounts_marked_relogin": res["accounts"]}, now=now)
+    return {"person_id": pid, "devices_revoked": res["devices"], "leases_revoked": res["leases"],
+            "accounts_marked_relogin": res["accounts"],
+            "notice": "这个人用过的号已标需重新登录；同号的其他人会被要求换号。令牌仍在他的设备上，直到号重新登录。"}
 
 
 # ---------- 配置 ----------

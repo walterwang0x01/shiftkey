@@ -302,12 +302,25 @@ def upsert_account(conn, key: bytes, account_id: str, alias: str, token: str, *,
     return True
 
 
+class TokenWiped(crypto.DecryptError):
+    """号已移出，令牌已从库里删掉（token_cipher 是空 blob）。要重新 push 才能再用。"""
+
+
 def read_account_token(conn, key: bytes, account_id: str) -> str:
-    """解密取令牌。账号不存在抛 KeyError，密文被动过抛 crypto.DecryptError。"""
+    """解密取令牌。账号不存在抛 KeyError，已移出（令牌已删）抛 TokenWiped，密文被动过抛 crypto.DecryptError。"""
     row = conn.execute("SELECT token_cipher FROM accounts WHERE id=?", (account_id,)).fetchone()
     if row is None:
         raise KeyError(account_id)
+    if not row[0]:
+        raise TokenWiped("account token was wiped on remove: %s" % account_id)
     return crypto.decrypt(key, row[0], _aad(account_id)).decode("utf-8")
+
+
+def wipe_account_token(conn, account_id: str, *, now: float) -> bool:
+    """移出：令牌密文写成空 blob（列约束不改），状态置停用。调用方负责事务和收回租约。"""
+    cur = conn.execute("UPDATE accounts SET token_cipher=?, status='disabled', updated_at=? WHERE id=?",
+                       (b"", now, account_id))
+    return cur.rowcount == 1
 
 
 def set_account_status(conn, account_id: str, status: str, *, now: float) -> bool:
