@@ -14,3 +14,4 @@ ENV POOL_DATA_DIR=/data \
 
 EXPOSE 8443 8080
 CMD ["python3", "-m", "loopprobe.entry"]
+LABEL probe.rev="2"
