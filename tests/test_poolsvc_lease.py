@@ -43,7 +43,7 @@ class LeaseCase(S.PoolCase):
         cred = {"kind": "full", "version": 1,
                 "data_b64": base64.b64encode((ACCT_SECRET + aid).encode()).decode("ascii")}
         db.upsert_account(self.conn, self.key, aid, "别名-" + aid, json.dumps(cred), now=now, tags=tags)
-        db.update_account_usage(self.conn, aid, used=used, quota_limit=5000, overage=0, reset_day=None, read_at=now)
+        db.update_account_usage(self.conn, aid, used=used, quota_limit=10000, overage=0, reset_day=None, read_at=now)
 
     def call(self, dev, method, path, body=None, app=None):
         raw = b"" if body is None else json.dumps(body).encode()
@@ -72,7 +72,7 @@ class LeaseCase(S.PoolCase):
         return self.call(dev, "POST", "/api/v1/leases/%s/release" % lease_id, body)
 
     def quota(self, used, **extra):
-        q = {"used": used, "limit": 5000, "overage": 0, "reset_at": None,
+        q = {"used": used, "limit": 10000, "overage": 0, "reset_at": None,
              "read_at": http_app.rfc3339(self.clock.now())}
         q.update(extra)
         return q
@@ -206,10 +206,12 @@ class AcquireTest(LeaseCase):
         self.account("a1", used=10000)
         self.assertEqual(self.acquire("p1-d1")[1]["code"], "no_available_account")
 
-    def test_over_plan_limit_but_below_stop_line_can_be_lent(self):
+    def test_over_plan_limit_is_not_lent(self):
         self.person("p1")
-        self.account("a1", used=7411)
-        self.assertEqual(self.acquire("p1-d1")[0], 200)
+        self.account("a1")
+        db.update_account_usage(self.conn, "a1", used=5001, quota_limit=5000, overage=1, reset_day=None,
+                                read_at=self.clock.now())
+        self.assertEqual(self.acquire("p1-d1")[0], 409)
 
     def test_tagged_account_is_still_lent(self):
         self.person("p1")
@@ -283,10 +285,10 @@ class RenewTest(LeaseCase):
 
     def test_keep_below_switch_line_and_records_used(self):
         lid = self.lease_of("p1")
-        st, js = self.renew("p1-d1", lid, self.quota(7411, limit=5000, overage=2411))
+        st, js = self.renew("p1-d1", lid, self.quota(7411, limit=10000, overage=0))
         self.assertEqual((st, js["action"], js["reason"]), (200, "keep", None))
         row = self.conn.execute("SELECT used, quota_limit, overage FROM account_slots WHERE account_id='a1'").fetchone()
-        self.assertEqual(row, (7411.0, 5000.0, 2411.0))
+        self.assertEqual(row, (7411.0, 10000.0, 0.0))
         self.assertEqual(js["server_time"], http_app.rfc3339(self.clock.now()))
 
     def test_three_people_all_told_to_switch_at_9500(self):

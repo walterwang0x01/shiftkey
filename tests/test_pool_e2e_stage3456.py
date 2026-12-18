@@ -13,6 +13,7 @@ from test_pool_e2e_harness import E2ECase
 import i18n
 import pool_agent
 import pool_client
+import pool_cmd_admin
 import pool_usage
 from poolsvc import recon
 
@@ -270,7 +271,7 @@ class Stage5(E2ECase):
                             limit=_fmt(it["limit"]), overage=_fmt(it["overage"]), users=_fmt(it["user_count"]),
                             labels=",".join(it["labels"]) or i18n.t("pool.admin_no_labels"),
                             stale=i18n.t("pool.admin_stale") if it["reading_stale"] else "",
-                            account_id=it["account_id"])
+                            lend=pool_cmd_admin.lend_text(it), account_id=it["account_id"])
             self.assertIn(expect, lines)
         # 页面数字就是库里的数字，不是另算的
         truth = {a: (0.0, 0.0) for (a,) in self.server.sql("SELECT id FROM accounts")}
@@ -284,8 +285,9 @@ class Stage5(E2ECase):
         # 总览的数和账号页同口径
         st, ov = web.get("/api/v1/web/overview")
         self.assertEqual(st, 200)
-        stopped = [i for i in items if i["status"] == "available" and i["used"] >= 10000]
-        usable = [i for i in items if i["status"] == "available" and i["used"] < 10000 and i["user_count"] < 3]
+        stopped = [i for i in items if i["why"] == "stop_line"]        # 页面字段和借号同一份规则
+        usable = [i for i in items if i["lendable"]]
+        self.assertEqual(len(stopped), 2)                               # b 超套餐上限、c 超停借线
         self.assertEqual((ov["stopped_accounts"], ov["available_accounts"]), (len(stopped), len(usable)))
         # 人员和设备页的设备，和 sk pool devices 一致
         st, ppl = web.get("/api/v1/web/people")

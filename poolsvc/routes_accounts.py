@@ -25,6 +25,7 @@ def register(app):
     app.route("POST", base + "/{account_id}/remove", remove, auth.ADMIN)
     app.route("PUT", base + "/{account_id}/labels", labels, auth.ADMIN)
     app.route("POST", base + "/{account_id}/keep", keep, auth.ADMIN)
+    app.route("POST", base + "/{account_id}/overage", overage, auth.ADMIN)
 
 
 def _bad(msg):
@@ -154,6 +155,24 @@ def labels(req):
         audit.write(conn, req.identity.person_id, "account_labels_update", aid,
                     before={"labels": old}, after={"labels": new}, now=req.now)
     return {"account_id": aid, "labels": new}
+
+
+def overage(req):
+    """允许超额开关（单独接口，只管理员）。打开后该号停借线只看 pool_stop_at，会产生真实费用；
+    只改号池借出规则，不改 Kiro 侧的超额设置；槽的重置日一过自动关回（jobs_recon.expire_overage）。"""
+    conn, aid = req.conn, req.params["account_id"]
+    allow = req.json().get("allow")
+    if not isinstance(allow, bool):
+        raise _bad("allow 必须是 true 或 false")
+    _must_exist(conn, aid)
+    with db.tx(conn):
+        before = bool(conn.execute("SELECT allow_overage FROM accounts WHERE id=?", (aid,)).fetchone()[0])
+        conn.execute("UPDATE accounts SET allow_overage=?, overage_set_at=?, updated_at=? WHERE id=?",
+                     (int(allow), req.now if allow else None, req.now, aid))
+        if before != allow:
+            audit.write(conn, req.identity.person_id, "account_overage", aid,
+                        before={"allow_overage": before}, after={"allow_overage": allow}, now=req.now)
+    return {"account_id": aid, "allow_overage": allow}
 
 
 def keep(req):

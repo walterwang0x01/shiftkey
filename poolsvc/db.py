@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS accounts (
   read_at REAL,                           -- 额度读数时间（v1 的账号级读数；v2 起读数在 account_slots）
   last_lease_at REAL,
   created_at REAL NOT NULL,
-  updated_at REAL NOT NULL
+  updated_at REAL NOT NULL,
+  allow_overage INTEGER NOT NULL DEFAULT 0,  -- 管理员单独打开：该号可借进付费超额（只改号池借出规则）
+  overage_set_at REAL                        -- 打开的时间；之后槽的重置日一过就自动关回
 );
 CREATE TABLE IF NOT EXISTS people (
   id TEXT PRIMARY KEY,
@@ -228,6 +230,8 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "leases", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "usage", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "leases", "device_id", "TEXT")
+    _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
+    _add_col(conn, "accounts", "overage_set_at", "REAL")
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")

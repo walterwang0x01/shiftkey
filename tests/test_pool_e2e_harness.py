@@ -124,7 +124,7 @@ class FakeKiro:
     def __init__(self):
         self.data = {}
 
-    def set(self, email, used, limit=5000.0, overage=0.0, resets="2027-02-01"):
+    def set(self, email, used, limit=10000.0, overage=0.0, resets="2027-02-01"):
         self.data[email] = {"used": float(used), "limit": float(limit), "overage_used": float(overage),
                             "resets": resets}
 
@@ -418,7 +418,7 @@ class E2ECase(unittest.TestCase):
             self._seed = Device(self, "seed", own_account=False)
         return self._seed
 
-    def pool_account(self, key, used=0.0, limit=5000.0, reset="2027-02-01", quota=True):
+    def pool_account(self, key, used=0.0, limit=10000.0, reset="2027-02-01", quota=True):
         """造一个号并由管理员入池（走 pool_client.account_push，令牌包是设备端真格式）。"""
         acc = PoolAccount(key, "acct_" + key, "alias-" + key, "pool.%s@example.com" % key, "TOKEN-POOL-" + key)
         name = "src-" + key

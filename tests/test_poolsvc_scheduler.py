@@ -12,7 +12,7 @@ DAY = 86400
 
 
 class Base(S.PoolCase):
-    def add_acct(self, aid, used=0.0, *, limit=5000.0, read=True, reset_day=None, tags=None,
+    def add_acct(self, aid, used=0.0, *, limit=10000.0, read=True, reset_day=None, tags=None,
                  status="available", last_lease=None):
         now = self.clock.now()
         db.upsert_account(self.conn, self.key, aid, "别名" + aid, "tok-" + aid, now=now, tags=tags)
@@ -30,7 +30,7 @@ class Base(S.PoolCase):
             db.add_person(self.conn, p, "人" + p, now=self.clock.now())
 
     def set_used(self, aid, used):
-        db.update_account_usage(self.conn, aid, used=used, quota_limit=5000.0, overage=0.0,
+        db.update_account_usage(self.conn, aid, used=used, quota_limit=10000.0, overage=0.0,
                                 reset_day=None, read_at=self.clock.now())
 
     def acquire(self, person, **kw):
@@ -43,11 +43,14 @@ class Base(S.PoolCase):
 class RuleTableTest(Base):
     """v8 6.1 的 A、B、C 三行。"""
 
-    def test_a_can_borrow_even_over_plan_limit(self):
+    def test_a_over_plan_limit_not_lent_unless_allow_overage(self):
+        """C：已用到套餐上限就停借（不借进付费超额）；该号单独打开允许超额后按 pool_stop_at 算。"""
         self.add_acct("A", 7411, limit=5000)
         self.add_people("p1")
-        g = self.acquire("p1")
-        self.assertEqual(g.account_id, "A")
+        with self.assertRaises(sch.NoAvailableAccount):
+            self.acquire("p1")
+        self.conn.execute("UPDATE accounts SET allow_overage=1 WHERE id='A'")
+        self.assertEqual(self.acquire("p1").account_id, "A")
 
     def test_b_in_use_must_switch(self):
         self.add_acct("B", 9000)
@@ -77,13 +80,42 @@ class LinesTest(Base):
         r = sch.renew(self.conn, lid, "p1", now=self.clock.now())
         self.assertEqual((r.action, r.reason), ("switch", sch.REASON_QUOTA))
 
-    def test_stop_line_is_inclusive_and_ignores_plan_limit(self):
-        self.add_acct("A", 9999, limit=100)       # 套餐上限 100，不看
-        self.add_acct("B", 10000, limit=99999)    # 上限再大也停借
+    def test_stop_line_is_min_of_stop_at_and_plan_limit(self):
+        self.add_acct("A", 9999, limit=10000)
+        self.add_acct("B", 10000, limit=99999)    # 上限再大也按 pool_stop_at 停借
+        self.add_acct("C", 100, limit=100)        # 用到套餐上限就停借
         self.add_people("p1")
         self.assertEqual(sch.pick_account(self.conn, "p1", now=self.clock.now()), "A")
         self.set_used("A", 10000)
         self.assertIsNone(sch.pick_account(self.conn, "p1", now=self.clock.now()))
+
+    def test_unknown_limit_zero_does_not_stop_every_account(self):
+        """上限 <= 0 当未知：退回 pool_stop_at、pool_switch_at，不会让所有号停借。"""
+        self.add_acct("A", 9000, limit=0)
+        self.add_people("p1")
+        g = self.acquire("p1")
+        self.assertEqual((g.account_id, g.lease["switch_at"], g.lease["stop_at"]), ("A", 9500, 10000))
+        self.assertEqual(sch.renew(self.conn, g.lease["lease_id"], "p1", now=self.clock.now()).action, "keep")
+
+    def test_small_plan_switch_line_is_95_percent(self):
+        self.add_acct("A", 1800, limit=2000)
+        self.add_people("p1")
+        g = self.acquire("p1")
+        self.assertEqual((g.lease["switch_at"], g.lease["stop_at"]), (1900, 2000))
+        db.update_account_usage(self.conn, "A", used=1900, quota_limit=2000, overage=0, reset_day=None,
+                                read_at=self.clock.now())
+        self.assertEqual(sch.renew(self.conn, g.lease["lease_id"], "p1", now=self.clock.now()).action, "switch")
+
+    def test_over_limit_example_slot_not_lent(self):
+        """预览上那种：一个区域 100.12%、超额 5，不再借出。"""
+        self.add_acct("W", 0)
+        db.update_account_usage(self.conn, "W", used=10012, quota_limit=10000, overage=5, reset_day=None,
+                                read_at=self.clock.now(), region="us-east-1")
+        self.add_people("p1")
+        self.assertIsNone(sch.pick_account(self.conn, "p1", now=self.clock.now(), region="us-east-1"))
+        a = sch._account(self.conn, "W")
+        self.assertEqual(sch.lend_state(self.conn, a, "us-east-1", sch.resolve_cfg(), now=self.clock.now()),
+                         (False, sch.WHY_STOP))
 
     def test_lines_come_from_cfg(self):
         self.add_acct("A", 500)

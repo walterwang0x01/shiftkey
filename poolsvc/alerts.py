@@ -35,6 +35,7 @@ def _day_start(now: float) -> float:
 def sched_cfg(conn, cfg) -> dict:
     """调度规则要的三个值（和租约路由给 scheduler 的同名同义）。"""
     return {"pool_stop_at": config.get(conn, cfg, "pool_stop_at"),
+            "pool_switch_at": config.get(conn, cfg, "pool_switch_at"),
             "pool_max_users": config.get(conn, cfg, "pool_max_users"),
             "lease_grace_secs": config.get(conn, cfg, "grace_secs")}
 
@@ -49,11 +50,11 @@ def pool_counts(conn, cfg, now: float) -> dict:
         if a["status"] == "relogin":
             out["relogin"] += 1
         elif a["status"] == "available":
-            used, _stale, _missing = scheduler.effective_reading(db.slot_for(conn, a["id"], ""), now)
-            if used >= sc["pool_stop_at"]:
-                out["stopped"] += 1
-            elif scheduler.holder_count(conn, a["id"], sc, now=now) < sc["pool_max_users"]:
+            ok, why = scheduler.lend_state(conn, a, "", sc, now=now)       # 和借号同一份规则
+            if ok:
                 out["available"] += 1
+            elif why == scheduler.WHY_STOP:
+                out["stopped"] += 1
     return out
 
 
@@ -69,10 +70,13 @@ def _conditions(conn, cfg, now: float) -> dict:
     n = borrowable_count(conn, cfg, now)
     if n < low:
         out[(POOL_LOW, "pool")] = "池快空：可借的号只剩 %d 个（阈值 %d）" % (n, int(low))
-    stop_at = config.get(conn, cfg, "pool_stop_at")
-    for aid, alias in conn.execute("SELECT id, alias FROM accounts WHERE status='available'").fetchall():
+    sc = sched_cfg(conn, cfg)
+    for r in conn.execute("SELECT %s FROM accounts WHERE status='available'" % scheduler.ACCOUNT_COLS).fetchall():
+        a = scheduler._acct_row(r)
+        aid, alias = a["id"], a["alias"]
         for sl in db.slots_of(conn, aid):
             used = scheduler.effective_reading(sl, now)[0]
+            stop_at = scheduler.lines(a, sl, sc)[1]
             if used < stop_at:
                 continue
             where = sl["region"] or "区域未读到"

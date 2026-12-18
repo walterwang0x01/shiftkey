@@ -187,7 +187,8 @@ def _apply_quota(req, identity, lease: dict, quota, cfg: dict) -> None:
                             reset_day=reset if reset is not None else prev_reset, read_at=read_at, region=region)
     if from_unknown is None:        # 换成区域槽那一次没有同区域的上一次读数，不记增量（免得把整月已用算成一天）
         db.add_used_delta(conn, account_id, prev_used or 0, used, now, region=region)
-    if used >= cfg["pool_stop_at"] and (prev_used or 0) < cfg["pool_stop_at"]:
+    stop_at = scheduler.lines(scheduler._account(conn, account_id), {"limit": limit}, cfg)[1]
+    if used >= stop_at and (prev_used or 0) < stop_at:
         audit.write(conn, identity.person_id, "account_stop", account_id,
                     before={"used": prev_used}, after={"used": used}, now=now)
         _alert(conn, "account_stopped", account_id, now)

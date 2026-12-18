@@ -29,6 +29,12 @@ DEFAULT_CFG = {
 
 REASON_QUOTA = "quota_at_switch_line"
 DEVICES_FULL_TEXT = "这个号已有 %d 台设备在用"
+SWITCH_RATIO = 0.95         # 换号线 = min(pool_switch_at, 停借线 × 0.95)
+
+# 不借出的原因。页面、sk list、借号失败提示都用这一份（lend_state）
+WHY_RELOGIN, WHY_DISABLED, WHY_STOP, WHY_FULL = "needs_relogin", "disabled", "stop_line", "devices_full"
+WHY_TEXT = {WHY_RELOGIN: "需要重新登录", WHY_DISABLED: "已停用", WHY_STOP: "已用到停借线",
+            WHY_FULL: DEVICES_FULL_TEXT}
 REASON_RELOGIN = "account_needs_relogin"
 
 
@@ -118,7 +124,7 @@ def effective_reading(acct: Optional[dict], now: float):
     return used, False, False
 
 
-ACCOUNT_COLS = "id, alias, tags, status, last_lease_at"
+ACCOUNT_COLS = "id, alias, tags, status, last_lease_at, allow_overage"
 
 
 def _account(conn, account_id: str) -> Optional[dict]:
@@ -129,7 +135,38 @@ def _account(conn, account_id: str) -> Optional[dict]:
 def _acct_row(r) -> Optional[dict]:
     if r is None:
         return None
-    return {"id": r[0], "alias": r[1], "tags": r[2], "status": r[3], "last_lease_at": r[4]}
+    return {"id": r[0], "alias": r[1], "tags": r[2], "status": r[3], "last_lease_at": r[4],
+            "allow_overage": bool(r[5])}
+
+
+def lines(acct: Optional[dict], slot: Optional[dict], cfg: dict) -> tuple:
+    """槽的 (换号线, 停借线)。停借线 = min(pool_stop_at, 该槽套餐上限)；上限 <= 0 当未知，只看 pool_stop_at；
+    该号打开「允许超额」时也只看 pool_stop_at。换号线 = min(pool_switch_at, 停借线 × 0.95)。"""
+    stop = float(cfg["pool_stop_at"])
+    limit = float((slot or {}).get("limit") or 0)
+    if limit > 0 and not (acct or {}).get("allow_overage"):
+        stop = min(stop, limit)
+    return min(float(cfg["pool_switch_at"]), stop * SWITCH_RATIO), stop
+
+
+def why_text(why: Optional[str], cfg: dict) -> str:
+    text = WHY_TEXT.get(why or "", "")
+    return text % int(cfg["pool_max_users"]) if "%d" in text else text
+
+
+def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple:
+    """这个号对这个区域的设备现在能不能借：返回 (能借, 原因)。不看标签。"""
+    if acct["status"] == "disabled":
+        return False, WHY_DISABLED
+    if acct["status"] == "relogin":
+        return False, WHY_RELOGIN
+    slot = db.slot_for(conn, acct["id"], region)
+    used, _stale, _missing = effective_reading(slot, now)
+    if used >= lines(acct, slot, cfg)[1]:
+        return False, WHY_STOP
+    if holder_count(conn, acct["id"], cfg, now=now) >= cfg["pool_max_users"]:
+        return False, WHY_FULL
+    return True, None
 
 
 def _tags_ok(tags_json: str, person_groups) -> bool:
@@ -189,13 +226,21 @@ def _lease_row(conn, lease_id: int) -> Optional[dict]:
             "created_at": r[4], "revoked_at": r[5], "region": r[6], "device_id": r[7]}
 
 
-def lease_view(lease: dict, cfg: dict) -> dict:
+def _view(conn, lease_id: int, cfg: dict) -> dict:
+    """lease_view，换号线、停借线按租约所在的槽算。"""
+    lease = _lease_row(conn, lease_id)
+    sw, st = lines(_account(conn, lease["account_id"]), db.slot_for(conn, lease["account_id"], lease["region"]), cfg)
+    return lease_view(lease, cfg, switch_at=sw, stop_at=st)
+
+
+def lease_view(lease: dict, cfg: dict, *, switch_at=None, stop_at=None) -> dict:
     """接口 4.1 的 lease 对象（时间用 epoch 秒，路由自己转字符串）。"""
     return {"lease_id": lease["id"], "account_id": lease["account_id"], "region": lease["region"],
             "expires_at": lease["expires_at"],
             "grace_until": lease["expires_at"] + cfg["lease_grace_secs"],
             "renew_interval_secs": cfg["renew_interval_secs"],
-            "switch_at": cfg["pool_switch_at"], "stop_at": cfg["pool_stop_at"]}
+            "switch_at": cfg["pool_switch_at"] if switch_at is None else switch_at,
+            "stop_at": cfg["pool_stop_at"] if stop_at is None else stop_at}
 
 
 def check_lease(conn, lease_id: int, person_id: str, cfg: dict, *, now: float) -> dict:
@@ -225,10 +270,11 @@ def _account_state(conn, account_id: str, cfg: dict, *, now: float, region: str 
     a = _account(conn, account_id)
     if a is None or a["status"] == "disabled":
         return True, REASON_RELOGIN, False
-    used, stale, _missing = effective_reading(db.slot_for(conn, account_id, region), now)
+    slot = db.slot_for(conn, account_id, region)
+    used, stale, _missing = effective_reading(slot, now)
     if a["status"] == "relogin":
         return True, REASON_RELOGIN, stale
-    if used >= cfg["pool_switch_at"]:
+    if used >= lines(a, slot, cfg)[0]:
         return True, REASON_QUOTA, stale
     return False, None, stale
 
@@ -239,7 +285,7 @@ def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: It
                exclude: Iterable = (), region: str = "", why: Optional[set] = None) -> list:
     """按 v8 6.3 过滤并排好序的候选号（账号 id 列表，第一个最优）。
 
-    过滤：已用 >= stop_at；名额满；状态不是可借；标签不允许；在 exclude 里（刚换下来的号）。
+    过滤：lend_state 不可借（到停借线、名额满、状态不是可借）；标签不允许；在 exclude 里（刚换下来的号）。
     读数取「账号 + 设备所在区域」的槽（db.slot_for）。服务端不替设备挑区域。
     排序：离 stop_at 最远（已用最小）-> 当前人数少 -> 最后被借时间最早 -> 账号 id；读数缺失的排在最后。"""
     skip = set(exclude)
@@ -247,20 +293,15 @@ def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: It
     ranked = []
     for r in rows:
         a = _acct_row(r)
-        if a["id"] in skip or a["status"] != "available":
+        if a["id"] in skip or not _tags_ok(a["tags"], person_groups):
             continue
-        if not _tags_ok(a["tags"], person_groups):
+        ok, reason = lend_state(conn, a, region, cfg, now=now)
+        if not ok:
+            if why is not None:
+                why.add(reason)
             continue
         used, _stale, missing = effective_reading(db.slot_for(conn, a["id"], region), now)
-        if used >= cfg["pool_stop_at"]:
-            if why is not None:
-                why.add("stop_line")
-            continue
         n = holder_count(conn, a["id"], cfg, now=now)
-        if n >= cfg["pool_max_users"]:
-            if why is not None:
-                why.add("devices_full")
-            continue
         ranked.append(((1 if missing else 0, used, n, a["last_lease_at"] or 0.0, a["id"]), a["id"]))
     ranked.sort(key=lambda x: x[0])
     return [aid for _k, aid in ranked]
@@ -276,7 +317,7 @@ def pick_account(conn, person_id: str, cfg=None, *, now: float, person_groups: I
 
 def no_account(why: set, cfg: dict) -> NoAvailableAccount:
     """借不到：只因为号都满了设备，就说「这个号已有 N 台设备在用」。"""
-    if why == {"devices_full"}:
+    if why == {WHY_FULL}:
         return NoAvailableAccount(DEVICES_FULL_TEXT % int(cfg["pool_max_users"]))
     return NoAvailableAccount("no account can be leased")
 
@@ -290,8 +331,8 @@ def _claim_best(conn, person_id: str, cfg: dict, *, now: float, person_groups, e
         lid = _claim(conn, aid, person_id, cfg, now=now, region=region, device_id=device_id)
         if lid is not None:
             _u, stale, _m = effective_reading(db.slot_for(conn, aid, region), now)
-            return Grant(lease=lease_view(_lease_row(conn, lid), cfg), account_id=aid, reading_stale=stale)
-        why.add("devices_full")     # 刚被别人抢满
+            return Grant(lease=_view(conn, lid, cfg), account_id=aid, reading_stale=stale)
+        why.add(WHY_FULL)           # 刚被别人抢满
     raise no_account(why, cfg)
 
 
@@ -321,7 +362,7 @@ def acquire(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterab
         if lease["account_id"] in skip:
             continue
         if _extend(conn, lid, cfg, now=now):
-            return Grant(lease=lease_view(_lease_row(conn, lid), cfg), account_id=lease["account_id"],
+            return Grant(lease=_view(conn, lid, cfg), account_id=lease["account_id"],
                          reading_stale=stale, reused=True)
     return _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=skip, region=region,
                        device_id=device_id)
@@ -335,7 +376,7 @@ def renew(conn, lease_id: int, person_id: str, cfg=None, *, now: float) -> Renew
     row = check_lease(conn, lease_id, person_id, cfg, now=now)
     _extend(conn, lease_id, cfg, now=now)
     need_switch, reason, _stale = _account_state(conn, row["account_id"], cfg, now=now, region=row["region"])
-    view = lease_view(_lease_row(conn, lease_id), cfg)
+    view = _view(conn, lease_id, cfg)
     return RenewResult(action="switch" if need_switch else "keep", reason=reason, lease=view)
 
 

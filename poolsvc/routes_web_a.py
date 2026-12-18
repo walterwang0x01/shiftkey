@@ -9,7 +9,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from . import alerts as alerts_mod, auth, config, db, jobs_reports, local_login
+from . import alerts as alerts_mod, auth, config, db, jobs_reports, local_login, routes_lease, scheduler
 from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
@@ -142,31 +142,43 @@ def _reading_json(sl, now: float) -> dict:
             "reading_stale": sl["read_at"] is None or sl["read_at"] < now - READING_STALE_SECS}
 
 
+def _lend_json(conn, acct: dict, region: str, cfg: dict, now: float) -> dict:
+    """能不能借、为什么不借：和借号同一个 scheduler.lend_state，sk list 也读这几个字段。"""
+    ok, why = scheduler.lend_state(conn, acct, region, cfg, now=now)
+    sw, st = scheduler.lines(acct, db.slot_for(conn, acct["id"], region), cfg)
+    return {"lendable": ok, "why": why, "why_text": scheduler.why_text(why, cfg), "switch_at": sw, "stop_at": st,
+            "max_devices": int(cfg["pool_max_users"])}
+
+
 def accounts(req):
     conn, now = req.conn, req.now
+    cfg = routes_lease._cfg(req)
     limit, cursor = _paging(req)
     in_review = {r["account_id"] for r in jobs_reports.review_list(conn, req.app.cfg, now)}
     rows = conn.execute(
-        "SELECT id, alias, tags, status, last_lease_at FROM accounts WHERE id > ? ORDER BY id LIMIT ?",
+        "SELECT %s FROM accounts WHERE id > ? ORDER BY id LIMIT ?" % scheduler.ACCOUNT_COLS,
         (cursor, limit + 1)).fetchall()
     more = len(rows) > limit
     items = []
-    for aid, alias, tags, status, last_lease in rows[:limit]:
+    for row in rows[:limit]:
+        acct = scheduler._acct_row(row)
+        aid, alias, tags, status, last_lease = row[:5]
         users = _slot_users(conn, aid, None, now)
         slots = []
         for sl in db.slots_of(conn, aid):       # 一个区域一行；区域为空的写「区域未读到」
             su = _slot_users(conn, aid, sl["region"], now)
             slots.append(dict(_reading_json(sl, now), region=sl["region"], region_known=bool(sl["region"]),
                               device_count=_device_count(conn, aid, sl["region"], now),
-                              users=list(su.values())))
+                              users=list(su.values()), **_lend_json(conn, acct, sl["region"], cfg, now)))
         item = {"account_id": aid, "alias": alias, "labels": json.loads(tags),
                 "status": _STATUS_OUT.get(status, status)}
         item.update(_reading_json(db.slot_for(conn, aid, ""), now))   # 顶层是账号级读数（老字段，sk list 用）
         item.update({
             "last_borrowed_at": _ts(last_lease), "user_count": len(users), "users": list(users.values()),
-            "device_count": _device_count(conn, aid, None, now),
+            "device_count": _device_count(conn, aid, None, now), "allow_overage": acct["allow_overage"],
             "slots": slots,
             "in_review": aid in in_review,      # 规则只此一份，在 T11 的 review_list（含 T06 的「保留」）
         })
+        item.update(_lend_json(conn, acct, "", cfg, now))
         items.append(item)
     return json_response({"items": items, "next_cursor": items[-1]["account_id"] if more else None})

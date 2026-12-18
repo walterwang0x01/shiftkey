@@ -305,8 +305,20 @@ def _list(args, out):
                    users=_num(a.get("user_count")),
                    labels=",".join(a.get("labels") or []) or i18n.t("pool.admin_no_labels"),
                    stale=i18n.t("pool.admin_stale") if a.get("reading_stale") else "",
-                   account_id=a.get("account_id", "-")))
+                   lend=lend_text(a), account_id=a.get("account_id", "-")))
     return 0
+
+
+def lend_text(a):
+    """不借出的号写原因（和网页同一个来源：接口的 lendable、why）；老服务没这两个字段就不写。"""
+    why = a.get("why")
+    if a.get("lendable", True) or not why:
+        return ""
+    key = "pool.admin_why_" + str(why)
+    text = i18n.t(key, max=a.get("max_devices", 3))
+    if text == key:             # 不认识的原因：用服务端给的文字
+        text = a.get("why_text") or str(why)
+    return i18n.t("pool.admin_not_lent", why=text)
 
 
 def _devices(args, out):

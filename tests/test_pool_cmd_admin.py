@@ -17,6 +17,7 @@ import _support
 
 import account_store
 import export_import
+import i18n
 import pool_client
 import pool_cmd
 import pool_cmd_admin
@@ -168,6 +169,25 @@ class ListTests(AdminCase):
         # 查看者读网页账号接口不会被拒；服务端回 200 就照常显示
         self.pool.responses[("GET", "/api/v1/web/accounts")] = (200, {"items": [], "next_cursor": None}, {})
         self.assertEqual(self.run_cmd("list"), 0)
+
+    def test_list_shows_why_not_lent_like_the_page(self):
+        """不借出的号，sk list 写出和网页同一个原因（接口的 lendable、why）；老服务不带这两个字段时不写。"""
+        items = [{"account_id": "a1", "alias": "x", "status": "available", "used": 10012, "limit": 10000,
+                  "overage": 5, "user_count": 0, "labels": [], "reading_stale": False,
+                  "lendable": False, "why": "stop_line", "why_text": "已用到停借线"},
+                 {"account_id": "a2", "alias": "y", "status": "available", "used": 1, "limit": 10000,
+                  "overage": 0, "user_count": 3, "labels": [], "reading_stale": False,
+                  "lendable": False, "why": "devices_full", "max_devices": 3},
+                 {"account_id": "a3", "alias": "z", "status": "available", "used": 1, "limit": 10000,
+                  "overage": 0, "user_count": 0, "labels": [], "reading_stale": False}]
+        self.pool.responses[("GET", "/api/v1/web/accounts")] = (200, {"items": items, "next_cursor": None}, {})
+        lines = []
+        self.assertEqual(pool_cmd_admin.run("list", [], out=lines.append), 0)
+        text = "\n".join(lines)
+        self.assertIn(i18n.t("pool.admin_not_lent", why=i18n.t("pool.admin_why_stop_line")), lines[1])
+        self.assertIn(i18n.t("pool.admin_why_devices_full", max=3), lines[2])
+        self.assertNotIn(i18n.t("pool.admin_not_lent", why="").strip(), lines[3])
+        self.assertIn("a3", text)
 
     def test_bad_limit_and_unknown_option_make_no_request(self):
         self.assertEqual(self.run_cmd("list", "--limit", "0"), 1)

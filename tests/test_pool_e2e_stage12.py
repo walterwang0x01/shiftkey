@@ -219,9 +219,9 @@ class Stage2(E2ECase):
         self.assertEqual(len(self.leases(a.id)), 0)
         self.assertEqual(len(self.leases(b.id)), 3)
 
-    def test_s2_5_over_limit_account_borrowable_until_stop_line_and_returns_after_reset(self):
-        a = self.pool_account("a", used=7411, limit=5000, reset=None)       # 超套餐上限但没到停借线
-        c = self.pool_account("c", used=15110, limit=5000, reset="2027-02-01")
+    def test_s2_5_over_limit_account_not_lent_and_returns_after_reset(self):
+        a = self.pool_account("a", used=7411, limit=10000, reset=None)      # 没到套餐上限，能借
+        c = self.pool_account("c", used=15110, limit=5000, reset="2027-02-01")   # 超套餐上限（付费超额），不借
         carl, dan, eve, fay = self.people("carl", "dan", "eve", "fay")
         for dev in (carl, dan, eve):
             res = dev.call(pool_client.lease_acquire)
