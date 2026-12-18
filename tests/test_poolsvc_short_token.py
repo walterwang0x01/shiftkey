@@ -116,6 +116,11 @@ class RefreshTests(S.PoolCase):
         self.assertEqual((url, body["grantType"], body["refreshToken"], body["clientId"]),
                          ("https://oidc.us-east-1.amazonaws.com/token", "refresh_token", REFRESH, "CID"))
 
+    def test_recorded_life_is_capped_at_one_hour(self):
+        new = short_token.refresh(self.stored(), self.post(200, {"accessToken": "N", "expiresIn": 86400}), self.clock.now())
+        self.assertEqual(int(short_token.access_expiry(new)), int(self.clock.now() + 3600))
+        self.assertEqual(decode(new)[0]["expires_at"], decode(new)[1]["expires_at"])      # token.hex 和令牌行一致
+
     def test_rotated_long_token_is_stored(self):
         new = short_token.refresh(self.stored(), self.post(200, {"accessToken": "N", "refreshToken": "R2", "expiresIn": 3600}),
                                   self.clock.now())
