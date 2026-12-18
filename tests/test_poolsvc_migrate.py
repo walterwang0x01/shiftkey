@@ -4,6 +4,7 @@ v1 的建表语句存在 tests/fixtures/pool_schema_v1.sql（取自 182930c 的 
 """
 import json
 import os
+import stat
 import sqlite3
 import unittest
 
@@ -92,6 +93,7 @@ class UpgradeTest(unittest.TestCase):
     def test_backup_written_before_upgrade(self):
         bak = self.path + ".v1-backup"
         self.assertTrue(os.path.isfile(bak))
+        self.assertEqual(stat.S_IMODE(os.stat(bak).st_mode), 0o600)       # 不跟 umask（库本身也是 0600）
         old = sqlite3.connect(bak)
         try:
             self.assertEqual(old.execute("PRAGMA user_version").fetchone()[0], 1)

@@ -195,6 +195,7 @@ def _backup(conn, old_version: int) -> str | None:
         n += 1
         dest = "%s.v%d-backup.%d" % (path, old_version, n)
     conn.execute("VACUUM INTO ?", (dest,))
+    os.chmod(dest, 0o600)        # 备份里有加密令牌包和人员表，权限不能比库宽（VACUUM INTO 的权限跟 umask）
     return dest
 
 
