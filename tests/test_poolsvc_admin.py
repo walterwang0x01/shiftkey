@@ -105,9 +105,9 @@ class RevokeTest(AdminCase):
         # 借的号收回，名额已放；设备只有短期令牌，号不用标需重新登录
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM leases WHERE revoked_at IS NULL").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='acc1'").fetchone()[0], "available")
-        # 同一个人的另一台设备再续同一租约，收到「已撤销」
+        # 同一个人的另一台设备再续同一租约：租约记着设备，别的设备一律 lease_mismatch（不管撤没撤销）
         st, js, _ = self.call("u1-d2", "POST", "/api/v1/leases/%s/renew" % lid, {"quota": None})
-        self.assertEqual((st, js.get("code")), (409, "lease_revoked"))
+        self.assertEqual((st, js.get("code")), (409, "lease_mismatch"))
 
     def test_web_revoke_button_calls_this_interface(self):
         """T14 人员页的「吊销」按钮请求的方法和路径，必须就是本文件注册的吊销接口。"""
