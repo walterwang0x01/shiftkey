@@ -99,5 +99,24 @@ class PickTest(SlotCase):
         self.assertEqual(self.acquire("p1-d1", region=US)[1]["lease"]["account_id"], "a2")
 
 
+class UnknownLimitKeepsKnownLimitTest(L.S.PoolCase):
+    def test_reading_with_limit_zero_keeps_the_slots_known_limit(self):
+        """某次读数没带上限（0 = 未知）：槽里原来的上限保留，停借线不会退回 pool_stop_at。"""
+        now = self.clock.now()
+        db.upsert_account(self.conn, self.key, "a1", "别名", "{}", now=now)
+        db.update_account_usage(self.conn, "a1", used=100, quota_limit=1000, overage=0, reset_day=None,
+                                read_at=now, region="us-east-1")
+        db.update_account_usage(self.conn, "a1", used=150, quota_limit=0, overage=0, reset_day=None,
+                                read_at=now + 1, region="us-east-1")
+        self.assertEqual(db.slot_for(self.conn, "a1", "us-east-1")["limit"], 1000)
+        self.assertEqual(db.slot_for(self.conn, "a1", "us-east-1")["used"], 150)
+        db.update_account_usage(self.conn, "a1", used=160, quota_limit=2000, overage=0, reset_day=None,
+                                read_at=now + 2, region="us-east-1")            # 新的正数上限照常更新
+        self.assertEqual(db.slot_for(self.conn, "a1", "us-east-1")["limit"], 2000)
+        db.update_account_usage(self.conn, "a1", used=1, quota_limit=-5, overage=0, reset_day=None,
+                                read_at=now + 3, region="eu-central-1")        # 新槽第一次就没有上限：记 -5 也按未知处理
+        self.assertLessEqual(db.slot_for(self.conn, "a1", "eu-central-1")["limit"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

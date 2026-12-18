@@ -388,7 +388,9 @@ def update_account_usage(conn, account_id: str, *, used: float, quota_limit: flo
         return False
     region = region or NO_REGION
     conn.execute("INSERT INTO account_slots(%s) VALUES (?,?,?,?,?,?,?) ON CONFLICT(account_id, region) "
-                 "DO UPDATE SET used=excluded.used, quota_limit=excluded.quota_limit, overage=excluded.overage, "
+                 "DO UPDATE SET used=excluded.used, "
+                 "quota_limit=CASE WHEN excluded.quota_limit > 0 THEN excluded.quota_limit ELSE account_slots.quota_limit END, "
+                 "overage=excluded.overage, "
                  "reset_day=excluded.reset_day, read_at=excluded.read_at" % _SLOT_COLS,
                  (account_id, region, used, quota_limit, overage, reset_day, read_at))
     if region != NO_REGION:
