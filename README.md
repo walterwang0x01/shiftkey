@@ -643,8 +643,10 @@ for f in ui/dist/*.mjs; do node --check "$f"; done
 cd poolsvc/web
 npm ci --ignore-scripts
 npm test           # 纯函数的单元测试（node 自带的测试器，不加依赖）
-npm run build      # 改了源码后重新打包，然后把 dist 一起提交
+npm run build      # 改了源码后重新打包（本机能用，但见下面一段）
 ```
+
+**提交的 dist 以 CI 的打包结果为准**：同一份源码在不同系统上打出来的文件，压缩后的变量名不一样（功能一样，文件名里的哈希不一样），所以 CI 的 `pool-web` 任务在 ubuntu 上重新打包，和提交的 dist 不一致就失败，并把它打出来的 dist 作为 `ci-dist` 附件留下。改了源码后，把那个附件解压到 `poolsvc/web/dist/` 再提交。
 
 CI（`.github/workflows/pool-tests.yml`）在 ubuntu 上跑 `tests/test_poolsvc_*.py`，也会重新打包并检查提交的 dist 和源码一致。号池的 Python 测试在 Windows 上跑不了（文件没有 0600 权限位），以 CI 为准。
 
