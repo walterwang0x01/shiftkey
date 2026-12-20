@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import secrets
@@ -37,23 +38,48 @@ def register(app):
 
 # ---------- 静态文件 ----------
 
-def _read(rel: str) -> bytes:
+def _path(rel: str) -> str:
     root = os.path.realpath(DIST_DIR)
     full = os.path.realpath(os.path.join(root, rel))
     if os.path.commonpath([root, full]) != root or not os.path.isfile(full):
         raise ApiError(404, "not_found", "没有这个文件")
-    with open(full, "rb") as f:
+    return full
+
+
+def _read(rel: str) -> bytes:
+    with open(_path(rel), "rb") as f:
         return f.read()
 
 
-def _static(rel: str):
+_GZIP_CACHE: dict = {}      # (路径, 修改时间, 大小) -> 压缩后的字节；文件换了键就变，旧的不会再被用到
+_GZIP_MIN = 1024
+
+
+def _gzipped(full: str, raw: bytes) -> bytes:
+    st = os.stat(full)
+    key = (full, st.st_mtime_ns, st.st_size)
+    if key not in _GZIP_CACHE:
+        if len(_GZIP_CACHE) > 64:       # shortcut: 文件只有十几个，满了就清空重来；真要缓存更多时换 LRU
+            _GZIP_CACHE.clear()
+        _GZIP_CACHE[key] = gzip.compress(raw, 6, mtime=0)
+    return _GZIP_CACHE[key]
+
+
+def _static(req, rel: str):
     ext = os.path.splitext(rel)[1].lower()
     if ext not in _TYPES:
         raise ApiError(404, "not_found", "没有这个文件")
+    full = _path(rel)
+    with open(full, "rb") as f:
+        body = f.read()
     headers = dict(_STATIC_HEADERS)
-    # assets/ 下的文件名带内容哈希，内容变了名字就变，可以长缓存；其余（login.css）每次问一下
-    headers["Cache-Control"] = "public, max-age=31536000, immutable" if rel.startswith("assets/") else "no-cache"
-    return bytes_response(_read(rel), _TYPES[ext], headers=headers)
+    # 打包出来的 js 有 1 MB 多；服务端没有反向代理时由这里压缩（只压一次，之后读缓存）
+    if len(body) >= _GZIP_MIN and "gzip" in (req.header("Accept-Encoding") or "").lower():
+        body = _gzipped(full, body)
+        headers["Content-Encoding"] = "gzip"
+    headers["Vary"] = "Accept-Encoding"
+    # Cache-Control: no-store 由 http_app 统一加在每个响应上，这里不再加；想让带哈希的 assets/ 长缓存要改 http_app
+    return bytes_response(body, _TYPES[ext], headers=headers)
 
 
 def index(req):
@@ -63,12 +89,11 @@ def index(req):
     html = _read("index.html").decode("utf-8").replace(NONCE_MARK, nonce)
     headers = dict(_STATIC_HEADERS)
     headers["Content-Security-Policy"] = "%s; style-src 'self' 'nonce-%s'" % (_BASE_CSP, nonce)
-    headers["Cache-Control"] = "no-store"
     return bytes_response(html.encode("utf-8"), _TYPES[".html"], headers=headers)
 
 
 def static(req):
-    return _static(req.params["rest"])
+    return _static(req, req.params["rest"])
 
 
 # ---------- 数据接口 ----------

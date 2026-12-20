@@ -1,4 +1,4 @@
-"""管理网页 A：静态文件、会话、总览数据。数字和库里一致，查看者能读，普通成员 403，响应里没有令牌。"""
+"""管理网页 A：静态文件（CSP nonce、打包产物、路径穿越）、会话、总览数据。数字和库里一致，查看者能读，普通成员 403，响应里没有令牌。"""
 import http.client
 import json
 import os
@@ -10,6 +10,7 @@ import unittest
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
+import _poolsvc_web_src as W_SRC
 from poolsvc import auth, config, db, http_app, routes_web_a
 
 DEV_TOKEN = "dev-token-SECRET-"
@@ -167,69 +168,100 @@ class SessionTest(WebBase):
 
 
 class StaticTest(WebBase):
-    def test_index_lists_pages_and_sets_security_headers(self):
+    def csp_of(self, r):
+        return r.getheader("Content-Security-Policy")
+
+    def test_index_sets_security_headers_and_a_fresh_nonce(self):
         st, raw, r = self.call("GET", "/")
         self.assertEqual(st, 200)
         self.assertTrue(r.getheader("Content-Type").startswith("text/html"))
-        self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
         self.assertEqual(r.getheader("X-Frame-Options"), "DENY")
+        self.assertEqual(r.getheader("Referrer-Policy"), "no-referrer")
+        self.assertEqual(r.getheader("Cache-Control"), "no-store")
         html = raw.decode()
-        self.assertNotIn("__PAGES__", html)
-        data = html.split('id="pages-data">')[1].split("</script>")[0]
-        self.assertEqual(json.loads(data)[:2], ["overview", "accounts"])
+        self.assertNotIn(routes_web_a.NONCE_MARK, html)
+        csp = self.csp_of(r)
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        nonce = re.search(r"style-src 'self' 'nonce-([A-Za-z0-9_-]{16,})'", csp).group(1)
+        # 页面里 meta 的值就是 CSP 里的那个 nonce：antd 插样式时带它
+        self.assertIn('<meta name="csp-nonce" content="%s"' % nonce, html)
+        # 每次请求一个新的
+        nonce2 = re.search(r"'nonce-([A-Za-z0-9_-]+)'", self.csp_of(self.call("GET", "/")[2])).group(1)
+        self.assertNotEqual(nonce, nonce2)
 
-    def test_csp_blocks_inline_style_so_page_uses_external_css(self):
+    def test_csp_has_no_unsafe_inline_and_page_has_no_inline_style_or_script(self):
         st, raw, r = self.call("GET", "/")
-        csp = r.getheader("Content-Security-Policy")
+        csp = self.csp_of(r)
         self.assertNotIn("unsafe-inline", csp)
+        self.assertNotIn("unsafe-eval", csp)
         html = raw.decode()
         self.assertNotIn("<style", html)
         self.assertNotIn(" style=", html)
-        self.assertIn('href="/web/app.css"', html)
-        st, css, r = self.call("GET", "/web/app.css")
+        self.assertEqual(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html), [], "页面里不能有内联脚本")
+        # script-src 没单独写，落在 default-src 'self'：只认同源脚本
+        self.assertNotIn("script-src", csp)
+
+    def fetch(self, path, accept_encoding=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", path, headers={"Accept-Encoding": accept_encoding} if accept_encoding else {})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, raw, r
+
+    def test_index_assets_are_served_with_types(self):
+        html = self.call("GET", "/")[1].decode()
+        assets = re.findall(r'(?:src|href)="/web/(assets/[^"]+)"', html)
+        self.assertTrue(assets, "index.html 里没有引用 /web/assets/ 下的文件")
+        kinds = {".js": "text/javascript", ".css": "text/css"}
+        for rel in assets:
+            st, body, r = self.call("GET", "/web/" + rel)
+            self.assertEqual(st, 200, rel)
+            self.assertTrue(r.getheader("Content-Type").startswith(kinds[os.path.splitext(rel)[1]]), rel)
+            self.assertIn("default-src 'self'", self.csp_of(r))
+            self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+            with open(os.path.join(W_SRC.DIST, *rel.split("/")), "rb") as f:
+                self.assertEqual(body, f.read(), rel)           # 没带 Accept-Encoding：原样
+
+    def test_big_files_are_gzipped_only_when_the_client_accepts_it(self):
+        import gzip
+        rel = max((r for r in W_SRC.dist_assets() if r.endswith(".js")),
+                  key=lambda r: os.path.getsize(os.path.join(W_SRC.DIST, *r.split("/"))))
+        with open(os.path.join(W_SRC.DIST, *rel.split("/")), "rb") as f:
+            raw = f.read()
+        st, body, r = self.fetch("/web/" + rel, "gzip, deflate, br")
         self.assertEqual(st, 200)
-        self.assertTrue(r.getheader("Content-Type").startswith("text/css"))
-        self.assertIn(b"header nav", css)
-        for name in os.listdir(os.path.join(routes_web_a.WEB_DIR, "pages")):
-            with open(os.path.join(routes_web_a.WEB_DIR, "pages", name), encoding="utf-8") as f:
-                self.assertNotIn("style=", f.read(), name)       # 页面脚本里也不写内联样式属性
+        self.assertEqual(r.getheader("Content-Encoding"), "gzip")
+        self.assertEqual(r.getheader("Vary"), "Accept-Encoding")
+        self.assertLess(len(body), len(raw) // 2)
+        self.assertEqual(gzip.decompress(body), raw)
+        st, body, r = self.fetch("/web/" + rel)
+        self.assertIsNone(r.getheader("Content-Encoding"))
+        self.assertEqual(body, raw)
 
-    def test_menu_follows_pages_directory(self):
-        web = os.path.join(self.tmp, "web")
-        shutil.copytree(routes_web_a.WEB_DIR, web)
-        with open(os.path.join(web, "pages", "zzz.js"), "w") as f:
-            f.write("export const title='z';")
-        old = routes_web_a.WEB_DIR
-        routes_web_a.WEB_DIR = web
-        try:
-            names = routes_web_a.page_names()
-            html = self.call("GET", "/")[1].decode()
-        finally:
-            routes_web_a.WEB_DIR = old
-        self.assertEqual(names[:2], ["overview", "accounts"])
-        self.assertEqual(names[-1], "zzz")
-        self.assertIn('"zzz"', html)
-
-    def test_static_files_served_with_types(self):
-        for path, kind in (("/web/app.js", "text/javascript"), ("/web/pages/overview.js", "text/javascript"),
-                           ("/web/pages/accounts.js", "text/javascript")):
-            st, _, r = self.call("GET", path)
-            self.assertEqual(st, 200, path)
-            self.assertTrue(r.getheader("Content-Type").startswith(kind))
+    def test_every_file_index_needs_is_in_the_committed_dist(self):
+        """index.html 引用的文件都在 dist/ 里，且 dist/ 里没有源码路径：忘了重新打包或忘了提交时这里先红。"""
+        files = W_SRC.dist_assets()
+        self.assertTrue(files)
+        for rel in files:
+            self.assertTrue(os.path.isfile(os.path.join(W_SRC.DIST, *rel.split("/"))), rel)
+        self.assertFalse(os.path.exists(os.path.join(W_SRC.DIST, "src")))
 
     def test_no_traversal_and_no_other_types(self):
-        for path in ("/web/../db.py", "/web/%2e%2e/db.py", "/web/..%2fdb.py", "/web/pages", "/web/nothing.js",
-                     "/web/pages/%2e%2e/%2e%2e/config.py"):
+        for path in ("/web/../db.py", "/web/%2e%2e/db.py", "/web/..%2fdb.py", "/web/assets", "/web/nothing.js",
+                     "/web/assets/%2e%2e/%2e%2e/config.py", "/web/assets/%2e%2e/%2e%2e/%2e%2e/poolsvc/config.py",
+                     "/web/package.json", "/web/vite.config.js", "/web/src/main.jsx", "/web/node_modules"):
             self.assertEqual(self.call("GET", path)[0], 404, path)
 
-    def test_no_traversal_to_allowed_type_outside_web_dir(self):
-        web = os.path.join(self.tmp, "web")
+    def test_no_traversal_to_allowed_type_outside_dist_dir(self):
+        web = os.path.join(self.tmp, "dist")
         os.makedirs(web)
         for path, text in ((os.path.join(web, "index.html"), "<p>ok</p>"), (os.path.join(self.tmp, "outside.js"), "secret")):
             with open(path, "w") as f:
                 f.write(text)
-        old = routes_web_a.WEB_DIR
-        routes_web_a.WEB_DIR = web
+        old = routes_web_a.DIST_DIR
+        routes_web_a.DIST_DIR = web
         try:
             self.assertEqual(self.call("GET", "/")[0], 200)
             for path in ("/web/%2e%2e/outside.js", "/web/../outside.js", "/web/..%2foutside.js"):
@@ -237,38 +269,65 @@ class StaticTest(WebBase):
                 self.assertEqual(st, 404, path)
                 self.assertNotIn(b"secret", raw)
         finally:
-            routes_web_a.WEB_DIR = old
+            routes_web_a.DIST_DIR = old
 
     def test_static_needs_no_login(self):
-        self.assertEqual(self.call("GET", "/web/app.js")[0], 200)
+        self.assertEqual(self.call("GET", "/web/login.css")[0], 200)
+        self.assertEqual(self.call("GET", "/")[0], 200)
 
-    def test_page_source_has_no_token_field_names(self):
-        banned = ("device_token", "access_token", "refresh_token", "token_cipher", "credential", "data_b64",
-                  "pool_session", "Authorization", "localStorage", "sessionStorage", "document.cookie")
-        root = routes_web_a.WEB_DIR
-        files = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs]
-        self.assertGreaterEqual(len(files), 4)
-        for path in files:
-            text = read_text(path)
-            for word in banned:
-                self.assertNotIn(word, text, "%s 含 %s" % (path, word))
 
-    def test_pages_use_text_nodes_not_innerhtml(self):
-        for path in [os.path.join(d, f) for d, _, fs in os.walk(routes_web_a.WEB_DIR) for f in fs]:
-            text = read_text(path)
-            for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-                self.assertNotIn(bad, text, "%s 含 %s" % (path, bad))
+class SourceScanTest(unittest.TestCase):
+    """只扫自己写的前端源码（W_SRC.own_source_files），不扫 dist 和第三方包。"""
 
-    def test_interactive_elements_have_testid(self):
-        for name in ("app.js", "pages/accounts.js", "pages/overview.js"):
-            text = read_text(os.path.join(routes_web_a.WEB_DIR, name))
-            found = 0
-            for m in re.finditer(r"h\('(button|a)'", text):
-                found += 1
-                self.assertIn("data-testid", text[m.start():m.start() + 120], "%s 位置 %d" % (name, m.start()))
-            self.assertGreater(found, 0, name) if name != "pages/overview.js" else None
-        self.assertIn('data-testid="shell-logout-button"',
-                      read_text(os.path.join(routes_web_a.WEB_DIR, "index.html")))
+    def test_there_is_source_to_scan(self):
+        files = W_SRC.own_source_files()
+        self.assertGreaterEqual(len(files), 15)
+        names = {os.path.basename(f) for f in files}
+        for need in ("main.jsx", "App.jsx", "api.js", "index.html", "vite.config.js", "login.css"):
+            self.assertIn(need, names)
+        self.assertFalse([f for f in files if os.sep + "node_modules" + os.sep in f or os.sep + "dist" + os.sep in f])
+
+    def test_no_raw_html_insertion_or_dynamic_code(self):
+        for path in W_SRC.own_source_files():
+            self.assertEqual(W_SRC.hits(read_text(path), W_SRC.RAW_HTML), [], path)
+
+    def test_nothing_is_kept_in_browser_storage(self):
+        for path in W_SRC.own_source_files():
+            self.assertEqual(W_SRC.hits(read_text(path), W_SRC.BROWSER_STORAGE), [], path)
+
+    def test_source_has_no_token_field_names(self):
+        for path in W_SRC.own_source_files():
+            self.assertEqual(W_SRC.hits(read_text(path), W_SRC.TOKEN_FIELDS, ignore_case=True), [], path)
+
+    def test_source_writes_no_inline_style_markup(self):
+        """页面源码不拼 style 属性或 <style> 标签的 HTML 字符串（React 的 style={{}} 走 CSSOM，CSP 放行）。"""
+        for path in W_SRC.own_source_files():
+            if path.endswith((".jsx", ".js")) and not path.endswith("vite.config.js"):
+                text = read_text(path)
+                self.assertNotIn("<style", text, path)
+                self.assertIsNone(re.search(r"""setAttribute\(\s*['"]style['"]""", text), path)
+
+    def test_every_route_has_a_page_file_and_testids(self):
+        app = W_SRC.src("App.jsx")
+        pages = re.findall(r"import\('\./pages/(\w+)\.jsx'\)", app)
+        self.assertEqual(pages[0], "Overview")
+        self.assertEqual(sorted(pages), ["Accounts", "Audit", "DeviceSettings", "Overview", "Password", "People", "Reports",
+                                         "Sensitive", "Servers"])
+        for name in pages:
+            self.assertIn("data-testid", W_SRC.page(name), name)
+        # 菜单项和退出按钮有测试用的 id
+        self.assertIn("'data-testid': 'menu-' + r.key", app)
+        self.assertIn('data-testid="shell-alerts"', app)
+
+    def test_shell_redirects_to_login_and_handles_forced_password_change(self):
+        self.assertIn("location.href = '/login'", W_SRC.src("api.js"))
+        app = W_SRC.src("App.jsx")
+        self.assertIn("must_change_password", app)
+        self.assertIn("X-CSRF-Token", W_SRC.src("api.js"))
+
+    def test_antd_gets_the_page_nonce(self):
+        self.assertIn("csp={{ nonce }}", W_SRC.src("App.jsx"))
+        self.assertIn('meta[name="csp-nonce"]', W_SRC.src("main.jsx"))
 
 
 if __name__ == "__main__":

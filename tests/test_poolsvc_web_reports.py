@@ -7,10 +7,10 @@ import unittest
 from datetime import datetime, timezone
 
 import _support  # noqa: F401  整进程防护
+import _poolsvc_web_src as W_SRC
 import test_poolsvc_web_people as P
 from poolsvc import audit, http_app
 
-PAGES = P.PAGES
 
 
 def epoch(y, m, d, hh=12):
@@ -113,25 +113,25 @@ class ReportsDataTest(P.WebCase):
 
 class ReportsPageFileTest(unittest.TestCase):
     def setUp(self):
-        with open(os.path.join(PAGES, "reports.js"), encoding="utf-8") as f:
-            self.src = f.read()
+        self.src = W_SRC.page("Reports")
 
     def test_contract_and_testids(self):
-        self.assertIn("export const title", self.src)
-        self.assertIn("export async function render(root, ctx)", self.src)
-        self.assertIn("'data-testid': 'reports-' + id", self.src)
-        for tid in ("reports-month-input", "reports-total", "'per-person'", "'per-account'", "'recon'", "'review'"):
+        self.assertIn("import('./pages/Reports.jsx')", W_SRC.src("App.jsx"))
+        for tid in ("reports-month-input", "reports-total", "reports-per-person", "reports-per-account", "reports-recon", "reports-review"):
             self.assertIn(tid, self.src)
+        self.assertIn("'/api/v1/web/reports?month='", self.src)
+
+    def test_chart_library_is_only_loaded_by_this_page(self):
+        self.assertIn("React.lazy(() => import('../Chart.jsx'))", self.src)
+        importers = [os.path.basename(p) for p in W_SRC.own_source_files() if p.endswith((".jsx", ".js")) and "from 'echarts" in W_SRC.read(p)]
+        self.assertEqual(importers, ["Chart.jsx"])
 
     def test_no_token_no_raw_html(self):
-        low = self.src.lower()
-        for bad in ("token", "authorization", "innerhtml", "document.write", "eval("):
-            self.assertNotIn(bad, low)
+        self.assertEqual(W_SRC.hits(self.src, W_SRC.RAW_HTML), [])
+        self.assertEqual(W_SRC.hits(self.src, W_SRC.TOKEN_FIELDS, ignore_case=True), [])
 
-    @unittest.skipUnless(shutil.which("node"), "没有 node")
-    def test_syntax(self):
-        r = subprocess.run(["node", "--check", os.path.join(PAGES, "reports.js")], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def test_daily_curve_and_csv_are_disabled_not_faked(self):
+        self.assertGreaterEqual(self.src.count("<Pending"), 2)
 
 
 if __name__ == "__main__":

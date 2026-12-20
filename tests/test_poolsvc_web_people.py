@@ -8,9 +8,9 @@ import unittest
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
+import _poolsvc_web_src as W_SRC
 from poolsvc import auth, config, db, http_app, routes_web_b
 
-PAGES = os.path.join(S.ROOT, "poolsvc", "web", "pages")
 DEV_TOKEN = "dev-token-PLAINTEXT-abcdef123456"
 
 
@@ -129,29 +129,27 @@ class PeopleDataTest(WebCase):
 
 class PeoplePageFileTest(unittest.TestCase):
     def setUp(self):
-        with open(os.path.join(PAGES, "people.js"), encoding="utf-8") as f:
-            self.src = f.read()
+        self.src = W_SRC.page("People")
 
     def test_page_contract_and_testids(self):
-        self.assertIn("export const title", self.src)
-        self.assertIn("export async function render(root, ctx)", self.src)
-        self.assertIn("'data-testid': 'people-revoke-'", self.src)
-        self.assertIn("people-more-button", self.src)
+        self.assertIn("import('./pages/People.jsx')", W_SRC.src("App.jsx"))
+        self.assertIn("'/api/v1/web/people'", self.src)
+        self.assertIn("'people-row-' + d.device_id", self.src)
+        self.assertIn("'people-menu-' + d.device_id", self.src)
 
-    def test_revoke_button_only_for_admin_and_calls_revoke_api(self):
-        self.assertIn("ctx.isAdmin && !dev.revoked", self.src)
+    def test_revoke_only_for_admin_and_calls_revoke_api(self):
+        self.assertIn("...(isAdmin ? [{ title: '', key: 'op'", self.src)
         self.assertIn("/api/v1/admin/devices/", self.src)
         self.assertIn("method: 'POST'", self.src)
+        self.assertIn("!d.revoked", self.src)
 
     def test_page_has_no_token_and_no_raw_html_insertion(self):
-        low = self.src.lower()
-        for bad in ("token", "authorization", "innerhtml", "document.write", "eval("):
-            self.assertNotIn(bad, low)
+        self.assertEqual(W_SRC.hits(self.src, W_SRC.RAW_HTML), [])
+        self.assertEqual(W_SRC.hits(self.src, W_SRC.TOKEN_FIELDS, ignore_case=True), [])
 
-    @unittest.skipUnless(shutil.which("node"), "没有 node")
-    def test_syntax(self):
-        r = subprocess.run(["node", "--check", os.path.join(PAGES, "people.js")], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def test_features_without_a_backend_are_disabled_not_faked(self):
+        self.assertGreaterEqual(self.src.count("<Pending"), 2)
+        self.assertIn("disabled: true", self.src)       # 菜单里的「强制收回」是灰的
 
 
 if __name__ == "__main__":

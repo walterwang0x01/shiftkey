@@ -634,3 +634,18 @@ Linux 上用只装了 `cryptography` 的 venv，同一条命令跑测试，不�
 ```
 for f in ui/dist/*.mjs; do node --check "$f"; done
 ```
+
+### 号池管理页（`poolsvc/web`）
+
+管理页是 React + Ant Design 5 + Vite。源码在 `poolsvc/web/src/`，打包产物在 `poolsvc/web/dist/`，**dist 要提交**：部署用 `git archive`，服务器上没有 node。依赖版本固定，锁文件 `package-lock.json` 也提交。
+
+```
+cd poolsvc/web
+npm ci --ignore-scripts
+npm test           # 纯函数的单元测试（node 自带的测试器，不加依赖）
+npm run build      # 改了源码后重新打包，然后把 dist 一起提交
+```
+
+CI（`.github/workflows/pool-tests.yml`）在 ubuntu 上跑 `tests/test_poolsvc_*.py`，也会重新打包并检查提交的 dist 和源码一致。号池的 Python 测试在 Windows 上跑不了（文件没有 0600 权限位），以 CI 为准。
+
+页面的安全约定：脚本里不用 `innerHTML`、`eval`，不写 `localStorage`、`document.cookie`；`index.html` 由服务端每次请求换一个 nonce，写进 CSP 的 `style-src 'self' 'nonce-…'`（不放 `unsafe-inline`），Ant Design 用同一个 nonce 插样式。后端还没有接口的功能（每日曲线、强制收回单台设备、导出 CSV、批量操作）在页面里是灰色按钮并标「待后端」。

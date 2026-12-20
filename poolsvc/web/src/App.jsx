@@ -126,7 +126,7 @@ function Shell({ dark, setDark, lang, setLang, session }) {
 }
 
 export default function App({ nonce }) {
-  // 偏好只放在内存里：页面脚本不写 localStorage 和 cookie（安全约定）。起始值跟随系统。
+  // 偏好只放在内存里：页面脚本不往浏览器存储和 cookie 里写东西（安全约定）。起始值跟随系统。
   const [dark, setDark] = useState(() => window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [lang, setLang] = useState(() => ((navigator.language || 'zh').toLowerCase().startsWith('zh') ? 'zh' : 'en'));
   const [session, setSession] = useState(null);

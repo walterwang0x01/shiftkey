@@ -1,5 +1,8 @@
 name: pool-tests
 
+# 号池服务（poolsvc）的测试。ui-tests.yml 只管 ui-tests/，windows-test.yml 只管 test_os_windows*，
+# 这两个都不跑 tests/test_poolsvc_*.py，也不构建 poolsvc/web。
+# Windows 上号池的 Python 测试跑不了（文件没有 0600 权限位，密钥文件检查过不去），以这里 ubuntu 上的结果为准。
 on:
   workflow_dispatch:
   pull_request:
@@ -16,6 +19,30 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install cryptography
-        run: python -m pip install --only-binary=:all: cryptography==48.0.1
+        run: "python -m pip install --only-binary=:all: cryptography==48.0.1"
       - name: Run the pool service tests
         run: python -m unittest discover -s tests -p "test_poolsvc_*.py"
+
+  pool-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: poolsvc/web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.14.0'
+      - name: Install pinned dependencies
+        run: npm ci --ignore-scripts
+      - name: Run the web unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: The committed dist must match the source
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            git status --short -- dist
+            echo "poolsvc/web/dist is out of date: run npm run build in poolsvc/web and commit dist"
+            exit 1
+          fi

@@ -110,17 +110,15 @@ class RevokeTest(AdminCase):
 
     def test_web_revoke_button_calls_this_interface(self):
         """T14 人员页的「吊销」按钮请求的方法和路径，必须就是本文件注册的吊销接口。"""
-        import os
         import re
-        with open(os.path.join(S.ROOT, "poolsvc", "web", "pages", "people.js"), encoding="utf-8") as f:
-            src = f.read()
-        m = re.search(r"act\('(/api/v1/admin/devices/)' \+ encodeURIComponent\(dev\.device_id\) \+ '(/revoke)'", src)
-        self.assertRegex(src, r"function act\(path, done\) \{\s+try \{\s+const d = await ctx\.api\(path, "
+        import _poolsvc_web_src as W
+        src = W.page("People")
+        m = re.search(r"revoke\('(/api/v1/admin/devices/)' \+ encodeURIComponent\(revokeDev\.device_id\) \+ '(/revoke)'", src)
+        self.assertIsNotNone(m, "People.jsx 里找不到吊销请求")
+        self.assertRegex(src, r"const revoke = async \(path, okText, close\) => \{\s+try \{\s+const d = await api\(path, "
                               r"\{ method: 'POST' \}\)")
-        m = m and (m.group(1), m.group(2), "POST")
-        self.assertIsNotNone(m, "people.js 里找不到吊销请求")
         self.borrow("u1-d1")
-        st, js, _ = self.call("adm1-d1", m[2], m[0] + "u1-d1" + m[1])
+        st, js, _ = self.call("adm1-d1", "POST", m.group(1) + "u1-d1" + m.group(2))
         self.assertEqual((st, js["device_id"], js["revoked_leases"]), (200, "u1-d1", 1))
 
     def test_revoke_is_idempotent_and_audited_once(self):

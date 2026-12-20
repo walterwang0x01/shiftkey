@@ -5,10 +5,10 @@ import subprocess
 import unittest
 
 import _support  # noqa: F401  整进程防护
+import _poolsvc_web_src as W_SRC
 import test_poolsvc_web_people as P
 from poolsvc import audit, http_app
 
-PAGES = P.PAGES
 
 
 class AuditDataTest(P.WebCase):
@@ -106,28 +106,22 @@ class AuditDataTest(P.WebCase):
 
 class AuditPageFileTest(unittest.TestCase):
     def setUp(self):
-        with open(os.path.join(PAGES, "audit.js"), encoding="utf-8") as f:
-            self.src = f.read()
+        self.src = W_SRC.page("Audit")
 
     def test_contract_and_testids(self):
-        self.assertIn("export const title", self.src)
-        self.assertIn("export async function render(root, ctx)", self.src)
-        for tid in ("'data-testid': 'audit-filter-' + id", "field('actor'", "field('action'", "field('from'",
-                    "field('to'", "audit-search-button", "audit-more-button"):
+        self.assertIn("import('./pages/Audit.jsx')", W_SRC.src("App.jsx"))
+        for tid in ("audit-filter-actor", "audit-filter-action", "audit-range", "audit-more-button", "audit-table"):
             self.assertIn(tid, self.src)
 
     def test_sends_all_filters(self):
-        self.assertIn("['actor', 'action', 'from', 'to']", self.src)
+        for param in ("p.set('actor'", "p.set('action'", "p.set('from'", "p.set('to'", "p.set('cursor'"):
+            self.assertIn(param, self.src)
+        self.assertIn("'/api/v1/web/audit?'", self.src)
 
     def test_no_token_no_raw_html(self):
-        low = self.src.lower()
-        for bad in ("token", "authorization", "innerhtml", "document.write", "eval("):
-            self.assertNotIn(bad, low)
-
-    @unittest.skipUnless(shutil.which("node"), "没有 node")
-    def test_syntax(self):
-        r = subprocess.run(["node", "--check", os.path.join(PAGES, "audit.js")], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(W_SRC.hits(self.src, W_SRC.RAW_HTML), [])
+        self.assertEqual(W_SRC.hits(self.src, W_SRC.TOKEN_FIELDS, ignore_case=True), [])
+        self.assertNotIn("token", self.src.lower())
 
 
 if __name__ == "__main__":

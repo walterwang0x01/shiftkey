@@ -5,6 +5,7 @@ import unittest
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
+import _poolsvc_web_src as W_SRC
 import test_poolsvc_web_overview as W
 from poolsvc import auth, db, routes_web_a
 
@@ -195,19 +196,32 @@ class AccountsPermissionTest(W.WebBase):
 
 class AccountsPageSourceTest(unittest.TestCase):
     def setUp(self):
-        with open(os.path.join(routes_web_a.WEB_DIR, "pages", "accounts.js"), encoding="utf-8") as f:
-            self.src = f.read()
+        self.src = W_SRC.page("Accounts")
 
     def test_write_buttons_only_for_admin(self):
-        self.assertIn("ctx.isAdmin ? h('td'", self.src)
-        self.assertIn("ctx.isAdmin ? h('p'", self.src)
-        self.assertIn("if (ctx.isAdmin) head.push", self.src)
+        self.assertIn("{isAdmin && <Button type=\"primary\" icon={<PlusOutlined />}", self.src)      # 入池按钮
+        self.assertIn("...(isAdmin ? [{ title: '', key: 'op'", self.src)                              # 每行的操作菜单
 
     def test_write_calls_only_hit_admin_account_paths(self):
-        self.assertIn("const base = '/api/v1/admin/accounts/'", self.src)
-        self.assertEqual(self.src.count("'/api/v1/"), 2)      # 读账号页数据 + base
+        self.assertIn("const BASE = '/api/v1/admin/accounts/'", self.src)
+        self.assertEqual(self.src.count("'/api/v1/"), 2)      # 读账号页数据 + BASE
         self.assertIn("method: 'PUT'", self.src)
         self.assertIn("'/remove', { method: 'POST' }", self.src)
+        self.assertIn("'/overage', { method: 'POST'", self.src)
+
+    def test_remove_needs_the_typed_alias(self):
+        self.assertIn("disabled: !removeFor || confirmText !== removeFor.alias", self.src)
+
+    def test_labels_rule_matches_the_server(self):
+        from poolsvc import routes_accounts
+        self.assertEqual(routes_accounts._LABEL_RE.pattern, "^[A-Za-z0-9_-]{1,32}$")
+        self.assertIn("const LABEL_RE = /^[A-Za-z0-9_-]{1,32}$/", W_SRC.src("lib/format.js"))
+
+    def test_features_without_a_backend_are_disabled_not_faked(self):
+        # 强制收回单台设备、导出 CSV、批量操作、每日曲线：按钮是灰的并标「待后端」，没有对应的接口调用
+        self.assertGreaterEqual(self.src.count("<Pending"), 4)
+        self.assertNotIn("/reclaim", self.src)
+        self.assertNotIn("/export", self.src)
 
 
 def http_ts(ts):

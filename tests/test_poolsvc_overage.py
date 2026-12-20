@@ -57,11 +57,12 @@ class OverageTest(A.AdminCase):
         self.assertEqual(self.audits("account_overage")[-1][0], jobs_recon.OVERAGE_ACTOR)
 
     def test_page_confirm_mentions_real_cost(self):
-        with open(A.S.ROOT + "/poolsvc/web/pages/accounts.js", encoding="utf-8") as f:
-            src = f.read()
+        import _poolsvc_web_src as W
+        src = W.page("Accounts")
         self.assertIn("/overage", src)
         self.assertIn("会产生真实费用", src)
         self.assertIn("不改 Kiro 侧的超额设置", src)
+        self.assertIn("danger: true", src)          # 确认按钮是红色的
 
 
 if __name__ == "__main__":

@@ -67,15 +67,17 @@ class RevokePersonTest(A.AdminCase):
         st, js, _ = self.call("adm1-d1", "POST", self.path("nobody"))
         self.assertEqual(st, 404)
 
-    def test_page_has_two_confirmed_buttons(self):
-        with open(A.S.ROOT + "/poolsvc/web/pages/people.js", encoding="utf-8") as f:
-            src = f.read()
+    def test_page_has_two_typed_confirmations(self):
+        import _poolsvc_web_src as W
+        src = W.page("People")
         self.assertIn("'/api/v1/admin/people/'", src)
         self.assertIn("吊销此人", src)
         self.assertIn("最晚 60 分钟后失效", src)
         self.assertNotIn("令牌仍在设备上", src)
-        self.assertGreaterEqual(src.count("confirm("), 4)
-        self.assertIn("p.person_id !== 'server-pool'", src)       # 服务器专用的人不显示「吊销此人」
+        # 两个吊销都要先输入名字，确认按钮才能点
+        self.assertIn("disabled: !revokeDev || typed !== revokeDev.name", src)
+        self.assertIn("disabled: !revokeP || typed !== revokeP.name", src)
+        self.assertIn("!== 'server-pool'", src)       # 服务器专用的人不显示「吊销此人」
 
 
 class RemoveWipesTokenTest(A.AdminCase):

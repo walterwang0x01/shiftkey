@@ -9,10 +9,10 @@ import unittest
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
+import _poolsvc_web_src as W_SRC
 from poolsvc import auth, config, db, http_app, main, routes_sensitive, sensitive
 from poolsvc.feishu_client import FeishuClient
 
-PAGE = os.path.join(S.ROOT, "poolsvc", "web", "pages", "settings.js")
 APP_SECRET = "feishu-app-secret-VERY-SECRET-123"
 HOOK = "https://open.feishu.cn/open-apis/bot/v2/hook/HOOK-SECRET-456"
 DEV_TOKEN = "dev-token-ADMIN-abc"
@@ -184,25 +184,20 @@ class StartupTest(SensitiveCase):
 
 class PageTest(unittest.TestCase):
     def setUp(self):
-        with open(PAGE, encoding="utf-8") as f:
-            self.src = f.read()
+        self.src = W_SRC.page("Sensitive")
 
     def test_page_contract(self):
-        self.assertIn("export const title = '敏感参数'", self.src)
-        self.assertIn("export async function render(root, ctx)", self.src)
-        self.assertIn("ctx.isAdmin", self.src)
+        self.assertIn("import('./pages/Sensitive.jsx')", W_SRC.src("App.jsx"))
+        self.assertIn("zh: '敏感参数'", W_SRC.src("App.jsx"))
+        self.assertIn("isAdmin", self.src)
         self.assertIn("/api/v1/admin/sensitive", self.src)
-        self.assertIn("type: it.secret ? 'password' : 'text'", self.src)
-        self.assertNotIn("innerHTML", self.src)
+        self.assertIn("const Inp = it.secret ? Input.Password : Input", self.src)      # 密钥类输入框是密码框
+        self.assertEqual(W_SRC.hits(self.src, W_SRC.RAW_HTML), [])
 
-    def test_menu_lists_page(self):
-        from poolsvc import routes_web_a
-        self.assertIn("settings", routes_web_a.page_names())
-
-    @unittest.skipUnless(shutil.which("node"), "没有 node")
-    def test_syntax(self):
-        r = subprocess.run(["node", "--check", PAGE], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def test_secret_values_are_never_prefilled(self):
+        # 输入框的值只来自本页输入的 vals，不从接口返回的 value 回填；密钥类接口本来就不返回原值
+        self.assertIn("value={vals[it.key] || ''}", self.src)
+        self.assertIn("it.secret ? (it.set ?", self.src)
 
 
 if __name__ == "__main__":

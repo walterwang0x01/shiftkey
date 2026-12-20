@@ -13,9 +13,9 @@ import urllib.parse
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
+import _poolsvc_web_src as W_SRC
 from poolsvc import auth, config, db, http_app, local_login as L, main, routes_login, routes_web_a
 
-PAGES = os.path.join(S.ROOT, "poolsvc", "web", "pages")
 
 
 class LoginCase(S.PoolCase):
@@ -99,6 +99,21 @@ class LoginTest(LoginCase):
         self.assertIn("btn blue big", both)
         self.assertIn("或用账号密码", both)
         self.assertNotIn("或用账号密码", text)             # 没配飞书只有表单
+
+    def test_login_page_uses_external_css_under_a_strict_csp(self):
+        resp = self.req("GET", "/login")
+        csp = resp.headers["Content-Security-Policy"]
+        self.assertIn("default-src 'self'", csp)
+        self.assertNotIn("unsafe-inline", csp)
+        text = resp.body.decode()
+        self.assertIn('href="/web/login.css"', text)
+        self.assertNotIn("<style", text)
+        self.assertNotIn(" style=", text)
+        css = self.req("GET", "/web/login.css")
+        self.assertEqual(css.status, 200)
+        self.assertTrue(css.content_type.startswith("text/css"))
+        self.assertIn(b".login-box", css.body)
+        self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
 
     def test_success_creates_session_and_asks_to_change(self):
         token = self.session_of(self.login())
@@ -246,22 +261,15 @@ class CommandTest(LoginCase):
 
 class PageTest(unittest.TestCase):
     def test_menu_and_page_contract(self):
-        self.assertIn("password", routes_web_a.page_names())
-        with open(os.path.join(PAGES, "password.js"), encoding="utf-8") as f:
-            src = f.read()
-        self.assertIn("export const title = '修改密码'", src)
+        app = W_SRC.src("App.jsx")
+        self.assertIn("import('./pages/Password.jsx')", app)
+        self.assertIn("zh: '修改密码'", app)
+        src = W_SRC.page("Password")
         self.assertIn("/api/v1/web/password", src)
-        self.assertNotIn("innerHTML", src)
-        with open(os.path.join(S.ROOT, "poolsvc", "web", "app.js"), encoding="utf-8") as f:
-            shell = f.read()
-        self.assertIn("location.href = '/login'", shell)
-        self.assertIn("must_change_password", shell)
-
-    @unittest.skipUnless(shutil.which("node"), "没有 node")
-    def test_syntax(self):
-        for name in ("password.js", "../app.js"):
-            r = subprocess.run(["node", "--check", os.path.join(PAGES, name)], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(W_SRC.hits(src, W_SRC.RAW_HTML), [])
+        self.assertIn("api('/api/v1/web/password', { method: 'PUT', body: { current_password: v.current, new_password: v.next } })", src)
+        self.assertIn("location.href = '/login'", W_SRC.src("api.js"))
+        self.assertIn("must_change_password", app)       # 还在用生成的初始密码：被带到这一页
 
 
 if __name__ == "__main__":
