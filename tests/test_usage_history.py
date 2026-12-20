@@ -46,7 +46,8 @@ class HistoryTests(_support.TempCase):
         self.assertFalse(self.record(NOW + 60, 30))
         self.assertEqual([p["used"] for p in self.points()], [10.0, 20.0])
         mode = stat.S_IMODE(os.stat(os.path.join(self.tmp, "history.json")).st_mode)
-        self.assertEqual(mode, 0o600)
+        if os.name != "nt":
+            self.assertEqual(mode, 0o600)
 
     def test_clock_going_back_keeps_the_later_point_and_sorts_by_time(self):
         self.assertTrue(self.record(NOW, 20))

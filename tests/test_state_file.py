@@ -124,7 +124,8 @@ class StateFileTests(unittest.TestCase):
         self.state.record_pool([])
 
         data = self.read_state()
-        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
         self.assertEqual(data["version"], 1)
         self.assertIsInstance(data["updated_at"], int)
         self.assertEqual(set(data["current"]),
@@ -244,6 +245,7 @@ class ScriptTests(unittest.TestCase):
         return subprocess.run(["/bin/sh", SCRIPT], env=env, capture_output=True,
                               text=True, timeout=30)
 
+    @unittest.skipIf(os.name == "nt", "SwiftBar shell script is run with /bin/sh")
     def test_the_script_parses(self):
         run = subprocess.run(["/bin/sh", "-n", SCRIPT], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -262,6 +264,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip().split("\n"), menu.split("\n"))
 
+    @unittest.skipIf(os.name == "nt", "SwiftBar shell script is run with /bin/sh")
     def test_without_a_state_file_it_says_sk_unknown(self):
         home = tempfile.mkdtemp(prefix="shiftkey-sw-")
         self.addCleanup(shutil.rmtree, home, True)

@@ -31,7 +31,8 @@ class NoteFileTests(TempCase):
         self.assertEqual(msg, i18n.t("notes.saved"))
         self.assertEqual(notes.read(self.store, "acct"), "公司的主力号")
         path = os.path.join(self.root, "acct", "note.txt")
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
         ok, msg = notes.write(self.store, "acct", "")
 

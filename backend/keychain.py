@@ -1,13 +1,15 @@
 """系统钥匙串读写 —— 一律按原始字节处理。
 
-`security find-generic-password -w` 把凭证原样写到 stdout，末尾带一个换行。
+macOS 上 `security find-generic-password -w` 把凭证原样写到 stdout，末尾带一个换行。
 凭证本身可能以空白字节结尾，所以这里**不对凭证字节做 strip**：读出来多少字节
 就存多少字节，写回时用同一份十六进制交给 `-X`。只有调用方解析十六进制文本
 文件时才允许 strip（那是文件格式，不是凭证）。
 
-写回必须带 `-a`：不带只会报用法错误，什么都不写。
+macOS 写回必须带 `-a`：不带只会报用法错误，什么都不写。Linux / Windows 从库里的
+auth_kv 行读，Windows 不需要写回旧钥匙串副本。
 
-起进程的部分搬到了系统模块（os_mac 等），这里只留名字和签名，调用方不用改。
+起进程的部分搬到了系统模块（os_mac / os_linux / os_windows），这里只留名字和签名，
+调用方不用改。
 """
 from __future__ import annotations
 

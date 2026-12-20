@@ -30,6 +30,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import account_store
 import i18n
 import notes
+import os_select
 
 MAGIC = b"SHIFTKEY1\n"
 FILES = ("token.hex", "devreg.hex", "auth_kv.tsv", "state.tsv", "whoami.json", "note.txt")
@@ -307,7 +308,8 @@ def _write_account(store, name, files):
             return False
     ok = True
     try:
-        os.chmod(target, 0o700)
+        OS = os_select.current()
+        OS.chmod_private(target, 0o700)
         for filename in FILES:
             if filename not in files:
                 continue
@@ -336,7 +338,7 @@ def _write_account(store, name, files):
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as f:
                     f.write(raw)
-                os.chmod(path, 0o600)
+                OS.chmod_private(path, 0o600)
             except OSError:
                 ok = False
                 break

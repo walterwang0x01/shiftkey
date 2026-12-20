@@ -84,6 +84,7 @@ class ServerWiringTests(unittest.TestCase):
 
 
 class FindKiroCliTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows has no executable permission bit")
     def test_the_home_candidate_needs_the_exec_bit(self):
         home = tempfile.mkdtemp(prefix="sk-os-home-")
         self.addCleanup(_rmtree, home)

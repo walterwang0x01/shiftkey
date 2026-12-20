@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import subprocess
 import sys
 import unittest
@@ -49,6 +50,8 @@ def _no_process(*a, **k):
 
 
 def setUpModule():
+    if os.name == "nt":
+        raise unittest.SkipTest("Linux system module tests run on POSIX hosts")
     subprocess.run = _no_process
     subprocess.Popen = _no_process
 
