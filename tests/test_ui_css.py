@@ -193,7 +193,7 @@ CLASS_NAMES = {
     "kf-fine", "kf-fine kf-hero-note", "kf-fine kf-pick", "kf-foot", "kf-head", "kf-hero-name",
     "kf-hint", "kf-ico", "kf-input", "kf-input kf-search", "kf-lg ", "kf-line",
     "kf-linecard kf-crew-line", "kf-link", "kf-mail", "kf-mask", "kf-menu", "kf-mi",
-    "kf-mi danger", "kf-mi-sep", "kf-mini-bar", "kf-modal", "kf-mono", "kf-name", "kf-name-button",
+    "kf-mi danger", "kf-callout", "kf-nologin", "kf-nologin-dash", "kf-iconbadge ", "kf-mi-sep", "kf-mini-bar", "kf-modal", "kf-mono", "kf-name", "kf-name-button",
     "kf-next-empty", "kf-next-sub", "kf-order-handle", "kf-order-list", "kf-order-name",
     "kf-order-row", "kf-order-skip", "kf-pick-label", "kf-pick-option", "kf-pick-text",
     "kf-pill", "kf-pill ", "kf-pill bad", "kf-pill good", "kf-pill warn", "kf-pills",
@@ -201,7 +201,7 @@ CLASS_NAMES = {
     "kf-reminder-body", "kf-reminder-note", "kf-reminders", "kf-rowend", "kf-rowstart",
     "kf-search-wrap", "kf-sec", "kf-sec-title", "kf-seg", "kf-select", "kf-skel", "kf-skel lg",
     "kf-spin", "kf-sub", "kf-table", "kf-table-heading", "kf-table-note", "kf-table-section",
-    "kf-tag", "kf-title", "kf-toast", "kf-toolbar", "kf-toolbar kf-more", "kf-update-cmds",
+    "kf-tag", "kf-title", "kf-toast ", "kf-toolbar", "kf-toolbar kf-more", "kf-update-cmds",
     "kf-url", "kf-wait", "kf-warn", "kf-warn kf-hero-note", "kf-who", "kf-who-name",
 }
 
@@ -264,7 +264,7 @@ class PageSizeTest(unittest.TestCase):
     def test_page_line_count(self):
         """page.mjs 现在的行数（加「按钮显示可自定义」后）。"""
         with open(PAGE, encoding="utf-8") as f:
-            self.assertEqual(len(f.read().splitlines()), 478)
+            self.assertEqual(len(f.read().splitlines()), 482)
 
 
 class ClassNameTest(unittest.TestCase):

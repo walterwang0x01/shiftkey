@@ -215,7 +215,7 @@ function attention(account, slots) {
 
 function AccountTable(props) {
   const { accounts, listed, slots, busy, onSwitch, menu, setMenu, onAction, filter, setFilter,
-    poolView, today, poolBusy, onRefresh, error, onRetry, hidden = [] } = props;
+    poolView, today, poolBusy, onRefresh, error, onRetry, onLogin, onSave, onImport, hidden = [] } = props;
   const [query, setQuery] = useState("");
   const [showHidden, setShowHidden] = useState(false);
   const [expanded, setExpanded] = useState(null);
@@ -245,8 +245,12 @@ function AccountTable(props) {
               h("b", null, t("ui2.err_title")), t("ui2.err_text"),
               h(Btn, { onClick: onRetry, i: "refresh", "data-testid": "list-retry" }, t("ui2.retry")))
           : h("div", { className: "kf-empty" },
-              h("span", { className: "kf-empty-ring" }, h(Ico, { n: "stack", s: 22 })),
-              h("b", null, t("ui2.empty_title")), t("t142")))
+              h("span", { className: "kf-empty-ring" }, h(Ico, { n: "user", s: 22 })),
+              h("b", null, t("ui2.empty_title")), t("ui2.empty_text"),
+              h("div", { className: "kf-actions" },
+                h(Btn, { solid: true, i: "plus", onClick: onLogin, "data-testid": "empty-login" }, t("xl08")),
+                h(Btn, { onClick: onSave, "data-testid": "empty-save" }, t("p039")),
+                h(Btn, { quiet: true, i: "upload", onClick: onImport, "data-testid": "empty-import" }, t("p041")))))
       : !visible.length
         ? h("div", { className: "kf-empty" }, t("t143"))
         : visible.map((account) => h(AccountRow, {

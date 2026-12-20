@@ -1,6 +1,6 @@
 // 手动切换碰上 Kiro Crew 在忙：先把在跑的东西列出来，问一句「仍要切换」。
 // 标题只在这里显示，关掉就丢；请求由 page.mjs 带上 force: true 再发一次。
-import { h, Btn, Modal } from "./core.mjs";
+import { h, Btn, Ico, Modal, modalTitle } from "./core.mjs";
 import { t } from "./i18n.mjs";
 
 function titlesOf(reply) {
@@ -28,9 +28,9 @@ function titleFor(kind) {
 function CrewConfirm(props) {
   const reply = props.reply || {};
   return h(Modal, { onClose: props.onCancel },
-    h("h3", null, titleFor(reply.kind || "")),
+    modalTitle("alert", "warn", titleFor(reply.kind || "")),
     h("p", null, bodyFor(reply)),
-    h("div", { className: "kf-warn" }, t("core145")),
+    h("div", { className: "kf-callout" }, h(Ico, { n: "info", s: 14 }), t("core145")),
     h("div", { className: "kf-rowend" },
       h(Btn, { solid: true, onClick: props.onForce, "data-testid": "crew-confirm-force" },
         t("crew.force")),

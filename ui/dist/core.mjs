@@ -232,9 +232,15 @@ button.kf-grid-cell:hover:not([disabled]) .kf-cell-switch{background:var(--bg-ho
 .kf-mask{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:14px;background:rgba(0,0,0,.34)}
 .kf-modal{width:min(470px,100%);max-height:100%;overflow:auto;padding:22px 22px 18px;border-radius:16px;background:var(--card);box-shadow:var(--shadow-lg)}
 .kf-modal,.kf-toast{font:13px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.01em;color:var(--text)}
-.kf-modal h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:16px;font-weight:600;letter-spacing:-.01em}
+.kf-modal h3{display:flex;align-items:center;gap:12px;margin:0 0 10px;font-size:16px;font-weight:600;letter-spacing:-.01em}
 .kf-modal p{margin:0 0 14px;font-size:12px;line-height:1.75;color:var(--muted)}
 .kf-modal .kf-warn{margin:14px 0 0}
+.kf-iconbadge{width:34px;height:34px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--bg-hover);color:var(--muted)}
+.kf-iconbadge.warn{background:var(--warn-subtle);color:var(--warn)}
+.kf-iconbadge.bad{background:var(--danger-subtle);color:var(--danger)}
+.kf-iconbadge.accent{background:var(--accent-subtle);color:var(--accent)}
+.kf-callout{display:flex;align-items:flex-start;gap:8px;margin-top:14px;padding:10px 12px;border-radius:10px;background:var(--bg-hover);font-size:12px;line-height:1.7;color:var(--muted)}
+.kf-callout .kf-ico{margin-top:3px}
 .kf-rowend{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:18px}
 .kf-rowstart{display:flex;gap:4px;margin:4px 0 10px -8px}
 .kf-code{padding:14px 0;border-radius:12px;background:var(--bg-hover);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:28px;font-weight:600;letter-spacing:.12em;text-align:center;user-select:all}
@@ -253,7 +259,16 @@ button.kf-grid-cell:hover:not([disabled]) .kf-cell-switch{background:var(--bg-ho
 .kf-diag-text{flex:1;min-width:0}
 .kf-diag-label{font-weight:600}
 .kf-diag-advice{margin-top:2px;font-size:11px;color:var(--muted)}
-.kf-toast{position:fixed;left:50%;bottom:22px;z-index:60;max-width:min(560px,calc(100% - 28px));padding:10px 14px;border-radius:10px;background:var(--text);color:var(--card);font-size:12px;line-height:1.6;box-shadow:var(--shadow-lg);transform:translateX(-50%)}
+.kf-toast{position:fixed;left:50%;bottom:22px;z-index:60;display:flex;align-items:flex-start;gap:8px;max-width:min(560px,calc(100% - 28px));padding:10px 14px;border-radius:10px;background:var(--text);color:var(--card);font-size:12px;line-height:1.6;box-shadow:var(--shadow-lg);transform:translateX(-50%)}
+.kf-toast .kf-ico{margin-top:3px}
+.kf-toast.ok .kf-ico{color:var(--ok)}
+.kf-toast.bad .kf-ico{color:var(--danger)}
+/* ---- 没有登录的现在卡 ---- */
+.kf-nologin{padding:4px 0 2px}
+.kf-nologin-dash{margin:12px 0 6px;font-size:38px;font-weight:700;line-height:1;color:var(--border)}
+.kf-nologin p{margin:6px 0 0;color:var(--muted)}
+.kf-nologin .kf-actions{margin-top:14px}
+.kf-empty .kf-actions{justify-content:center;margin-top:4px}
 /* ---- 宽屏（≥720px，例如主区） ---- */
 @media (min-width:720px){
   .kf{padding:28px 32px 56px}
@@ -302,6 +317,8 @@ const ICON_PATHS = {
   download: "M12 4v12M7 11l5 5 5-5M5 20h14",
   globe: "M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
   pulse: "M3 12h4l3-7 4 14 3-7h4", bell: "M6 17V11a6 6 0 0112 0v6l2 2H4zM10 21h4",
+  plus: "M12 5v14M5 12h14",
+  user: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0", info: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 8v.01",
   cloudoff: "M4 4l16 16M8 8a5 5 0 00-1 9h10M18 17a4 4 0 00-1-7.8 5.5 5.5 0 00-5-3.2", stack: "M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5",
 };
 function Ico(props) {
@@ -309,6 +326,11 @@ function Ico(props) {
   return h("svg", { className: "kf-ico", width: size, height: size, viewBox: "0 0 24 24", fill: "none",
     stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
     h("path", { d: ICON_PATHS[props.n] }));
+}
+
+// 弹窗标题：圆形图标 + 文字。图标放在 h3 里面，h3 的文字不变。
+function modalTitle(icon, tone, text) {
+  return h("h3", null, h("span", { className: "kf-iconbadge " + tone }, h(Ico, { n: icon, s: 18 })), text);
 }
 
 function Btn(props) {
@@ -344,5 +366,5 @@ function fmtSeen(ts) {
 export {
   React, h, useState, useEffect, useCallback, useRef,
   CSS, RESTART_NOTICE, CRON_NOTICE, api, toBase64,
-  Btn, Ico, Modal, Field, fmtN, fmtSeen,
+  Btn, Ico, modalTitle, Modal, Field, fmtN, fmtSeen,
 };

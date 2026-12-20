@@ -332,7 +332,7 @@ switch (process.argv[2]) {
   case "empty": {
     curveReply = { ok: true, name: "a", days: daysOf(7), series: [] };
     const tree = await mount(CurveModal, { name: "a", onClose() {} });
-    assert.equal(byType(tree, "svg").length, 0, "no chart without records");
+    assert.equal(byType(tree, "svg").filter((n) => n.props.className !== "kf-ico").length, 0, "no chart without records");
     assert.ok(byTestId(tree, "curve-empty"), "the empty note is shown");
     assert.equal(textOf(byTestId(tree, "curve-empty")), t("curve.empty"));
     break;
@@ -340,7 +340,7 @@ switch (process.argv[2]) {
   case "error": {
     curveReply = { ok: false, msg: "X" };
     const tree = await mount(CurveModal, { name: "a", onClose() {} });
-    assert.equal(byType(tree, "svg").length, 0, "no chart on failure");
+    assert.equal(byType(tree, "svg").filter((n) => n.props.className !== "kf-ico").length, 0, "no chart on failure");
     assert.ok(textOf(tree).includes("X"), "the message from the backend is shown");
     break;
   }
@@ -410,7 +410,7 @@ switch (process.argv[2]) {
     byTestId(tree, "curve-mi").props.onClick();
     tree = await mount(Page, {}, 6);
     assert.ok(byTestId(tree, "curve-close"), "the modal is open");
-    assert.ok(byType(tree, "svg").length > 0, "the chart is drawn");
+    assert.ok(byType(tree, "svg").filter((n) => n.props.className !== "kf-ico").length > 0, "the chart is drawn");
     assertEnglish(tree, "the English page with the chart open");
     break;
   }

@@ -83,7 +83,7 @@ function Meter(props) {
 }
 
 function CurrentCard(props) {
-  const { data, credits, currentSlot, crew, loading } = props;
+  const { data, credits, currentSlot, crew, loading, onLogin, onSave } = props;
   const old = currentSlot && currentSlot.reading;
   const useCredits = !!(credits && credits.available);
   const c = useCredits ? credits : (old || {});
@@ -129,8 +129,15 @@ function CurrentCard(props) {
             h("a", { className: "kf-link",
               href: crew.settings_route || "/settings/agent?highlight=agent.kiro-sign-in" },
               t("c086"))) : null)
-      : h("div", { className: "kf-big" }, "—",
-          h("small", null, (credits && credits.reason) || t("c087"))));
+      : !data.current_email
+        ? h("div", { className: "kf-nologin", "data-testid": "current-empty" },
+            h("div", { className: "kf-nologin-dash" }, "—"),
+            h("b", null, t("ui2.nologin_title")), h("p", null, t("ui2.nologin_text")),
+            h("div", { className: "kf-actions" },
+              h(Btn, { solid: true, i: "plus", onClick: onLogin, "data-testid": "current-empty-login" }, t("xl08")),
+              h(Btn, { onClick: onSave, "data-testid": "current-empty-save" }, t("p039"))))
+        : h("div", { className: "kf-big" }, "—",
+            h("small", null, (credits && credits.reason) || t("c087"))));
 }
 
 function NextCard(props) {
