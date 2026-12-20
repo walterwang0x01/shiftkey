@@ -194,6 +194,11 @@ class PageTest(unittest.TestCase):
         self.assertIn("const Inp = it.secret ? Input.Password : Input", self.src)      # 密钥类输入框是密码框
         self.assertEqual(W_SRC.hits(self.src, W_SRC.RAW_HTML), [])
 
+    def test_notice_is_one_bold_sentence_plus_small_print(self):
+        self.assertIn('data-testid="settings-notice"', self.src)
+        self.assertIn('message={<b>', self.src)
+        self.assertIn('description={<span style={{ fontSize: 12 }}>', self.src)
+
     def test_secret_values_are_never_prefilled(self):
         # 输入框的值只来自本页输入的 vals，不从接口返回的 value 回填；密钥类接口本来就不返回原值
         self.assertIn("value={vals[it.key] || ''}", self.src)

@@ -94,11 +94,45 @@ class LoginTest(LoginCase):
         self.cfg.feishu_app_id, self.cfg.public_url = "cli_x", "https://pool.example.cn"
         both = self.req("GET", "/login").body.decode()
         self.assertIn('href="/auth/web/login"', both)
-        # 飞书按钮在前（主按钮），账号密码表单在后
-        self.assertLess(both.index("login-feishu-link"), both.index('data-testid="login-form"'))
-        self.assertIn("btn blue big", both)
-        self.assertIn("或用账号密码", both)
-        self.assertNotIn("或用账号密码", text)             # 没配飞书只有表单
+        # 表单在前，下面是「或」分隔线和飞书按钮（和原型一致）
+        self.assertGreater(both.index("login-feishu-link"), both.index('data-testid="login-form"'))
+        self.assertIn('class="or"><span>或</span>', both)
+        self.assertNotIn('class="or"', text)               # 没配飞书只有表单
+
+    def test_login_page_english_by_query_only(self):
+        resp = self.req("GET", "/login?lang=en")
+        text = resp.body.decode()
+        self.assertIn("Sign in", text)
+        self.assertIn('lang="en"', text)
+        self.assertIn('action="/login?lang=en"', text)
+        self.assertIn('data-testid="login-lang"', text)
+        # 语言不靠存东西：除了防跨站的一次性表单 Cookie，没有别的 Set-Cookie
+        self.assertEqual(resp.headers["Set-Cookie"].count("pool_login_form="), 1)
+        self.assertTrue(resp.headers["Set-Cookie"].startswith("pool_login_form="))
+        zh = self.req("GET", "/login").body.decode()
+        self.assertIn('lang="zh-CN"', zh)
+        self.assertIn("ShiftKey 号池管理", zh)
+
+    def test_login_form_still_works_from_the_english_page(self):
+        token = self.form_token()
+        body = urllib.parse.urlencode({"username": "admin", "password": self.password, "form_token": token}).encode()
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "%s=%s" % (routes_login.FORM_COOKIE, token)}
+        resp = self.req("POST", "/login?lang=en", body, headers)
+        self.assertEqual(resp.status, 302)
+        bad = urllib.parse.urlencode({"username": "admin", "password": "wrong-password-x", "form_token": token}).encode()
+        resp = self.req("POST", "/login?lang=en", bad, headers)
+        self.assertEqual(resp.status, 401)
+        self.assertIn('action="/login?lang=en"', resp.body.decode())
+
+    def test_login_page_has_icons_and_no_script(self):
+        text = self.req("GET", "/login").body.decode()
+        self.assertEqual(text.count('<svg class="ic"'), 2)           # 用户名、密码两个输入框的图标
+        self.assertNotIn("<script", text)
+        self.assertNotIn(" style=", text)
+        self.assertNotIn("localStorage", text)
+        css = self.req("GET", "/web/login.css").body.decode()
+        self.assertIn("linear-gradient", css)
+        self.assertNotIn("localStorage", css)
 
     def test_login_page_uses_external_css_under_a_strict_csp(self):
         resp = self.req("GET", "/login")
@@ -268,6 +302,8 @@ class PageTest(unittest.TestCase):
         self.assertIn("/api/v1/web/password", src)
         self.assertEqual(W_SRC.hits(src, W_SRC.RAW_HTML), [])
         self.assertIn("api('/api/v1/web/password', { method: 'PUT', body: { current_password: v.current, new_password: v.next } })", src)
+        self.assertIn("Progress percent={s * 20} steps={5}", src)         # 强度条一进页面就在，5 格
+        self.assertNotIn("{pw && <Progress", src)
         self.assertIn("location.href = '/login'", W_SRC.src("api.js"))
         self.assertIn("must_change_password", app)       # 还在用生成的初始密码：被带到这一页
 

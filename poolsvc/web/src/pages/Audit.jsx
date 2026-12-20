@@ -43,7 +43,7 @@ export default function Audit() {
   const rows = useMemo(() => items.filter((r) => (String(r.target) + r.action + (r.actor_name || '')).toLowerCase().includes(q.trim().toLowerCase())), [items, q]);
 
   const cols = [
-    { title: t('时间', 'Time'), dataIndex: 'ts', width: 170, render: (v) => dayjs(v).format('YYYY-MM-DD HH:mm') },
+    { title: t('时间', 'Time'), dataIndex: 'ts', width: 170, sorter: (a, b) => Date.parse(a.ts) - Date.parse(b.ts), defaultSortOrder: 'descend', render: (v) => dayjs(v).format('YYYY-MM-DD HH:mm') },
     { title: t('谁', 'Who'), key: 'who', width: 130, render: (_, r) => r.actor_name || r.actor },
     { title: t('动作', 'Action'), dataIndex: 'action', render: (v) => <Tag color={kindOf(v)} bordered={false}>{v}</Tag> },
     { title: t('对象', 'Target'), dataIndex: 'target' },

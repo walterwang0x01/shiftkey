@@ -56,9 +56,10 @@ export default function Sensitive() {
   return (
     <Page title={t('敏感参数', 'Secrets')} desc={t('飞书应用、告警机器人等不进仓库的参数。只有管理员能看和改', 'Feishu app, alert bot and other settings kept out of the repo. Admins only')}
       loading={data.loading && !data.data} error={data.error} onRetry={data.reload}>
-      <Alert type="warning" showIcon style={{ marginBottom: 16 }}
-        message={t('这里设的值加密存在服务器的数据库里，不进代码仓库，优先于启动配置，保存后马上生效。密钥类的项保存后不再显示原值，输入框留空就是不改。改飞书应用 ID、密钥或公网地址会影响飞书登录：已登录的会话不受影响，填错了可以在这里改回；如果没人能登录，在服务器上运行 python3 -m poolsvc.main clear-sensitive 后重启服务。',
-          'Values set here are stored encrypted in the server database, take priority over the startup config and apply at once. Secret values are never shown again; an empty box means no change. Changing the Feishu app ID, secret or public URL affects Feishu login: signed-in sessions are not affected and you can change it back here. If nobody can sign in, run python3 -m poolsvc.main clear-sensitive on the server and restart.')} />
+      <Alert type="warning" showIcon style={{ marginBottom: 16 }} data-testid="settings-notice"
+        message={<b>{t('这里设的值加密存在服务器的数据库里，优先于启动配置，保存后马上生效。', 'Values set here are stored encrypted in the server database, override the startup config and apply at once.')}</b>}
+        description={<span style={{ fontSize: 12 }}>{t('密钥类的项保存后不再显示原值，输入框留空就是不改。改飞书应用 ID、密钥或公网地址会影响飞书登录：已登录的会话不受影响，填错了可以在这里改回。如果没人能登录，在服务器上运行 python3 -m poolsvc.main clear-sensitive 后重启服务。',
+          'Secret values are never shown again; an empty box means no change. Changing the Feishu app ID, secret or public URL affects Feishu login: signed-in sessions are not affected and you can change it back here. If nobody can sign in, run python3 -m poolsvc.main clear-sensitive on the server and restart.')}</span>} />
       <Card><Table rowKey="key" size="middle" dataSource={data.data ? data.data.items : []} columns={cols} pagination={false} scroll={{ x: 760 }} data-testid="settings-rows"
         onRow={(it) => ({ 'data-testid': 'settings-row-' + it.key })} /></Card>
     </Page>

@@ -118,6 +118,9 @@ class AuditPageFileTest(unittest.TestCase):
             self.assertIn(param, self.src)
         self.assertIn("'/api/v1/web/audit?'", self.src)
 
+    def test_time_column_is_sortable_newest_first(self):
+        self.assertIn("sorter: (a, b) => Date.parse(a.ts) - Date.parse(b.ts), defaultSortOrder: 'descend'", self.src)
+
     def test_no_token_no_raw_html(self):
         self.assertEqual(W_SRC.hits(self.src, W_SRC.RAW_HTML), [])
         self.assertEqual(W_SRC.hits(self.src, W_SRC.TOKEN_FIELDS, ignore_case=True), [])
