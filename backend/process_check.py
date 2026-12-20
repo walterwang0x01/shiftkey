@@ -1,10 +1,11 @@
-"""看这台机器上正在跑什么：只用 /usr/bin/pgrep，不依赖那个带特权的进程表命令。
+"""看这台机器上正在跑什么：按系统模块的办法列进程，不依赖那个带特权的进程表命令。
 
-Kiro Crew 给 App 的后台套了沙箱。带 setuid 的进程表命令在沙箱里会报 Operation not
-permitted；/usr/bin/pgrep 能跑，看得到 Kiro Crew 起的 kiro-cli acp。所以这里只看
-pgrep：看得见、看不见都如实说，不拿「看不见」当成「终端里有人在用」。
+macOS 上 Kiro Crew 给 App 的后台套了沙箱，带 setuid 的进程表命令会报 Operation not
+permitted，/usr/bin/pgrep 能跑；Windows 上用 PowerShell 查 Win32_Process。所以看得到、
+看不见都如实说，不拿「看不见」当成「终端里有人在用」。
 
-起 pgrep 的事在系统模块里（os_mac 的 list_processes）；测试一律传 runner，不会真起进程。
+起进程的事在系统模块里（os_mac / os_linux / os_windows 的 list_processes）；
+测试一律传 runner，不会真起进程。
 """
 from __future__ import annotations
 
@@ -41,14 +42,20 @@ def scan(runner=None):
     return Scan(status, procs, code)
 
 
+def _windows():
+    """现在选中的系统模块是不是 Windows。"""
+    return getattr(os_select.current(), "PLATFORM", "") == "win32"
+
+
 def why(result):
     """看不到时的原因，按后台语言出；看得到就是空串。"""
+    suffix = "_windows" if _windows() else ""
     if result.kind == KIND_EXIT_CODE:
-        return i18n.t("process_check.exit_code", code=result.code)
+        return i18n.t("process_check.exit_code" + suffix, code=result.code)
     if result.kind == KIND_TIMEOUT:
-        return i18n.t("process_check.timeout")
+        return i18n.t("process_check.timeout" + suffix)
     if result.kind == KIND_FAILED:
-        return i18n.t("process_check.failed")
+        return i18n.t("process_check.failed" + suffix)
     return ""
 
 
@@ -56,8 +63,15 @@ def _is_chat_program(program):
     """行首那一段是不是终端里用的 kiro-cli 聊天程序。
 
     要么就是 kiro-cli / kiro-cli-chat，要么是以 / 开头、以 /kiro-cli（或
-    /kiro-cli-chat）结尾的路径；路径里的空格不影响判断。
+    /kiro-cli-chat）结尾的路径；路径里的空格不影响判断。Windows 的程序名
+    不分大小写，也接受 .exe 和反斜杠路径。
     """
+    if _windows():
+        text = str(program or "").lower().replace("\\", "/")
+        base = text.rsplit("/", 1)[-1]
+        if base.endswith(".exe"):
+            base = base[:-4]
+        return base in CHAT_NAMES
     if program in CHAT_NAMES:
         return True
     if not program.startswith("/"):

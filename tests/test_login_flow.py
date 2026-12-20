@@ -363,7 +363,8 @@ class AddModeTests(FlowCase):
         home = self.staging(session["id"])
         self.assertEqual(self.spawn_envs[0]["HOME"], home)
         self.assertEqual(os.path.dirname(home), self.flow.staging_root)
-        self.assertEqual(os.stat(home).st_mode & 0o777, 0o700)
+        if os.name != "nt":
+            self.assertEqual(os.stat(home).st_mode & 0o777, 0o700)
         self.assert_current_untouched()
 
     def test_waiting_until_the_staged_login_finishes(self):

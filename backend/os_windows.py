@@ -199,9 +199,42 @@ def mode_check_applies():
     return False
 
 
+# 关无痕窗口用 Stop-Process 只结束记下的那一个进程号，不按进程名杀整个浏览器。
+_CLOSE_TIMEOUT = 15
+_PS_STOP = "$ErrorActionPreference='Stop'; Stop-Process -Id %d -Force"
+
+
+def _spawn_handle(proc):
+    """从起出来的进程对象取进程号，返回十进制文字；拿不到就是空串。"""
+    pid = proc if isinstance(proc, int) else getattr(proc, "pid", None)
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+        return str(pid)
+    return ""
+
+
 def close_private_window(handle, runner=None):
-    """Windows 上开出去的浏览器窗口不归我们管，关不了。"""
-    return UNSUPPORTED
+    """结束记下的那个浏览器进程号：只动这一个 PID，不按进程名匹配。"""
+    if isinstance(handle, bool):
+        return FAILED
+    if isinstance(handle, int):
+        text = str(handle)
+    elif isinstance(handle, str):
+        text = handle
+    else:
+        return FAILED
+    if not text or not text.isascii() or not text.isdigit():
+        return FAILED
+    pid = int(text)
+    if pid <= 0:
+        return FAILED
+    args = ["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            _PS_STOP % pid]
+    try:
+        proc = _run(args, runner, _CLOSE_TIMEOUT)
+    except Exception:
+        return FAILED
+    code = getattr(proc, "returncode", None)
+    return OK if isinstance(code, int) and not isinstance(code, bool) and code == 0 else FAILED
 
 
 def profile_select_mode():
@@ -232,12 +265,12 @@ def open_private_window(url, runner=None, env=None, which=None, isfile=None):
         if not exists(path):
             continue
         try:
-            _spawn([path, flag, url], runner)
+            proc = _spawn([path, flag, url], runner)
         except FileNotFoundError:
-            return NO_TOOL, ""
+            continue
         except Exception:
             return FAILED, ""
-        return OK, ""
+        return OK, _spawn_handle(proc)
     return NO_TOOL, ""
 
 

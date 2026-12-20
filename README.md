@@ -89,23 +89,57 @@ it at your own risk.
 
 ## Requirements
 
-- macOS
+- macOS, or Windows 10/11
 - Kiro Crew
 - `kiro-cli`
-- Google Chrome
+- Google Chrome (on Windows, Microsoft Edge also works as a fallback)
+
+On Windows, no administrator rights are needed. The backend uses the Windows
+PowerShell that ships with Windows for process listing, toast notifications and
+closing the browser window it opened.
 
 "Log in a new account" has an optional company sign-in link. If your company
 gave you the account (IAM Identity Center), fill in the link, for example
 `https://your-company.awsapps.com/start/`, and its region. ShiftKey remembers
-them on this Mac (`~/.shiftkey/login.json`). You can clear them in the same
-box. For a personal account (AWS Builder ID), leave the link empty.
+them in `~/.shiftkey/login.json` on macOS/Linux, or
+`%USERPROFILE%\.shiftkey\login.json` on Windows. You can clear them in the
+same box. For a personal account (AWS Builder ID), leave the link empty.
 
-"Log in a new account" and "Log in again" open a Chrome incognito window. The
-first time, macOS asks whether Kiro Crew may control Chrome. Choose OK. The
-interface comes in Chinese and English; by default it follows the language of
-Kiro Crew. Kiro Crew runs the backend with its own
+"Log in a new account" and "Log in again" open a private browser window: Chrome
+incognito on macOS/Linux, and on Windows Chrome incognito first, falling back
+to Microsoft Edge InPrivate when Chrome is not found. If neither browser is
+found, ShiftKey says so and offers the copy-link hint. On macOS the first time,
+macOS asks whether Kiro Crew may control Chrome; choose OK. On Windows there is
+no Automation permission prompt; ShiftKey starts the browser with
+`--incognito` or `--inprivate` and closes the process it started by PID when
+the login ends. The interface comes in Chinese and English; by default it
+follows the language of Kiro Crew. Kiro Crew runs the backend with its own
 Python, which already includes the `cryptography` package. Nothing else needs
 to be installed.
+
+### Known limitations on Windows
+
+These were not all measured on a real Windows install of Kiro Crew yet:
+
+- On Windows, `kiro-cli` may locate its data through `SHGetKnownFolderPath`
+  rather than the `LOCALAPPDATA` environment variable. Building the separate
+  staging environment for "Log in a new account" changes `LOCALAPPDATA`, so it
+  may not fully isolate that login on a real Windows `kiro-cli` (inference, not
+  measured). Switching between accounts already saved as backups still writes
+  the backup database back directly.
+- The Kiro region picker (`backend/profile_picker.py`) uses a POSIX
+  pseudo-terminal. On Windows, listing the account's Kiro regions or switching
+  only the Kiro region is unavailable (not measured); switching between saved
+  account backups still restores both the login and its saved Kiro region.
+- If Chrome is already running, a new incognito window may be handed to the
+  existing Chrome process, so the PID ShiftKey recorded may exit immediately
+  and closing at the end of login may not close that window. Close it by hand
+  if needed.
+- The backup key file is protected with DPAPI for the current Windows user
+  (`%USERPROFILE%\.shiftkey\backup-key.dpapi`). Another Windows user cannot
+  decrypt those backups; use Export/Import to move accounts.
+- `backend/cli.py watch` is Linux-only. On Windows use the in-app automatic
+  switch instead.
 
 ## Install
 
@@ -262,12 +296,17 @@ accounts that could not be written, are listed in the result.
 
 ## Data and security
 
-- Backups live in `~/.shiftkey` (directory mode 700, files mode 600). They
-  contain login credentials. Treat them like a password.
+- Backups live in `~/.shiftkey` on macOS/Linux and in `%USERPROFILE%\.shiftkey`
+  on Windows (directory mode 700, files mode 600 on macOS/Linux). They contain
+  login credentials. Treat them like a password. On Windows file permission
+  bits are not used; the backup key file is protected with DPAPI for the
+  current user.
 - The login tokens in a backup are encrypted with a key that lives in the login
-  keychain (entry `shiftkey-backup-key`). If that entry is deleted, the backups
-  cannot be decrypted and you have to log in again. Export files are encrypted
-  separately with the password you set.
+  keychain on macOS (`shiftkey-backup-key`), in the desktop keyring or a local
+  key file on Linux, and in `%USERPROFILE%\.shiftkey\backup-key.dpapi`
+  (encrypted with Windows DPAPI for the current user) on Windows. If that key
+  is deleted, the backups cannot be decrypted and you have to log in again.
+  Export files are encrypted separately with the password you set.
 - 1.2.0 encrypts the backups the first time it starts, and 1.1.0 cannot read
   encrypted backups. To go back to 1.1.0, export your accounts in 1.2.0 first.
   After you install 1.1.0, delete those backups on the page, then import the
@@ -281,13 +320,21 @@ accounts that could not be written, are listed in the result.
   never runs it, you only run it by hand on the other computer.
 - Export files are encrypted with the password you set. Do not send them to
   anyone, and do not commit them to git.
-- ShiftKey reads and writes the local database of `kiro-cli`,
-  `~/Library/Application Support/kiro-cli/data.sqlite3` (the login tokens and the
-  selected Kiro region), with the system `sqlite3` command. Current `kiro-cli`
-  versions keep the login there.
-- It also reads and writes three keychain items: the two that older `kiro-cli`
-  versions used (`kirocli:odic:token` and `kirocli:odic:device-registration`)
-  and ShiftKey's own backup key `shiftkey-backup-key`.
+- ShiftKey reads and writes the local database of `kiro-cli`, using the
+  system `sqlite3` command when available and Python's built-in `sqlite3`
+  module otherwise. The location is
+  `~/Library/Application Support/kiro-cli/data.sqlite3` on macOS,
+  `$XDG_DATA_HOME/kiro-cli/data.sqlite3` or
+  `~/.local/share/kiro-cli/data.sqlite3` on Linux, and
+  `%LOCALAPPDATA%\kiro-cli\data.sqlite3` (or
+  `%USERPROFILE%\AppData\Local\kiro-cli\data.sqlite3`) on Windows. Current
+  `kiro-cli` versions keep the login there.
+- It also reads and writes three keychain items on macOS: the two that older
+  `kiro-cli` versions used (`kirocli:odic:token` and
+  `kirocli:odic:device-registration`) and ShiftKey's own backup key
+  `shiftkey-backup-key`. On Windows the older keychain items are not used and
+  the backup key is the DPAPI-protected file above; on Linux it uses the
+  desktop keyring or the optional local key file.
 - It connects to `management.us-east-1.kiro.dev` and
   `management.eu-central-1.kiro.dev` to read the regions and credits of an
   account, and to `oidc.<region>.amazonaws.com` to refresh the login stored by
@@ -295,7 +342,8 @@ accounts that could not be written, are listed in the result.
   requests.
 - "Log in a new account" and "Log in again" run `kiro-cli login`, which goes
   online by itself, and open the AWS sign-in page it gives in a Chrome incognito
-  window. Only `*.awsapps.com` and `device.sso.<region>.amazonaws.com` pages are
+  window (or Microsoft Edge InPrivate on Windows when Chrome is not found).
+  Only `*.awsapps.com` and `device.sso.<region>.amazonaws.com` pages are
   opened.
 - The self-check does a TLS handshake to port 443 of the `management` and
   `oidc` hosts above and times it. It sends no data.
@@ -306,10 +354,12 @@ accounts that could not be written, are listed in the result.
   `open.larksuite.com` to send the same reminders to your Feishu group.
 - Once a day it connects to `api.github.com` to check whether a new version
   was published. You can turn this off in the reminders panel.
-- It runs these local commands: `kiro-cli`, `/usr/bin/security`,
-  `/usr/bin/pgrep` (to see whether a kiro-cli chat is open in a terminal),
-  `sqlite3` and `osascript` (to open and close the Chrome window and to show
-  system notifications).
+- It runs these local commands: `kiro-cli`, `sqlite3` (when present), and,
+  depending on the system, `/usr/bin/security`, `/usr/bin/pgrep` (to see
+  whether a kiro-cli chat is open in a terminal) and `osascript` on macOS;
+  `notify-send` and the browser executable on Linux; and Windows PowerShell
+  plus Chrome or Edge on Windows (process listing, system notifications and
+  closing the browser window it opened).
 
 ## Show credits in the menu bar (optional)
 
@@ -415,20 +465,46 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 
 ## 需要
 
-- macOS
+- macOS，或 Windows 10/11
 - Kiro Crew
 - `kiro-cli`
-- Google Chrome
+- Google Chrome（Windows 上找不到 Chrome 时会改用 Microsoft Edge）
+
+Windows 上不需要管理员权限。后台用 Windows 自带的 PowerShell 列进程、弹系统通知、
+关闭它自己打开的那个浏览器窗口。
 
 「登录新账号」里有一个可不填的「公司登录链接」。公司分给你的号（IAM Identity
 Center）要填，比如 `https://your-company.awsapps.com/start/`，再选它的区域。
-ShiftKey 在这台 Mac 上记住它们（`~/.shiftkey/login.json`），在同一个框里可以清除。
-个人号（AWS Builder ID）留空。
+ShiftKey 会在 macOS/Linux 上记在 `~/.shiftkey/login.json`，在 Windows 上记在
+`%USERPROFILE%\.shiftkey\login.json`，在同一个框里可以清除。个人号（AWS Builder
+ID）留空。
 
-「登录新账号」和「重新登录」会打开 Chrome 无痕窗口。第一次 macOS 会问要不要让
-Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟随 Kiro Crew 的语言。
-后台由 Kiro Crew 用它自带的 Python 运行，里面已经有 `cryptography` 包，不用另外
-安装。
+「登录新账号」和「重新登录」会打开浏览器的无痕窗口：macOS/Linux 用 Chrome 无痕，
+Windows 先用 Chrome 无痕，找不到 Chrome 就用 Microsoft Edge 的 InPrivate；两个都
+没有时会说清楚，并给出复制链接的提示。macOS 上第一次会问要不要让 Kiro Crew 控制
+Chrome，要点「好」。Windows 上没有自动化授权弹窗：ShiftKey 用 `--incognito` 或
+`--inprivate` 启动浏览器，登录结束时按记下的进程号关掉它启动的那个进程。界面有
+中文和英文，默认跟随 Kiro Crew 的语言。后台由 Kiro Crew 用它自带的 Python 运行，
+里面已经有 `cryptography` 包，不用另外安装。
+
+### Windows 上的已知限制
+
+下面这些还没有在真的 Windows 版 Kiro Crew 里逐项实测：
+
+- Windows 版 `kiro-cli` 可能通过 `SHGetKnownFolderPath` 而不是 `LOCALAPPDATA`
+  环境变量找数据目录。「登录新账号」的单独环境改的是 `LOCALAPPDATA`，所以在真的
+  Windows `kiro-cli` 上未必能完全隔离这次登录（推断，没有实测）。在已保存的备份
+  之间切换仍然直接把备份的数据库写回去。
+- 选 Kiro 区域的 `backend/profile_picker.py` 用的是 POSIX 伪终端。Windows 上暂时
+  不能列出账号可用的 Kiro 区域，也不能只切区域（没有实测）；在已保存的账号备份
+  之间切换仍会连同备份里存的 Kiro 区域一起恢复。
+- 如果 Chrome 本来就在运行，新开的无痕窗口可能被交给已有的 Chrome 进程，ShiftKey
+  记下的那个进程号可能马上就退出了，登录结束时按进程号关闭可能关不掉那个窗口；
+  需要的话请手动关掉。
+- 备份钥匙文件用 DPAPI 绑定当前 Windows 用户，存在
+  `%USERPROFILE%\.shiftkey\backup-key.dpapi`。别的 Windows 用户解不开这些备份；
+  换用户或换电脑请用导出/导入。
+- `backend/cli.py watch` 只在 Linux 上用；Windows 上请用 App 里的自动切换。
 
 ## 安装
 
@@ -563,10 +639,13 @@ Windows 上 `kiro-cli` 的数据目录是 `%LOCALAPPDATA%\kiro-cli`；这个变�
 
 ## 数据和安全
 
-- 备份在 `~/.shiftkey`（目录权限 700，文件权限 600）。里面有登录凭证，要和密码
-  一样保管。备份里的登录令牌，用一把存在登录钥匙串里的钥匙加密（条目名
-  `shiftkey-backup-key`）；把这一条删了，备份就解不开，要重新登录。导出文件另
-  用你设的密码加密。
+- 备份在 macOS/Linux 上是 `~/.shiftkey`，在 Windows 上是
+  `%USERPROFILE%\.shiftkey`（macOS/Linux 目录权限 700、文件权限 600）。里面有
+  登录凭证，要和密码一样保管。Windows 上不用文件权限位，备份钥匙文件用当前
+  Windows 用户的 DPAPI 保护。备份里的登录令牌，用一把钥匙加密：macOS 存在登录
+  钥匙串（条目名 `shiftkey-backup-key`），Linux 存在桌面钥匙环或本机密钥文件，
+  Windows 存在 `%USERPROFILE%\.shiftkey\backup-key.dpapi`。把钥匙删了，备份就
+  解不开，要重新登录。导出文件另用你设的密码加密。
 - 1.2.0 第一次启动时会把备份加密，1.1.0 读不了加密的备份。要退回 1.1.0，先在
   1.2.0 里「导出」。装回 1.1.0 以后，在页面上删掉这几份备份，再「导入」导出的
   文件。1.1.0 遇到同名的备份会跳过。
@@ -576,18 +655,25 @@ Windows 上 `kiro-cli` 的数据目录是 `%LOCALAPPDATA%\kiro-cli`；这个变�
 - `extras/shiftkey_export_login.py` 是单独的文件，不会被 ShiftKey 运行，只在另一台
   电脑上手动运行。
 - 导出文件用你设的密码加密。不要发给别人，也不要提交到 git。
-- ShiftKey 会用系统自带的 `sqlite3` 命令读写 `kiro-cli` 的本地数据库
-  `~/Library/Application Support/kiro-cli/data.sqlite3`（登录令牌和所选的 Kiro
-  区域）。现在的 `kiro-cli` 把登录存在这里。
-- 它也会读写钥匙串里三条记录：旧版 `kiro-cli` 用过的 `kirocli:odic:token` 和
-  `kirocli:odic:device-registration`，以及 ShiftKey 自己的备份钥匙
-  `shiftkey-backup-key`。
+- ShiftKey 会读写 `kiro-cli` 的本地数据库（登录令牌和所选的 Kiro 区域），有系统
+  `sqlite3` 命令就用它，没有就用 Python 自带的 `sqlite3` 模块。位置：macOS 是
+  `~/Library/Application Support/kiro-cli/data.sqlite3`；Linux 是
+  `$XDG_DATA_HOME/kiro-cli/data.sqlite3` 或
+  `~/.local/share/kiro-cli/data.sqlite3`；Windows 是
+  `%LOCALAPPDATA%\kiro-cli\data.sqlite3`（或
+  `%USERPROFILE%\AppData\Local\kiro-cli\data.sqlite3`）。现在的 `kiro-cli` 把
+  登录存在这里。
+- macOS 上它也会读写钥匙串里三条记录：旧版 `kiro-cli` 用过的
+  `kirocli:odic:token` 和 `kirocli:odic:device-registration`，以及 ShiftKey
+  自己的备份钥匙 `shiftkey-backup-key`。Windows 上不用旧版那两条记录，备份钥匙
+  是上面那个 DPAPI 文件；Linux 上用桌面钥匙环或可选的本机密钥文件。
 - 它会联网访问 `management.us-east-1.kiro.dev` 和
   `management.eu-central-1.kiro.dev`（读账号能用的区域和额度），以及
   `oidc.<区域>.amazonaws.com`（用 `kiro-cli` 存的登录续期）。请求里的客户端标识
   写的是 ShiftKey。它不发任何模型请求。
 - 「登录新账号」和「重新登录」会运行 `kiro-cli login`（它自己也会联网），并在
-  Chrome 无痕窗口里打开它给出的 AWS 登录页。只打开 `*.awsapps.com` 和
+  Chrome 无痕窗口里打开它给出的 AWS 登录页（Windows 上找不到 Chrome 时改用
+  Microsoft Edge 的 InPrivate 窗口）。只打开 `*.awsapps.com` 和
   `device.sso.<区域>.amazonaws.com` 的页面。
 - 自检会对上面 `management` 和 `oidc` 这几个主机的 443 端口做 TLS 握手，并量这次
   握手的时间，不发送任何数据。
@@ -596,9 +682,11 @@ Windows 上 `kiro-cli` 的数据目录是 `%LOCALAPPDATA%\kiro-cli`；这个变�
 - 填了飞书机器人地址时，它会连 `open.feishu.cn` 或 `open.larksuite.com`，把同样的
   提醒发到你的飞书群。
 - 它每天连一次 `api.github.com`，查有没有新版本。可以在「提醒」面板里关掉。
-- 它会运行这些本机命令：`kiro-cli`、`/usr/bin/security`、`/usr/bin/pgrep`
-  （看终端里有没有开着 kiro-cli 聊天）、`sqlite3` 和 `osascript`（开关 Chrome
-  窗口、弹系统通知）。
+- 它会运行这些本机命令：`kiro-cli`、`sqlite3`（有时），以及按系统不同：
+  macOS 上的 `/usr/bin/security`、`/usr/bin/pgrep`（看终端里有没有开着 kiro-cli
+  聊天）和 `osascript`；Linux 上的 `notify-send` 和浏览器；Windows 上的 Windows
+  PowerShell 加 Chrome 或 Edge（列进程、弹系统通知、关闭它自己打开的那个浏览器
+  窗口）。
 
 ## 菜单栏显示额度（可选）
 

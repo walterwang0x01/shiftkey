@@ -450,11 +450,47 @@ class ModeAndWindowTests(unittest.TestCase):
     def test_mode_check_applies_is_false(self):
         self.assertIs(call(self, os_windows.mode_check_applies), False)
 
-    def test_close_private_window_table(self):
-        for name, handle in (("empty handle", ""), ("numeric handle", "123")):
+    def test_close_private_window_rejects_bad_handles_without_spawning(self):
+        for name, handle in (("empty handle", ""), ("letters", "abc"),
+                             ("zero", "0"), ("negative", "-3"), ("space", " 12"),
+                             ("bool", True)):
             with self.subTest(name):
                 self.assertEqual(call(self, os_windows.close_private_window, handle,
-                                      runner=never), os_windows.UNSUPPORTED)
+                                      runner=never), os_windows.FAILED)
+
+    def test_close_private_window_stops_only_that_pid(self):
+        calls = []
+
+        def runner(args, timeout):
+            calls.append((list(args), timeout))
+            return _support.Proc(0)
+
+        got = call(self, os_windows.close_private_window, "123", runner=runner)
+        self.assertEqual(got, os_windows.OK)
+        self.assertEqual(len(calls), 1)
+        args, timeout = calls[0]
+        self.assertEqual(args[:5], ["powershell", "-NoLogo", "-NoProfile",
+                                    "-NonInteractive", "-Command"])
+        self.assertIn("Stop-Process -Id 123 -Force", args[5])
+        self.assertEqual(args[5].count("123"), 1, "只按记下的一个进程号结束")
+        self.assertEqual(timeout, 15)
+
+    def test_close_private_window_failure_statuses(self):
+        def fail(exc):
+            def runner(args, timeout):
+                raise exc
+            return runner
+
+        rows = [
+            ("exit code", lambda a, t: _support.Proc(1), os_windows.FAILED),
+            ("runner error", fail(RuntimeError("x")), os_windows.FAILED),
+            ("timeout", fail(subprocess.TimeoutExpired("powershell", 15)),
+             os_windows.FAILED),
+        ]
+        for name, runner, want in rows:
+            with self.subTest(name):
+                self.assertEqual(call(self, os_windows.close_private_window, "123",
+                                      runner=runner), want)
 
     def test_profile_select_mode_is_state_write(self):
         got = call(self, os_windows.profile_select_mode)

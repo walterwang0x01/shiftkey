@@ -17,6 +17,7 @@ import i18n
 import pool_state
 import profile_picker
 import regions
+import os_select
 
 RANGES = ("this_month", "last_month", "last_30_days")
 
@@ -159,5 +160,5 @@ def _write_csv(directory, base, rows):
         except OSError:
             pass
         raise
-    os.chmod(path, 0o600)
+    os_select.current().chmod_private(path, 0o600)
     return path

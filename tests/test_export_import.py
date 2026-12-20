@@ -52,6 +52,7 @@ class RoundTripTests(TempCase):
         self.assertEqual(result["skipped"], [])
         self.assertEqual(snapshot(self.root), before)
 
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits do not exist on Windows")
     def test_imported_files_are_private(self):
         blob = self.exporter.export_bytes("pw-123")
         shutil.rmtree(self.root)
@@ -167,7 +168,8 @@ class ExportFileTests(TempCase):
         path1, size1 = self.exporter.export_to_file("pw", self.out)
         self.assertTrue(os.path.isfile(path1))
         self.assertGreater(size1, 0)
-        self.assertEqual(os.stat(path1).st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(os.stat(path1).st_mode & 0o777, 0o600)
 
         path2, _ = self.exporter.export_to_file("pw", self.out)
         self.assertNotEqual(path1, path2)

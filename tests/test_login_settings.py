@@ -165,8 +165,9 @@ class PermissionTests(StoreFileTests):
 
     def test_file_is_0600_and_dir_is_0700(self):
         login_settings.save(GOOD, "us-east-1")
-        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(os.stat(pool_state.ROOT).st_mode), 0o700)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(pool_state.ROOT).st_mode), 0o700)
 
 
 class CompanyLinkApiTests(ServerCase):
@@ -217,7 +218,8 @@ class CompanyLinkApiTests(ServerCase):
         args = self.spawned[0]
         self.assertEqual(args[args.index("--region") + 1], "eu-central-1")
         self.assertEqual(self.saved(), {"start_url": GOOD, "region": "eu-central-1"})
-        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
 
     def test_bad_link_is_400_and_nothing_starts_or_is_written(self):
         for raw, msg in (("http://example-co.awsapps.com/start/", login_settings.bad_msg()),

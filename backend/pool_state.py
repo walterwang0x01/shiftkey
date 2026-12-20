@@ -73,14 +73,15 @@ def load(root=None):
 
 def save(data, root=None):
     path = _path(root)
+    OS = os_select.current()
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     data["log"] = data.get("log", [])[-LOG_KEEP:]
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pool-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        OS.chmod_private(tmp, 0o600)
+        OS.replace_file(tmp, path)
     except OSError:
         try:
             os.unlink(tmp)
@@ -576,11 +577,14 @@ class PoolState:
 
     def _log_push_failures(self, alerts, reasons):
         """推送失败记进最近记录；单独加锁重读，免得盖掉同时发生的别的改动。"""
+        windows = getattr(os_select.current(), "PLATFORM", "") == "win32"
+        log_key = ("pool_state.push_failed_log_windows" if windows
+                   else "pool_state.push_failed_log")
         with self.lock:
             data = load(self.root)
             for alert, why in zip(alerts, reasons):
                 self._log(data, i18n.t(
-                    "pool_state.push_failed_log",
+                    log_key,
                     why=why or i18n.t("pool_state.push_failed_unknown"),
                     text=alert["text"][:100]))
             save(data, self.root)

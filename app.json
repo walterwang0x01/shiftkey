@@ -20,7 +20,8 @@
   "defaultEnabled": false,
   "platform": {
     "os": [
-      "macos"
+      "macos",
+      "windows"
     ]
   },
   "notifications": {

@@ -81,6 +81,11 @@ def raised(fn, *a, **k):
     return None
 
 
+def setUpModule():
+    if os.name == "nt":
+        raise unittest.SkipTest("fixture uses POSIX shell scripts as fake kiro-cli")
+
+
 class XosCase(TempCase):
     """每个用例一套临时 HOME、一个假 kiro-cli；环境变量只留 HOME、PATH、LANG、LC_ALL。"""
 
