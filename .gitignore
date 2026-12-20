@@ -9,3 +9,6 @@ whoami.json
 __pycache__/
 *.pyc
 .DS_Store
+
+# 号池管理页（poolsvc/web）：依赖不进仓库，dist 要进（部署用 git archive，机器上没有 node）
+poolsvc/web/node_modules/

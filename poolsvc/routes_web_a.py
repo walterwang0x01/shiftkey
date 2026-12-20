@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from datetime import datetime, timezone
 
 from . import alerts as alerts_mod, auth, config, db, jobs_reports, local_login, routes_lease, scheduler
@@ -14,15 +15,16 @@ from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-PAGE_ORDER = ("overview", "accounts", "people", "servers", "settings-dev", "audit", "reports", "settings", "password")
+DIST_DIR = os.path.join(WEB_DIR, "dist")      # Vite 打出来的页面，随仓库提交（部署用 git archive，机器上没有 node）
 ONLINE_SECS = 2 * 3600          # 2 小时内续租过算在线（接口约定 8.2）
 READING_STALE_SECS = 2 * 3600   # shortcut: 约定没写读数多久算过期，先取 2 小时，T00 定了再改
 _ROLE_OUT = {"user": "member"}      # 库里叫 user，接口约定叫 member
 _STATUS_OUT = {"relogin": "needs_relogin"}   # 库里叫 relogin，接口约定叫 needs_relogin
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
           ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon"}
-_STATIC_HEADERS = {"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
-                   "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
+_BASE_CSP = "default-src 'self'; frame-ancestors 'none'"
+_STATIC_HEADERS = {"Content-Security-Policy": _BASE_CSP, "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
+NONCE_MARK = "__CSP_NONCE__"      # index.html 里的占位，每次请求换成新的随机值
 
 
 def register(app):
@@ -35,15 +37,8 @@ def register(app):
 
 # ---------- 静态文件 ----------
 
-def page_names() -> list[str]:
-    """web/pages/ 下有哪些页面，菜单按这个列。已知页面按固定顺序，其余按名字排在后面。"""
-    d = os.path.join(WEB_DIR, "pages")
-    names = [f[:-3] for f in os.listdir(d) if f.endswith(".js")] if os.path.isdir(d) else []
-    return sorted(names, key=lambda n: (PAGE_ORDER.index(n) if n in PAGE_ORDER else len(PAGE_ORDER), n))
-
-
 def _read(rel: str) -> bytes:
-    root = os.path.realpath(WEB_DIR)
+    root = os.path.realpath(DIST_DIR)
     full = os.path.realpath(os.path.join(root, rel))
     if os.path.commonpath([root, full]) != root or not os.path.isfile(full):
         raise ApiError(404, "not_found", "没有这个文件")
@@ -55,12 +50,21 @@ def _static(rel: str):
     ext = os.path.splitext(rel)[1].lower()
     if ext not in _TYPES:
         raise ApiError(404, "not_found", "没有这个文件")
-    return bytes_response(_read(rel), _TYPES[ext], headers=dict(_STATIC_HEADERS))
+    headers = dict(_STATIC_HEADERS)
+    # assets/ 下的文件名带内容哈希，内容变了名字就变，可以长缓存；其余（login.css）每次问一下
+    headers["Cache-Control"] = "public, max-age=31536000, immutable" if rel.startswith("assets/") else "no-cache"
+    return bytes_response(_read(rel), _TYPES[ext], headers=headers)
 
 
 def index(req):
-    html = _read("index.html").decode("utf-8").replace("__PAGES__", json.dumps(page_names()))
-    return bytes_response(html.encode("utf-8"), _TYPES[".html"], headers=dict(_STATIC_HEADERS))
+    """页面入口。每次请求一个新的 nonce：写进 CSP 的 style-src，也写进 index.html 的 meta，antd 插样式时带上它。
+    style-src 不放 'unsafe-inline'：页面里的 style 属性和别人注入的 <style> 进不来。"""
+    nonce = secrets.token_urlsafe(18)
+    html = _read("index.html").decode("utf-8").replace(NONCE_MARK, nonce)
+    headers = dict(_STATIC_HEADERS)
+    headers["Content-Security-Policy"] = "%s; style-src 'self' 'nonce-%s'" % (_BASE_CSP, nonce)
+    headers["Cache-Control"] = "no-store"
+    return bytes_response(html.encode("utf-8"), _TYPES[".html"], headers=headers)
 
 
 def static(req):

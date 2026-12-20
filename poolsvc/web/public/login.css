@@ -1,0 +1,22 @@
+/* 登录页（服务端直接出的 HTML，不是 React 页面）。外观对齐管理页的 Ant Design 风格：蓝色主色 #1668dc、6px 圆角。
+   只用外部样式表：CSP 不允许内联样式。亮色、暗色跟随系统。 */
+:root { --bg: #f5f5f5; --card: #fff; --text: rgba(0,0,0,.88); --muted: rgba(0,0,0,.45); --line: #d9d9d9; --primary: #1668dc; --primary-hover: #4096ff; --err-bg: #fff2f0; --err-line: #ffccc7; --err-text: #cf1322; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #000; --card: #141414; --text: rgba(255,255,255,.85); --muted: rgba(255,255,255,.45); --line: #424242; --primary: #1668dc; --primary-hover: #3c89e8; --err-bg: #2a1215; --err-line: #58181c; --err-text: #ff7875; }
+}
+* { box-sizing: border-box; }
+body.login-body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); color: var(--text);
+  font: 14px/1.5714 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif; }
+.login-box { width: 100%; max-width: 380px; background: var(--card); border-radius: 8px; padding: 32px 32px 28px; box-shadow: 0 6px 16px 0 rgba(0,0,0,.08), 0 3px 6px -4px rgba(0,0,0,.12), 0 9px 28px 8px rgba(0,0,0,.05); text-align: center; }
+.logo { width: 44px; height: 44px; margin: 0 auto 12px; border-radius: 10px; background: var(--primary); color: #fff; font-weight: 600; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+.login-box h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+.mut { margin: 0 0 20px; color: var(--muted); }
+.or { margin: 16px 0 8px; color: var(--muted); font-size: 12px; }
+.login-box form { text-align: left; }
+.login-box label { display: block; margin-bottom: 16px; }
+.login-box input[name] { display: block; width: 100%; height: 40px; margin-top: 6px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: inherit; }
+.login-box input[name]:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(22,104,220,.2); }
+.btn { display: block; width: 100%; height: 40px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: inherit; cursor: pointer; text-align: center; text-decoration: none; line-height: 38px; }
+.btn.sec, .btn.blue { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.sec:hover, .btn.blue:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.banner.red { margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--err-line); border-radius: 6px; background: var(--err-bg); color: var(--err-text); text-align: left; }

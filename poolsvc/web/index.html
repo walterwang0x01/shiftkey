@@ -1,20 +1,11 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ShiftKey 账号池</title>
-<link rel="stylesheet" href="/web/app.css">
-</head>
-<body>
-<header>
-  <strong>ShiftKey 账号池</strong>
-  <nav id="menu" data-testid="shell-menu"></nav>
-  <span id="who" data-testid="shell-who"></span>
-  <button id="logout" class="btn sm" data-testid="shell-logout-button">退出</button>
-</header>
-<main id="page" data-testid="shell-page"></main>
-<script type="application/json" id="pages-data">__PAGES__</script>
-<script type="module" src="/web/app.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- 服务端每次请求换成新的随机值，同一个值写进 CSP 的 style-src；antd 用它给自己插的 <style> 加 nonce -->
+    <meta name="csp-nonce" content="__CSP_NONCE__" />
+    <title>ShiftKey 账号池</title>
+  </head>
+  <body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body>
 </html>

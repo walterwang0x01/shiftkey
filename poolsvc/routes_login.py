@@ -40,7 +40,7 @@ def _form_page(req, status: int = 200, error: str = "", username: str = "") -> R
     err = '<div class="banner red" data-testid="login-error">%s</div>' % html.escape(error) if error else ""
     body = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>登录 - ShiftKey 账号池</title><link rel="stylesheet" href="/web/app.css"></head>
+<title>登录 - ShiftKey 账号池</title><link rel="stylesheet" href="/web/login.css"></head>
 <body class="login-body"><main class="login-box">
 <div class="logo">SK</div>
 <h1>ShiftKey 账号池</h1>

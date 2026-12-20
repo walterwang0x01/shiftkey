@@ -1,0 +1,101 @@
+import React, { useMemo, useState } from 'react';
+import { Table, Tag, Button, Input, Space, Card, Modal, Alert, Typography, Empty, Dropdown, Segmented, App as AntApp } from 'antd';
+import { SearchOutlined, MoreOutlined, SettingOutlined, StopOutlined, RollbackOutlined, DownloadOutlined } from '@ant-design/icons';
+import { api, fetchAll } from '../api.js';
+import { useLoad } from '../useLoad.js';
+import { Page, Pending } from '../ui.jsx';
+import { useApp } from '../ctx.jsx';
+import { SettingsTags, DeviceDrawer } from '../components/DeviceSettings.jsx';
+import { fmt, regionName, ago } from '../lib/format.js';
+
+export default function People() {
+  const { t, lang, mobile, isAdmin } = useApp();
+  const { message } = AntApp.useApp();
+  const list = useLoad(() => fetchAll('/api/v1/web/people', 100), []);
+  const people = list.data || [];
+  const [q, setQ] = useState('');
+  const [view, setView] = useState('all');
+  const [drawer, setDrawer] = useState(null);
+  const [revokeDev, setRevokeDev] = useState(null);
+  const [revokeP, setRevokeP] = useState(null);
+  const [typed, setTyped] = useState('');
+
+  // 一行一台设备；没有设备的人单独列在下面
+  const all = useMemo(() => people.flatMap((p) => p.devices.map((d) => ({ ...d, person: p, usage: p.month_usage.reduce((s, u) => s + u.credit, 0) }))), [people]);
+  const rows = useMemo(() => all.filter((d) => {
+    const hit = (d.name + d.person.name).toLowerCase().includes(q.trim().toLowerCase());
+    const v = view === 'all' || (view === 'lease' && d.lease && !d.revoked) || (view === 'none' && !d.lease && !d.revoked) || (view === 'revoked' && d.revoked);
+    return hit && v;
+  }), [all, q, view]);
+  const noDevice = people.filter((p) => p.person_id !== 'server-pool' && p.devices.length === 0);
+
+  // 吊销：服务端还会再查一遍（管理员、CSRF、不能吊销自己、至少保留 2 个管理员），错误原话弹出来
+  const revoke = async (path, okText, close) => {
+    try {
+      const d = await api(path, { method: 'POST' });
+      message.success(okText + (d && d.notice ? '。' + d.notice : ''));
+      close(); setTyped(''); list.reload();
+    } catch (e) { message.error(e.message); }
+  };
+
+  const columns = [
+    { title: t('人员', 'Person'), key: 'p', sorter: (a, b) => a.person.name.localeCompare(b.person.name), render: (_, d) => (
+      <Space direction="vertical" size={0}><b>{d.person.name}</b><Tag bordered={false} color={d.person.status === 'active' ? 'success' : 'error'} style={{ width: 'fit-content' }}>{d.person.status === 'active' ? t('正常', 'Active') : t('已停用', 'Disabled')}</Tag></Space>) },
+    { title: t('设备', 'Device'), dataIndex: 'name', sorter: (a, b) => a.name.localeCompare(b.name), render: (v, d) => (
+      <span>{v} <Typography.Text type="secondary" style={{ fontSize: 12 }}>({d.os})</Typography.Text>{d.revoked && <Tag color="error" bordered={false} style={{ marginLeft: 6 }}>{t('已吊销', 'Revoked')}</Tag>}</span>) },
+    { title: t('现在借的号（区域）', 'Borrowing (region)'), key: 'l', render: (_, d) => {
+      if (d.revoked) return null;
+      if (!d.lease) return <Typography.Text type="secondary">{t('没借号', 'No lease')}</Typography.Text>;
+      return <Tag color="processing" bordered={false}>{d.lease.alias} · {regionName(d.lease.region, lang)}</Tag>; } },
+    { title: t('最后上报', 'Last report'), dataIndex: 'last_report_at', sorter: (a, b) => Date.parse(a.last_report_at || 0) - Date.parse(b.last_report_at || 0), render: (v) => ago(v, lang, t('没有上报', 'Never')) },
+    { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} />) },
+    { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => a.usage - b.usage, render: (_, d) => fmt(Math.round(d.usage * 100) / 100) },
+    ...(isAdmin ? [{ title: '', key: 'op', width: 64, render: (_, d) => !d.revoked && (
+      <Dropdown trigger={['click']} menu={{ items: [
+        { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
+        { key: 'rec', icon: <RollbackOutlined />, disabled: true, label: t('强制收回借的号（待后端）', 'Force reclaim lease (needs backend)') },
+        { type: 'divider' },
+        { key: 'rev', icon: <StopOutlined />, danger: true, label: t('吊销设备', 'Revoke device') },
+        d.person.person_id !== 'server-pool' && d.person.status === 'active' && { key: 'revp', danger: true, icon: <StopOutlined />, label: t('吊销此人', 'Revoke person') },
+      ].filter(Boolean), onClick: ({ key }) => {
+        if (key === 'set') setDrawer(d);
+        if (key === 'rev') setRevokeDev(d);
+        if (key === 'revp') setRevokeP(d.person);
+      } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'people-menu-' + d.device_id} /></Dropdown>) }] : []),
+  ];
+
+  return (
+    <Page title={t('人员和设备', 'People & devices')} desc={t('谁有哪些设备，现在借着哪个号，本月用了多少', 'Who has which devices, what they borrow now, and monthly usage')}
+      loading={list.loading && !list.data} error={list.error} onRetry={list.reload}
+      extra={<Pending icon={<DownloadOutlined />} need={t('导出 CSV 的接口', 'a CSV export endpoint')}>{t('导出 CSV', 'Export CSV')}</Pending>}>
+      <Card styles={{ body: { padding: mobile ? 12 : 16 } }}>
+        <Space wrap style={{ marginBottom: 16 }}>
+          <Input allowClear prefix={<SearchOutlined />} placeholder={t('搜索人员或设备', 'Search person or device')} style={{ width: 240 }} value={q} onChange={(e) => setQ(e.target.value)} data-testid="people-search" />
+          <Segmented value={view} onChange={setView} options={[{ value: 'all', label: t('全部', 'All') }, { value: 'lease', label: t('在借号', 'Borrowing') }, { value: 'none', label: t('没借号', 'Idle') }, { value: 'revoked', label: t('已吊销', 'Revoked') }]} />
+          <Pending need={t('批量吊销、收回、设置的接口', 'bulk revoke / reclaim / settings endpoints')}>{t('批量操作', 'Bulk actions')}</Pending>
+        </Space>
+        <Table rowKey="device_id" size="middle" dataSource={rows} columns={columns} scroll={{ x: 760 }} data-testid="people-table"
+          onRow={(d) => ({ 'data-testid': 'people-row-' + d.device_id, style: d.revoked ? { opacity: 0.55 } : undefined })}
+          pagination={{ pageSize: 8, showSizeChanger: true, showTotal: (n) => t(`共 ${n} 台`, `${n} total`), size: mobile ? 'small' : 'default' }}
+          locale={{ emptyText: <Empty description={all.length === 0 ? t('还没有人带设备进来。成员在自己电脑上运行 sk pool join；服务器用「服务器」页的一次性命令。', 'Nobody has joined yet. Members run sk pool join; servers use the one-time command on the Servers page.') : t('没有符合条件的设备', 'No matching devices')} /> }} />
+        {noDevice.length > 0 && <Alert style={{ marginTop: 12 }} type="info" showIcon data-testid="people-no-device"
+          message={t(`${noDevice.map((p) => p.name).join('、')} 还没有设备。让 TA 在自己电脑上运行 sk pool join。`, `${noDevice.map((p) => p.name).join(', ')} have no device yet. Ask them to run sk pool join.`)} />}
+      </Card>
+      <DeviceDrawer dev={drawer} onClose={() => setDrawer(null)} onSaved={list.reload} />
+      <Modal open={!!revokeDev} title={t('吊销设备 ', 'Revoke device ') + (revokeDev ? revokeDev.name : '')} onCancel={() => { setRevokeDev(null); setTyped(''); }} okText={t('确认吊销', 'Revoke')} cancelText={t('取消', 'Cancel')}
+        okButtonProps={{ danger: true, disabled: !revokeDev || typed !== revokeDev.name, 'data-testid': 'people-revoke-confirm' }}
+        onOk={() => revoke('/api/v1/admin/devices/' + encodeURIComponent(revokeDev.device_id) + '/revoke', t(`已吊销 ${revokeDev.name}`, `Revoked ${revokeDev.name}`), () => setRevokeDev(null))}>
+        <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('这台设备的租约立刻收回，号池不再给它发令牌；设备手里的令牌最晚 60 分钟后失效。号不用重新登录。', 'The lease ends now and the pool issues no more tokens; the token on the device expires within 60 minutes. Accounts need no re-login.')} />
+        <Typography.Paragraph>{t('请输入设备名确认：', 'Type the device name to confirm: ')}<Typography.Text code>{revokeDev && revokeDev.name}</Typography.Text></Typography.Paragraph>
+        <Input value={typed} onChange={(e) => setTyped(e.target.value)} data-testid="people-revoke-input" />
+      </Modal>
+      <Modal open={!!revokeP} title={t('吊销 ', 'Revoke ') + (revokeP ? revokeP.name : '')} onCancel={() => { setRevokeP(null); setTyped(''); }} okText={t('确认吊销', 'Revoke')} cancelText={t('取消', 'Cancel')}
+        okButtonProps={{ danger: true, disabled: !revokeP || typed !== revokeP.name, 'data-testid': 'people-revoke-person-confirm' }}
+        onOk={() => revoke('/api/v1/admin/people/' + encodeURIComponent(revokeP.person_id) + '/revoke', t(`已吊销 ${revokeP.name}`, `Revoked ${revokeP.name}`), () => setRevokeP(null))}>
+        <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('他的全部设备和租约立刻失效，人标为停用。号池不再给他的设备发令牌，设备手里的令牌最晚 60 分钟后失效；他用过的号不用重新登录。', 'All their devices and leases end now and the person is disabled. Tokens on their devices expire within 60 minutes. Accounts they used need no re-login.')} />
+        <Typography.Paragraph>{t('请输入姓名确认：', 'Type the name to confirm: ')}<Typography.Text code>{revokeP && revokeP.name}</Typography.Text></Typography.Paragraph>
+        <Input value={typed} onChange={(e) => setTyped(e.target.value)} data-testid="people-revoke-person-input" />
+      </Modal>
+    </Page>
+  );
+}
