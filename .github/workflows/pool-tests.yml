@@ -46,3 +46,9 @@ jobs:
             echo "poolsvc/web/dist is out of date: run npm run build in poolsvc/web and commit dist"
             exit 1
           fi
+      - name: Keep the CI build for comparison when dist is out of date
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-dist
+          path: poolsvc/web/dist
