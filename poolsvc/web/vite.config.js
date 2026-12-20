@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { writeFileSync } from 'node:fs';
+import { sourceHash } from './source-hash.mjs';
 
 // base 必须是 /web/：服务端从 /web/ 下发静态文件，index.html 里的资源地址都以它开头。
 //
@@ -15,9 +17,15 @@ const defaultNonceForInjectedStyles = () => ({
     return code.replace(from, 'var csp = option.csp || { nonce: (document.querySelector(\'meta[name="csp-nonce"]\') || {}).content },');
   },
 });
+// 打包完把源码哈希写进 dist，CI 用它检查提交的 dist 没有过期（见 source-hash.mjs）。
+const stampSource = () => ({
+  name: 'stamp-source-hash',
+  closeBundle() { writeFileSync('dist/source-hash.txt', sourceHash() + '\n'); },
+});
+
 export default defineConfig({
   base: '/web/',
-  plugins: [react(), defaultNonceForInjectedStyles()],
+  plugins: [react(), defaultNonceForInjectedStyles(), stampSource()],
   build: {
     outDir: 'dist',
     emptyOutDir: true,

@@ -7,7 +7,8 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "test": "node --test \"src/lib/*.test.js\""
+    "test": "node --test \"src/lib/*.test.js\"",
+    "check-dist": "node check-dist.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "5.6.1",

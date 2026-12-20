@@ -643,11 +643,11 @@ for f in ui/dist/*.mjs; do node --check "$f"; done
 cd poolsvc/web
 npm ci --ignore-scripts
 npm test           # 纯函数的单元测试（node 自带的测试器，不加依赖）
-npm run build      # 改了源码后重新打包（本机能用，但见下面一段）
+npm run build      # 改了源码后重新打包，把 dist 一起提交
 ```
 
-**提交的 dist 以 CI 的打包结果为准**：同一份源码在不同系统上打出来的文件，压缩后的变量名不一样（功能一样，文件名里的哈希不一样），所以 CI 的 `pool-web` 任务在 ubuntu 上重新打包，和提交的 dist 不一致就失败，并把它打出来的 dist 作为 `ci-dist` 附件留下。改了源码后，把那个附件解压到 `poolsvc/web/dist/` 再提交。
+**dist 是本机打的就行**：同一份源码在不同系统上（甚至两次打包）压缩后的变量名和文件名哈希可能不同，功能一样，所以 CI 不逐字节比 dist。`npm run build` 会把源码哈希写进 `dist/source-hash.txt`，CI 的 `npm run check-dist` 重新算源码哈希对比，改了源码没重新打包就失败。
 
-CI（`.github/workflows/pool-tests.yml`）在 ubuntu 上跑 `tests/test_poolsvc_*.py`，也会重新打包并检查提交的 dist 和源码一致。号池的 Python 测试在 Windows 上跑不了（文件没有 0600 权限位），以 CI 为准。
+CI（`.github/workflows/pool-tests.yml`）在 ubuntu 上跑 `tests/test_poolsvc_*.py`，也会检查提交的 dist 是用现在的源码打的，并确认能打包。号池的 Python 测试在 Windows 上跑不了（文件没有 0600 权限位），以 CI 为准。
 
 页面的安全约定：脚本里不用 `innerHTML`、`eval`，不写 `localStorage`、`document.cookie`；`index.html` 由服务端每次请求换一个 nonce，写进 CSP 的 `style-src 'self' 'nonce-…'`（不放 `unsafe-inline`），Ant Design 用同一个 nonce 插样式。后端还没有接口的功能（每日曲线、强制收回单台设备、导出 CSV、批量操作、告警忽略）在页面里是灰色按钮并标「待后端」。

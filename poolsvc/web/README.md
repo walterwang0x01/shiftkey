@@ -8,7 +8,7 @@ npm test           # 纯函数单元测试
 npm run build
 ```
 
-提交的 `dist/` 以 CI（ubuntu、node 22.14.0）的打包结果为准：同一份源码在不同系统上压缩后的变量名不同。改了源码后，把 CI `pool-web` 任务留下的 `ci-dist` 附件解压到 `dist/` 再提交。
+`npm run build` 会把源码哈希写进 `dist/source-hash.txt`；CI 的 `npm run check-dist` 重新算源码哈希，对不上就失败。所以改了源码后要重新打包并提交 `dist/`。不逐字节比较 dist：同一份源码在不同系统上压缩后的变量名和文件名哈希可能不同（功能一样）。
 
 ## 安全约定
 

@@ -248,6 +248,15 @@ class StaticTest(WebBase):
             self.assertTrue(os.path.isfile(os.path.join(W_SRC.DIST, *rel.split("/"))), rel)
         self.assertFalse(os.path.exists(os.path.join(W_SRC.DIST, "src")))
 
+    def test_committed_dist_was_built_from_this_source(self):
+        """dist/source-hash.txt 是打包时写的源码哈希；源码改了没重新打包，这里和 CI 的 check-dist 一样会红。"""
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("没有 node")
+        r = subprocess.run(["node", "check-dist.mjs"], cwd=W_SRC.WEB, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_no_traversal_and_no_other_types(self):
         for path in ("/web/../db.py", "/web/%2e%2e/db.py", "/web/..%2fdb.py", "/web/assets", "/web/nothing.js",
                      "/web/assets/%2e%2e/%2e%2e/config.py", "/web/assets/%2e%2e/%2e%2e/%2e%2e/poolsvc/config.py",

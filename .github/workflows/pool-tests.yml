@@ -37,18 +37,7 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Run the web unit tests
         run: npm test
+      - name: The committed dist must be built from this source
+        run: npm run check-dist
       - name: Build
         run: npm run build
-      - name: The committed dist must match the source
-        run: |
-          if [ -n "$(git status --porcelain -- dist)" ]; then
-            git status --short -- dist
-            echo "poolsvc/web/dist is out of date: run npm run build in poolsvc/web and commit dist"
-            exit 1
-          fi
-      - name: Keep the CI build for comparison when dist is out of date
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-dist
-          path: poolsvc/web/dist
