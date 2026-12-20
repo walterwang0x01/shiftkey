@@ -13,7 +13,7 @@ const React = {
 globalThis.window = { __kirocrew_modules: { react: React } };
 
 const dist = new URL("../ui/dist/", import.meta.url);
-const { poolCounts, NextCard, PoolLine, Ring } = await import(new URL("cards.mjs", dist));
+const { poolCounts, NextCard, PoolLine, Meter } = await import(new URL("cards.mjs", dist));
 const { SlotCell } = await import(new URL("table.mjs", dist));
 const { h } = await import(new URL("core.mjs", dist));
 const { fmtN, poolReady, isNoKiro, predictionText } = await import(new URL("format.mjs", dist));
@@ -96,7 +96,8 @@ switch (process.argv[2]) {
     // 正常：没开通的格不能点，灰色，title 固定
     const cell = SlotCell({ account, region: "us", slot: dead, busy: false, onSwitch: () => {} });
     assert.equal(cell.type, "div");
-    assert.equal(text(cell), "没开通 Kiro");
+    // 格子里现在先有区域名（美国/欧洲），再是说明
+    assert.equal(text(cell), "美国没开通 Kiro");
     assert.ok(hasClass(cell, "blocked"));
     assert.equal(cell.props.title, "Kiro 说这个账号现在没开通 Kiro，切过去也用不了。去 Kiro 网站看看订阅。");
     // 出错：别的错误还是「还没读到」，能点
@@ -133,26 +134,26 @@ switch (process.argv[2]) {
     assert.ok(hasClass(card, "level-near"));
     const bar = find(card, "next-bar");
     assert.ok(bar);
-    assert.equal(Ring(bar.props).props["aria-valuenow"], 98);
+    assert.equal(Meter(bar.props).props["aria-valuenow"], 98);
+    // 条的填充宽度就是已用百分比
     const fillOf = (node) => {
-      const ring = Ring(node.props);
+      const meter = Meter(node.props);
       const walk = (n) => {
         if (!n || typeof n !== "object") return null;
         if (Array.isArray(n)) { for (const x of n) { const f = walk(x); if (f) return f; } return null; }
-        if (n.props && n.props.className === "kf-ring-fill") return n;
+        if (n.props && n.props.className === "kf-bar-fill") return n;
         return walk(n.children);
       };
-      return walk(ring);
+      return walk(meter);
     };
-    const len = 2 * Math.PI * 46;
-    assert.ok(Math.abs(fillOf(bar).props.strokeDashoffset - len * 0.02) < 1e-6, "已用 98%：环填 98%");
+    assert.equal(fillOf(bar).props.style.width, "98%", "已用 98%：条填 98%");
     // 没读数：没有进度条；没有下一格：也没有
     assert.equal(find(NextCard({ next: { ...slot("", 0, false), name: "x" }, busy: false, onSwitch() {} }), "next-bar"), null);
     assert.equal(find(NextCard({ next: null, busy: false, onSwitch() {} }), "next-bar"), null);
     // 边界：超过 100 画满
     const big = NextCard({ next: { ...slot("over"), name: "x", reading: reading(130) }, busy: false, onSwitch() {} });
-    assert.equal(Ring(find(big, "next-bar").props).props["aria-valuenow"], 100);
-    assert.equal(fillOf(find(big, "next-bar")).props.strokeDashoffset, 0);
+    assert.equal(Meter(find(big, "next-bar").props).props["aria-valuenow"], 100);
+    assert.equal(fillOf(find(big, "next-bar")).props.style.width, "100%");
     break;
   }
 

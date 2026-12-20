@@ -415,4 +415,9 @@ export const ZH = {
   "hidden.show": "显示隐藏的 ({count})",
   "hidden.tag": "已隐藏",
   "hidden.attention": "其中 {count} 个要处理",
+  // ---- 侧边栏 v2：新增的几句 ----
+  "ui2.err_title": "读不到账号",
+  "ui2.err_text": "后台没有回应。稍等几秒会自动再试，也可以点重试。",
+  "ui2.retry": "重试",
+  "ui2.empty_title": "还没有账号",
 };

@@ -31,7 +31,7 @@ STATIC_TEST_IDS = {
     "diagnose-item", "diagnose-open", "drift-reminder", "expired-more", "expired-reminder",
     "feishu-block", "feishu-clear", "feishu-form", "feishu-save", "feishu-secret",
     "feishu-state", "feishu-test", "feishu-webhook", "hidden-attention", "hidden-tag", "hide-mi", "language-row",
-    "language-select",
+    "language-select", "list-error", "list-retry",
     "login-company-link-clear", "login-company-link-input", "login-expired", "login-new",
     "manual-switch-gate", "more-tools", "more-toggle",
     "next-bar", "next-card", "next-empty", "next-meta", "next-remaining", "next-switch",

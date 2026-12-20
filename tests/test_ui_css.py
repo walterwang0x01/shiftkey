@@ -20,55 +20,8 @@ DECL_RE = re.compile(r"^[-A-Za-z]+\s*:")
 
 # 合并后仍然出现两次（.kf-card-label 三次）的选择器：每条后面的原因，是「哪个属性挪不动、
 # 夹在中间的是哪个选择器」。清单外的选择器一条都不许重复。
-EXCEPTIONS = {
-    # margin / font 被中间写同一族的 .kf-title 挡住，color 被 .kf-sub 挡住
-    ".kf": "margin、font 被中间的 .kf-title 挡住，color 被 .kf-sub 挡住",
-    # display / flex-wrap 被 .kf-pills 挡住，justify-content 被 .kf-region 挡住
-    ".kf-head": "display、flex-wrap 被 .kf-pills 挡住，justify-content 被 .kf-region 挡住",
-    # margin 被 .kf-sub 挡住，line-height 被 .kf-tag 挡住
-    ".kf-title": "margin 被 .kf-sub 挡住，line-height 被 .kf-tag 挡住",
-    # color 被 .kf-pill 挡住
-    ".kf-sub": "color 被 .kf-pill 挡住",
-    # display / align-items / gap 被 .kf-pill 挡住，flex-wrap 被 .kf-toolbar 挡住
-    ".kf-pills": "display、align-items、gap 被 .kf-pill 挡住，flex-wrap 被 .kf-toolbar 挡住",
-    # display / align-items / gap 被 .kf-actions 挡住，flex-wrap 被 .kf-toolbar .grow 挡住
-    ".kf-toolbar": "display、align-items、gap 被 .kf-actions 挡住，flex-wrap 被 .kf-toolbar .grow 挡住",
-    # font / font-size / border / color 被 .kf-btn.solid 挡住，padding 被 .kf-btn.quiet、
-    # background 被 .kf-btn:hover、cursor 被 .kf-btn[disabled]、white-space 被 .kf-busy 挡住
-    ".kf-btn": "font、font-size、border、color 被 .kf-btn.solid 挡住，padding、background、cursor、white-space 被别的 .kf-btn 变体挡住",
-    # display / align-items 被 .kf-cur 挡住，justify-content 被 .kf-cellacts 挡住，border-bottom 被 .kf-region:last-child 挡住
-    ".kf-region": "display、align-items 被 .kf-cur 挡住，justify-content 被 .kf-cellacts 挡住，border-bottom 被 .kf-region:last-child 挡住",
-    # text-align 被 .kf-code 挡住，color / font-size 被 .kf-foot 挡住
-    ".kf-empty": "text-align 被 .kf-code 挡住，color、font-size 被 .kf-foot 挡住",
-    # color 被 .kf-toast 挡住，font-size 被 .kf-foot code 挡住
-    ".kf-foot": "color 被 .kf-toast 挡住，font-size 被 .kf-foot code 挡住",
-    # background / border / width / box-shadow 都被 .kf-input,.kf-select 挡住
-    ".kf-modal": "background、border、width、box-shadow 都被中间的 .kf-input,.kf-select 挡住",
-    # font-weight 被 .kf-modal 挡住
-    ".kf-modal h3": "font-weight 被中间的 .kf-modal 挡住",
-    # font-size / color 被 .kf-field 挡住
-    ".kf-modal p": "font-size、color 被中间的 .kf-field 挡住",
-    # display 被 .kf-card-label 挡住
-    ".kf-cards": "display 被中间的 .kf-card-label 挡住",
-    # border / background 被 .kf-badge 挡住
-    ".kf-card": "border、background 被中间的 .kf-badge 挡住",
-    # color / display 被 .kf-badge 挡住，align-items 被 .kf-head、gap 被 .kf-stats、line-height 被 .kf-foot 挡住
-    ".kf-card-label": "color、display 被 .kf-badge 挡住，align-items、gap、line-height 被别处写同一族的规则挡住",
-    # font-variant-numeric 被中间的 .kf-big 自己那条（后面一条 .kf-big 之后）挡住
-    ".kf-big": "font-variant-numeric 在中间还有别的 .kf-big 规则写同一族，挪不过去",
-    # color / margin-left 被 .kf-stats 挡住
-    ".kf-big small": "color、margin-left 被中间的 .kf-stats 挡住",
-    # font-size / color 在中间还有别的 .kf-stats 规则写同一族
-    ".kf-stats": "font-size、color 在中间还有别的 .kf-stats 规则写同一族，挪不过去",
-    # font-size 被 .kf-modal,.kf-toast 挡住，color 被 .kf-link 挡住
-    ".kf-fine": "font-size 被 .kf-modal,.kf-toast 挡住，color 被 .kf-link 挡住",
-    # background 被 .kf-bar-fill 挡住
-    ".kf-bar": "background 被中间的 .kf-bar-fill 挡住",
-    # height 被 .kf-head>.kf-btn 挡住
-    ".kf-bar-fill": "height 被中间的 .kf-head>.kf-btn 挡住",
-    # border-bottom 被 .kf-acc:first-child 挡住
-    ".kf-acc:last-child": "border-bottom 被中间的 .kf-acc:first-child 挡住",
-}
+# 侧边栏 v2 重写 CSS 后，同一个选择器在同一个环境里只写一次，没有例外。
+EXCEPTIONS: dict = {}
 
 
 def css_text():
@@ -187,7 +140,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-FONT_STEPS = {11, 12, 13, 16, 20, 28}
+FONT_STEPS = {11, 12, 13, 16, 20, 28, 38}  # 38 只给「现在」卡的大数字
 FONT_SIZE_RE = re.compile(r"font-size:\s*([0-9.]+)px")
 FONT_SHORT_RE = re.compile(r"font:\s*([0-9.]+)px/")
 FONT_JS_RE = re.compile(r'fontSize:\s*"([0-9.]+)px"')
@@ -209,12 +162,12 @@ def font_sizes():
 
 class FontSizeTest(unittest.TestCase):
     def test_sizes_are_six_steps(self):
-        """字号只许是 11 / 12 / 13 / 16 / 20 / 28。"""
+        """字号只许是 11 / 12 / 13 / 16 / 20 / 28 / 38。"""
         bad = sorted({s for s in font_sizes() if s not in {str(v) for v in FONT_STEPS}})
         self.assertEqual(bad, [])
 
     def test_every_step_is_used(self):
-        """六档每档都至少有一处在用（防止表和代码脱节）。"""
+        """七档每档都至少有一处在用（防止表和代码脱节）。"""
         used = {int(float(s)) for s in font_sizes()}
         self.assertEqual(used, FONT_STEPS)
 
@@ -226,28 +179,30 @@ CLASSNAME_RE = re.compile(r'className:\s*"([^"]*)"')
 
 # main 上 ui/dist 里 className 的字符串字面量（拼出来的只收字面量前缀）。
 CLASS_NAMES = {
-    "kf", "kf-account", "kf-account-actions", "kf-account-details", "kf-account-name",
-    "kf-account-row", "kf-actions", "kf-auto-head", "kf-autolog", "kf-badge",
-    "kf-big", "kf-btn", "kf-card kf-alerts", "kf-card kf-auto", "kf-card kf-next",
-    "kf-card", "kf-card kf-now", "kf-card kf-update", "kf-card-label", "kf-cards kf-overview",
-    "kf-cell-current", "kf-cell-left", "kf-cell-switch", "kf-cell-text", "kf-code", "kf-count",
-    "kf-credit-over", "kf-crew-credits", "kf-crew-main", "kf-cur", "kf-detail-error",
-    "kf-detail-identity", "kf-detail-region", "kf-detail-title", "kf-diag-advice",
-    "kf-diag-label", "kf-diag-row", "kf-diag-text", "kf-dot", "kf-dot on", "kf-empty", "kf-err",
-    "kf-expander", "kf-feishu", "kf-field", "kf-fields", "kf-file", "kf-filters", "kf-fine",
-    "kf-fine kf-pick", "kf-foot", "kf-head", "kf-hint", "kf-input", "kf-input kf-search",
-    "kf-line", "kf-linecard kf-crew-line", "kf-link", "kf-mail", "kf-mask", "kf-menu", "kf-mi",
-    "kf-mi danger", "kf-mini-bar", "kf-modal", "kf-mono", "kf-name", "kf-name-button",
-    "kf-next-empty", "kf-order-handle", "kf-order-list", "kf-order-name",
-    "kf-order-row", "kf-order-skip", "kf-pick-label", "kf-pick-option", "kf-pick-text", "kf-pill",
-    "kf-pill bad", "kf-pill good", "kf-pill warn", "kf-pills", "kf-pool-line", "kf-raw",
-    "kf-region", "kf-reminder bad", "kf-reminder warn", "kf-reminder-note", "kf-reminders",
-    "kf-rowend", "kf-rowstart", "kf-sec-title", "kf-select", "kf-sub", "kf-table",
-    "kf-table-head", "kf-table-heading", "kf-table-heading-left", "kf-table-note",
-    "kf-table-section", "kf-tag", "kf-title", "kf-toast", "kf-toolbar", "kf-update-cmds",
-    "kf-ring", "kf-ring-svg", "kf-ring-track", "kf-ring-fill", "kf-ring-center", "kf-pct",
-    "kf-dash", "kf-dash-side", "kf-toolbar kf-more",
-    "kf-updateline", "kf-url", "kf-wait", "kf-warn", "kf-pill ", "kf-reminder ",
+    "kf", "kf-account", "kf-account-actions", "kf-account-details", "kf-account-head",
+    "kf-account-id", "kf-account-name", "kf-account-row", "kf-actions", "kf-auto-head",
+    "kf-autolog", "kf-badge", "kf-bar", "kf-bar-fill", "kf-big", "kf-btn", "kf-card",
+    "kf-card kf-alerts", "kf-card kf-auto", "kf-card kf-next", "kf-card kf-now",
+    "kf-card kf-update", "kf-card-label", "kf-cards kf-overview", "kf-cell-act",
+    "kf-cell-current", "kf-cell-left", "kf-cell-mid", "kf-cell-rg", "kf-cell-switch",
+    "kf-cell-text", "kf-cells", "kf-chev", "kf-code", "kf-count", "kf-credit-over",
+    "kf-crew-credits", "kf-crew-main", "kf-cur", "kf-detail-error", "kf-detail-identity",
+    "kf-detail-region", "kf-detail-title", "kf-diag-advice", "kf-diag-label", "kf-diag-row",
+    "kf-diag-text", "kf-dot", "kf-dot on", "kf-empty", "kf-empty-ring", "kf-empty-ring bad",
+    "kf-err", "kf-expander", "kf-feishu", "kf-field", "kf-fields", "kf-file", "kf-filters",
+    "kf-fine", "kf-fine kf-hero-note", "kf-fine kf-pick", "kf-foot", "kf-head", "kf-hero-name",
+    "kf-hint", "kf-ico", "kf-input", "kf-input kf-search", "kf-lg ", "kf-line",
+    "kf-linecard kf-crew-line", "kf-link", "kf-mail", "kf-mask", "kf-menu", "kf-mi",
+    "kf-mi danger", "kf-mi-sep", "kf-mini-bar", "kf-modal", "kf-mono", "kf-name", "kf-name-button",
+    "kf-next-empty", "kf-next-sub", "kf-order-handle", "kf-order-list", "kf-order-name",
+    "kf-order-row", "kf-order-skip", "kf-pick-label", "kf-pick-option", "kf-pick-text",
+    "kf-pill", "kf-pill ", "kf-pill bad", "kf-pill good", "kf-pill warn", "kf-pills",
+    "kf-pool-line", "kf-raw", "kf-region", "kf-reminder ", "kf-reminder info",
+    "kf-reminder-body", "kf-reminder-note", "kf-reminders", "kf-rowend", "kf-rowstart",
+    "kf-search-wrap", "kf-sec", "kf-sec-title", "kf-seg", "kf-select", "kf-skel", "kf-skel lg",
+    "kf-spin", "kf-sub", "kf-table", "kf-table-heading", "kf-table-note", "kf-table-section",
+    "kf-tag", "kf-title", "kf-toast", "kf-toolbar", "kf-toolbar kf-more", "kf-update-cmds",
+    "kf-url", "kf-wait", "kf-warn", "kf-warn kf-hero-note", "kf-who", "kf-who-name",
 }
 
 
@@ -262,19 +217,19 @@ def toolbar_block():
 
 class StyleTest(unittest.TestCase):
     def test_round_corners_bars_and_pills(self):
-        """容器 12px、控件 8px、进度条 6px 高、小标签带浅底色、数字等宽写在 font 之后。"""
+        """卡片 14px 无边框带浅阴影、弹窗 16px、进度条 6px 高、小标签 10px 带浅底色。"""
         table = effective()
 
         def value(selector, prop):
             """某个选择器某个属性的生效值（没有就返回 None）。"""
             return table.get((None, selector), {}).get(prop)
 
-        self.assertEqual(value(".kf-card", "border-radius"), "12px")
-        self.assertIn("1px", value(".kf-card", "border"))
-        self.assertEqual(value(".kf-modal", "border-radius"), "12px")
+        self.assertEqual(value(".kf-card", "border-radius"), "14px")
+        self.assertEqual(value(".kf-card", "box-shadow"), "var(--shadow-sm)")
+        self.assertEqual(value(".kf-modal", "border-radius"), "16px")
         self.assertEqual(value(".kf-bar", "height"), "6px")
         self.assertEqual(value(".kf-bar", "border-radius"), "3px")
-        self.assertEqual(value(".kf-pill", "border-radius"), "6px")
+        self.assertEqual(value(".kf-pill", "border-radius"), "10px")
         self.assertEqual(value(".kf-pill", "background"), "var(--bg-hover)")
         self.assertEqual(value(".kf-pill", "color"), "var(--muted)")
         self.assertEqual(value(".kf-pill.good", "background"), "var(--ok-subtle)")
@@ -306,10 +261,10 @@ class ToolbarQuietTest(unittest.TestCase):
 
 
 class PageSizeTest(unittest.TestCase):
-    def test_page_has_475_lines(self):
+    def test_page_line_count(self):
         """page.mjs 现在的行数（加「按钮显示可自定义」后）。"""
         with open(PAGE, encoding="utf-8") as f:
-            self.assertEqual(len(f.read().splitlines()), 475)
+            self.assertEqual(len(f.read().splitlines()), 478)
 
 
 class ClassNameTest(unittest.TestCase):

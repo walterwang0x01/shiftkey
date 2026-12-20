@@ -413,4 +413,9 @@ export const EN = {
   "hidden.show": "Show hidden ({count})",
   "hidden.tag": "Hidden",
   "hidden.attention": "{count} need attention",
+  // ---- Sidebar v2: new strings ----
+  "ui2.err_title": "Could not read accounts",
+  "ui2.err_text": "The service did not answer. It retries every few seconds, or tap Retry.",
+  "ui2.retry": "Retry",
+  "ui2.empty_title": "No accounts yet",
 };
