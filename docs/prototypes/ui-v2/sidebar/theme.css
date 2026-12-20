@@ -1,0 +1,42 @@
+/* 模拟 Kiro Crew 的主题变量（只在这里写颜色）。
+   真实 Kiro Crew 会自己提供这些变量，app.css 里一个颜色都不写死。 */
+:root, [data-theme="light"] {
+  --bg: #f4f5f7;
+  --card: #ffffff;
+  --bg-hover: #eef0f3;
+  --bg-accent: #f6f7f9;
+  --border: #e3e6eb;
+  --text: #1c2026;
+  --muted: #6b7380;
+  --accent: #3b6df0;
+  --accent-subtle: #e8eefe;
+  --ok: #1a8f55;
+  --ok-subtle: #e3f5ea;
+  --warn: #b8740a;
+  --warn-subtle: #fdf1d9;
+  --danger: #cf3a3a;
+  --danger-subtle: #fde8e8;
+  --shadow-sm: 0 1px 2px rgba(20, 28, 40, .06);
+  --shadow-md: 0 4px 14px rgba(20, 28, 40, .10);
+  --shadow-lg: 0 18px 48px rgba(20, 28, 40, .22);
+}
+[data-theme="dark"] {
+  --bg: #14161a;
+  --card: #1c1f25;
+  --bg-hover: #272b33;
+  --bg-accent: #20242b;
+  --border: #2d323b;
+  --text: #e8eaee;
+  --muted: #8b93a1;
+  --accent: #7b9cff;
+  --accent-subtle: #25304f;
+  --ok: #4cc38a;
+  --ok-subtle: #1b3a2b;
+  --warn: #e0a23a;
+  --warn-subtle: #3d3015;
+  --danger: #f0716f;
+  --danger-subtle: #432224;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, .45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, .6);
+}
