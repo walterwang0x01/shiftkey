@@ -77,3 +77,16 @@ test("切换确认框：标题有图标，带灰色提示块；提示条有图�
     assert.ok(document.querySelector(".kf-toast svg"), "提示条前有图标");
   } finally { await app.unmount(); }
 });
+test("Crew 忙确认框：按钮顺序是「取消」「仍要切换」", async () => {
+  const next = POOL.slots[1];
+  const app = await mountPage({ "GET /list": LIST, "GET /pool": { ...POOL, next },
+    "POST /use-slot": { ok: false, busy: true, kind: "running", running: 1, sessions: [{ title: "t" }] } });
+  try {
+    await click(q(app, "next-switch"));
+    const modal = document.querySelector(".kf-modal");
+    await click([...modal.querySelectorAll("button")].find((b) => b.textContent.trim() === "切换"));
+    const ids = [...document.querySelectorAll('.kf-modal [data-testid^="crew-confirm-"]')]
+      .map((b) => b.getAttribute("data-testid"));
+    assert.deepEqual(ids, ["crew-confirm-cancel", "crew-confirm-force"]);
+  } finally { await app.unmount(); }
+});

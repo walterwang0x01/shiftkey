@@ -32,10 +32,10 @@ function CrewConfirm(props) {
     h("p", null, bodyFor(reply)),
     h("div", { className: "kf-callout" }, h(Ico, { n: "info", s: 14 }), t("core145")),
     h("div", { className: "kf-rowend" },
-      h(Btn, { solid: true, onClick: props.onForce, "data-testid": "crew-confirm-force" },
-        t("crew.force")),
       h(Btn, { onClick: props.onCancel, "data-testid": "crew-confirm-cancel" },
-        t("crew.cancel"))));
+        t("crew.cancel")),
+      h(Btn, { solid: true, onClick: props.onForce, "data-testid": "crew-confirm-force" },
+        t("crew.force"))));
 }
 
 export { CrewConfirm, bodyFor, titleFor };
