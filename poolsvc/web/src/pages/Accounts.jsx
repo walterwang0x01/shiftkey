@@ -154,7 +154,7 @@ export default function Accounts() {
           staleCount ? t(`${staleCount} 个号读数已过期（超过 2 小时）`, `${staleCount} account(s) have stale readings (> 2 h)`) : ''].filter(Boolean).join(' · ')} />)}
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col xs={24} md={12}>{bigCard(top, t('用得最多的号', 'Most used'), false, 'accounts-big-top')}</Col>
-        <Col xs={24} md={12}>{worst && worst !== top && bigCard(worst, t('超额最多', 'Most overage'), true, 'accounts-big-over')}</Col>
+        <Col xs={24} md={12}>{bigCard(worst, t('超额最多', 'Most overage'), true, 'accounts-big-over')}</Col>
       </Row>
       <Card styles={{ body: { padding: mobile ? 12 : 16 } }}>
         <Space wrap style={{ marginBottom: 16 }}>

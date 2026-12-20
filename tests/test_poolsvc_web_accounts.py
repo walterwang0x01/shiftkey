@@ -209,6 +209,10 @@ class AccountsPageSourceTest(unittest.TestCase):
         self.assertIn("'/remove', { method: 'POST' }", self.src)
         self.assertIn("'/overage', { method: 'POST'", self.src)
 
+    def test_most_overage_card_shows_even_when_it_is_the_most_used_account(self):
+        self.assertIn("bigCard(worst, t('超额最多'", self.src)
+        self.assertNotIn("worst !== top", self.src)
+
     def test_remove_needs_the_typed_alias(self):
         self.assertIn("disabled: !removeFor || confirmText !== removeFor.alias", self.src)
 
