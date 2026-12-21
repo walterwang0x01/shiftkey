@@ -107,6 +107,12 @@ class DeleteTest(UiCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM leases").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM handoffs").fetchone()[0], 0)
 
+    def test_delete_dialog_says_history_usage_and_reconciliation_go_too(self):
+        import os
+        with open(os.path.join(S.ROOT, "poolsvc", "web", "src", "pages", "Accounts.jsx"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("这个号的历史用量和对账记录也会一起删除", src)
+
     def test_delete_refuses_account_that_is_not_removed(self):
         self.add("acc_1", "号一", S.full_cred("one"))
         st, js, _ = self.call("POST", BASE + "/acc_1/delete", body={"alias": "号一"})

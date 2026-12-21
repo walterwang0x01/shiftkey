@@ -193,7 +193,7 @@ export default function Accounts() {
       </Modal>
       <Modal open={!!deleteFor} title={t('彻底删除 ', 'Delete ') + (deleteFor ? deleteFor.alias : '') + '？'} onCancel={() => { setDeleteFor(null); setConfirmText(''); }} okText={t('确认删除', 'Delete')} cancelText={t('取消', 'Cancel')}
         okButtonProps={{ danger: true, disabled: !deleteFor || confirmText !== deleteFor.alias, 'data-testid': 'accounts-delete-confirm' }} onOk={doDelete}>
-        <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('这个号的行、各区域额度、借用记录和用量记录都会删掉，不能恢复。审计记录保留。', 'The account row, its region quotas, leases and usage records are deleted for good. Audit records stay.')} />
+        <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('这个号的行、各区域额度、借用记录和用量记录都会删掉，不能恢复。这个号的历史用量和对账记录也会一起删除。审计记录保留。', 'The account row, its region quotas, leases and usage records are deleted for good. Its usage history and reconciliation records are deleted too. Audit records stay.')} />
         <Typography.Paragraph>{t('请输入账号名确认：', 'Type the alias to confirm: ')}<Typography.Text code>{deleteFor && deleteFor.alias}</Typography.Text></Typography.Paragraph>
         <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder={deleteFor ? deleteFor.alias : ''} data-testid="accounts-delete-input" />
       </Modal>

@@ -80,12 +80,13 @@ class E2ETests(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
 
-    def run_script(self, *args):
+    def run_script(self, *args, **env):
         e = {"PATH": self.bin + ":/usr/bin:/bin", "HOME": self.home, "LOG": self.log, "SHIFTKEY_DIR": self.dir,
              "SHIFTKEY_PYTHON": sys.executable, "SHIFTKEY_WAIT": "0", "SSL_CERT_FILE": self.crt,
              "SHIFTKEY_UNIT_DIR": os.path.join(self.tmp, "units"),
              "SHIFTKEY_USER_UNIT_DIR": os.path.join(self.tmp, "uunits"),
              "SHIFTKEY_LAUNCH_DIR": os.path.join(self.tmp, "agents")}
+        e.update(env)
         return subprocess.run(["sh", SCRIPT, "--url", self.url, *args], capture_output=True, text=True, env=e,
                               timeout=120)
 
@@ -115,12 +116,20 @@ class E2ETests(unittest.TestCase):
         self.check_twice("/auth/device/start")
         self.assertEqual(len(self.service_files()), 1)
 
-    def test_server_code_twice_with_a_fresh_code_each_time(self):
+    def test_server_rerun_with_the_used_code_keeps_sync_on_and_does_not_register_again(self):
+        code = "ABCDE-FGHJK-LMNPQ-RSTUV-W2345-6"
         for i in range(2):
-            r = self.run_script("--code", "ABCDE-FGHJK-LMNPQ-RSTUV-W2345-6")
+            r = self.run_script("--code", code)       # 第二遍码已经用过：已加入的机器不能再走注册
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(FakePool.hits.count("/auth/server/register"), 2)    # 带码就照常加入
+        self.assertEqual(FakePool.hits.count("/auth/server/register"), 1)
+        with open(os.path.join(self.home, ".shiftkey", "settings.json")) as f:
+            self.assertTrue(json.load(f)["pool_sync"])                       # pool-sync 没被关
         self.assertEqual(len(self.service_files()), 1)                       # 服务文件覆盖，不重复
+
+    def test_code_from_environment_variable_joins(self):
+        r = self.run_script(SHIFTKEY_JOIN_CODE="ABCDE-FGHJK-LMNPQ-RSTUV-W2345-6")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(FakePool.hits.count("/auth/server/register"), 1)
 
 
 if __name__ == "__main__":

@@ -87,8 +87,8 @@ def create_code(req):
                     after={"owner": owner[0], "needs_approval": needs}, now=now)
     url = req.app.cfg.public_url.rstrip("/") if req.app.cfg.public_url else ""
     # 有对外地址：一条命令装完（下载客户端、加入、常驻服务）；没有就只给加入命令
-    cmd = ("curl -fsSL %s/install-client.sh | sh -s -- --url %s --code %s --branch %s" % (url, url, code, branch)
-           if url else "sk pool join --code %s" % code)
+    cmd = ("curl -fsSL %s/install-client.sh | SHIFTKEY_JOIN_CODE=%s sh -s -- --url %s --branch %s" % (url, code, url, branch)
+           if url else "SHIFTKEY_JOIN_CODE=%s sk pool join" % code)
     return 201, {"code": code, "command": cmd, "expires_in": servers_db.CODE_TTL_SECS,
                  "expires_at": rfc3339(now + servers_db.CODE_TTL_SECS), "needs_approval": needs}
 

@@ -2,10 +2,11 @@
 # ShiftKey 号池客户端一键安装。两种用法：
 #   个人电脑（Mac/Linux，页面「接入」页）：curl -fsSL <池地址>/install-client.sh | sh -s -- --url <池地址>
 #     用飞书身份加入：终端打出飞书链接，点一次同意，不需要管理员批准。
-#   服务器（页面「服务器」页生成的命令）：... | sh -s -- --url <池地址> --code <一次性码> [--branch <分支>]
+#   服务器（页面「服务器」页生成的命令）：curl ... | SHIFTKEY_JOIN_CODE=<一次性码> sh -s -- --url <池地址> [--branch <分支>]
+#     码走环境变量，不进进程参数（ps 看不到）；旧的 --code <码> 参数仍可用。
 # 做的事：找 python3，缺 cryptography 就在 ~/.shiftkey-pool-venv 建 venv 装上 -> 检查 kiro-cli 并初始化它的库
 #   -> git clone 客户端 -> file-key enable -> set pool-url -> set pool-sync on -> 加入 -> 装常驻服务 shiftkey-pool-watch 并开机自启。
-# 重复运行安全：已加入就不再加入，已装就更新并重启服务。
+# 重复运行安全：已加入就不再加入（带已用过的码重跑也一样，不会关掉 pool-sync），已装就更新并重启服务。
 # 不碰已有的 shiftkey-watch 服务和 ~/.shiftkey 里原有账号；机器上已有 shiftkey-watch 在跑就停下提示，不自己关。
 # 退出码：0 成功，1 失败，2 参数不对，3 已有 shiftkey-watch 在跑。
 set -eu
@@ -18,6 +19,7 @@ LABEL="com.shiftkey.pool-watch"
 
 TMP_UNIT=""
 JOINED=0
+BEFORE=""
 SYNC_ON=0
 
 say() { printf '%s\n' "$*"; }
@@ -41,7 +43,7 @@ valid() {   # valid <名字> <正则> <值>
 }
 
 parse_args() {
-    POOL_URL=""; CODE=""; BRANCH="$DEFAULT_BRANCH"
+    POOL_URL=""; CODE=${SHIFTKEY_JOIN_CODE:-}; BRANCH="$DEFAULT_BRANCH"
     while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || die 2 "参数 $1 缺少值"
         case "$1" in
@@ -137,11 +139,13 @@ enable_file_key() {
 join_pool() {
     enable_file_key
     sk set pool-url "$POOL_URL" || die 1 "设置池地址失败"
+    was_on=0
+    sk settings 2>/dev/null | grep -Eq '^(号池同步|pool sync)' && was_on=1   # 只在开着时才会有这一行
     sk set pool-sync on || die 1 "没有改动这台机器上已有的账号。按上面这句处理好后，重新运行同一条安装命令"
-    SYNC_ON=1
+    [ "$was_on" = 1 ] || SYNC_ON=1      # 本来就开着的开关，失败时不能替它关掉
     if [ -n "$CODE" ]; then
         say "正在加入号池……"
-        sk pool join --code "$CODE" || die 1 "加入号池失败（码可能已过期或已用过，请让管理员重新生成）"
+        ( SHIFTKEY_JOIN_CODE=$CODE; export SHIFTKEY_JOIN_CODE; sk pool join ) || die 1 "加入号池失败（码可能已过期或已用过，请让管理员重新生成）"
     else
         sk pool join --if-new || die 1 "加入号池失败，请重新运行同一条安装命令"
     fi
@@ -219,6 +223,7 @@ main() {
     check_kiro
     check_old_watch
     fetch_client
+    BEFORE=$(ls -1 "$HOME/.shiftkey/accounts" 2>/dev/null || true)   # 安装前已有的账号，结尾只报新增的
     join_pool
     case "$OS" in
         Linux) install_linux ;;
@@ -233,7 +238,10 @@ report_borrowed() {
     n=0; got=""
     while :; do
         got=""
-        for f in "$HOME"/.shiftkey/accounts/*; do [ -e "$f" ] && got=${f##*/} && break; done
+        for f in "$HOME"/.shiftkey/accounts/*; do
+            [ -e "$f" ] || continue
+            printf '%s\n' "$BEFORE" | grep -Fxq -- "${f##*/}" || { got=${f##*/}; break; }
+        done
         [ -n "$got" ] || [ "$n" -ge "${SHIFTKEY_WAIT:-60}" ] && break
         sleep 3; n=$((n + 3))
     done

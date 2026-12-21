@@ -52,6 +52,30 @@ class JoinCodeTests(tj.JoinCase):
         self.run_args("--url", self.pool.url, "--code", "X")
         self.assertEqual(settings.pool_load()["pool_url"], self.pool.url)
 
+    def test_already_joined_device_with_a_used_code_returns_0_and_does_not_register(self):
+        pool_client.save_token(tj.DEV_TOKEN)
+        self.pool.responses[REG] = tj.err(400, "invalid_code")
+        self.assertEqual(self.run_args("--code", "USED-CODE-1234"), 0)
+        self.assertEqual(self.pool.requests, [])
+        self.assertEqual(pool_client.load_token(), tj.DEV_TOKEN)
+        self.assertIn("已经加入过", self.text())
+
+    def test_code_from_environment_is_used_like_the_argument(self):
+        self.pool.responses[REG] = REG_OK
+        self.pool.responses[POLL] = tj.DONE
+        os.environ["SHIFTKEY_JOIN_CODE"] = "ENVC-ODE1-2345"
+        self.addCleanup(os.environ.pop, "SHIFTKEY_JOIN_CODE", None)
+        self.assertEqual(self.run_args(), 0)
+        self.assertEqual(json.loads(self.pool.requests[0]["body"])["code"], "ENVC-ODE1-2345")
+        self.assertEqual(self.pool.requests[0]["path"], "/auth/server/register")
+
+    def test_argument_wins_over_environment(self):
+        self.pool.responses[REG] = tj.err(400, "invalid_code")
+        os.environ["SHIFTKEY_JOIN_CODE"] = "FROM-ENV-0000"
+        self.addCleanup(os.environ.pop, "SHIFTKEY_JOIN_CODE", None)
+        self.run_args("--code", "FROM-ARG-1111")
+        self.assertEqual(json.loads(self.pool.requests[0]["body"])["code"], "FROM-ARG-1111")
+
     def test_bad_usage(self):
         for args in (["--code"], ["--url", "https://x.example"], ["--code", "A", "--code", "B"], ["x"], ["--oops", "1"]):
             self.assertEqual(self.run_args(*args), 2, args)

@@ -66,10 +66,14 @@ def run(args, out=print):
     if opts is None:
         out(i18n.t("pool.join_usage"))
         return 2
+    code = opts.get("--code") or os.environ.get("SHIFTKEY_JOIN_CODE", "")    # 环境变量不进进程参数；--code 保留兼容
+    if code and pool_client.has_token():    # 已加入的机器用旧码重跑：码早用过了，不能当成失败
+        out(i18n.t("pool.join_already"))
+        return 0
     try:
         if opts.get("--url"):
             settings.save({"pool_url": opts["--url"]})
-        return _join_code(out, opts["--code"]) if opts.get("--code") else _join(out)
+        return _join_code(out, code) if code else _join(out)
     except KeyboardInterrupt:
         _clean_tmp()
         out(i18n.t("pool.join_cancelled"))

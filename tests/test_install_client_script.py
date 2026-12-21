@@ -40,6 +40,9 @@ class ScriptCase(unittest.TestCase):
         self.stub = os.path.join(self.tmp, "cli_stub.py")
         with open(self.stub, "w") as f:
             f.write("import os, sys\nopen(os.environ['LOG'], 'a').write('sk ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                    "if sys.argv[1:3] == ['pool', 'join']:\n"
+                    "    open(os.environ['LOG'] + '.code', 'a').write(os.environ.get('SHIFTKEY_JOIN_CODE', '') + '\\n')\n"
+                    "if sys.argv[1:2] == ['settings'] and os.environ.get('PREV_SYNC'):\n    print('pool sync: on')\n"
                     "sys.exit(1 if (os.environ.get('FAIL_JOIN') and sys.argv[1:3] == ['pool', 'join']) "
                     "or (os.environ.get('FAIL_FILEKEY') and sys.argv[1] == 'file-key') "
                     "or (os.environ.get('FAIL_SYNC') and sys.argv[1:4] == ['set', 'pool-sync', 'on']) else 0)\n")
@@ -89,8 +92,8 @@ class StepsTests(ScriptCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("已加入并在后台运行", r.stdout)
         sk = [c for c in self.calls() if c.startswith("sk ")]
-        self.assertEqual(sk, ["sk file-key enable", "sk set pool-url " + URL, "sk set pool-sync on",
-                              "sk pool join --code " + CODE])
+        self.assertEqual(sk, ["sk file-key enable", "sk set pool-url " + URL, "sk settings",
+                              "sk set pool-sync on", "sk pool join"])
         self.assertIn("git clone --quiet --depth 1 --branch feat/x https://github.com/walterwang0x01/shiftkey.git "
                       + self.dir, self.calls())
         unit = self.read(os.path.join(self.unit_dir, "shiftkey-pool-watch.service"))
@@ -139,7 +142,7 @@ class FileKeyAndCleanupTests(ScriptCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         sk = [c for c in self.calls() if c.startswith("sk ")]
         self.assertEqual(sk[0], "sk file-key enable")
-        self.assertIn("sk pool join --code " + CODE, sk)
+        self.assertIn("sk pool join", sk)
         self.assertIn("已加入并在后台运行", r.stdout)
 
     def test_rerun_with_the_real_cli_in_the_same_home_succeeds_twice(self):
@@ -159,7 +162,7 @@ class FileKeyAndCleanupTests(ScriptCase):
         r = self.good(TMPDIR=tmpdir)
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(os.listdir(tmpdir), [])               # 临时文件被清掉
-        self.assertIn("sk pool join --code " + CODE, self.calls())
+        self.assertIn("sk pool join", self.calls())
         self.assertIn("不用重新要码", r.stderr)
         self.assertIn("sk watch", r.stderr)
         self.assertNotIn(CODE, r.stdout + r.stderr)
@@ -168,6 +171,29 @@ class FileKeyAndCleanupTests(ScriptCase):
         r = self.good(FAIL_JOIN="1")
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("不用重新要码", r.stderr)
+
+
+class CodeAndSyncTests(ScriptCase):
+    def test_code_from_env_reaches_join_without_showing_in_arguments(self):
+        r = self.run_script("--url", URL, "--branch", "feat/x", SHIFTKEY_JOIN_CODE=CODE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read(self.log + ".code").split(), [CODE])
+        self.assertNotIn(CODE, self.read(self.log))            # sk 的参数里没有码
+
+    def test_old_code_argument_still_works_and_is_passed_by_env(self):
+        self.assertEqual(self.good().returncode, 0)
+        self.assertEqual(self.read(self.log + ".code").split(), [CODE])
+        self.assertNotIn(CODE, self.read(self.log))
+
+    def test_failed_join_keeps_a_sync_switch_that_was_already_on(self):
+        r = self.good(FAIL_JOIN="1", PREV_SYNC="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("sk set pool-sync off", self.calls())
+
+    def test_failed_join_still_turns_off_a_switch_this_run_turned_on(self):
+        r = self.good(FAIL_JOIN="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sk set pool-sync off", self.calls())
 
 
 class RefusalTests(ScriptCase):

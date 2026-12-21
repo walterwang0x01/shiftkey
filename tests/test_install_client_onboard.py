@@ -17,8 +17,8 @@ class PersonalModeTests(ScriptCase):
         r = self.personal()
         self.assertEqual(r.returncode, 0, r.stderr)
         sk = [c for c in self.calls() if c.startswith("sk ")]
-        self.assertEqual(sk, ["sk file-key enable", "sk set pool-url " + URL, "sk set pool-sync on",
-                              "sk pool join --if-new"])
+        self.assertEqual(sk, ["sk file-key enable", "sk set pool-url " + URL, "sk settings",
+                              "sk set pool-sync on", "sk pool join --if-new"])
         self.assertIn("已加入并在后台运行", r.stdout)
         self.assertIn(URL + "/#/people", r.stdout)
 
@@ -39,9 +39,18 @@ class PersonalModeTests(ScriptCase):
         self.assertEqual(self.calls().count("systemctl restart shiftkey-pool-watch.service"), 2)
 
     def test_reports_the_borrowed_account(self):
-        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", "kiro-01"))
+        # 桩 sk 不会真借号：安装后目录里多出来的才算借到的，装前就有的不算
+        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", "mine"))
+        self.fake("systemctl", 'echo "systemctl $*" >> "$LOG"\ncase "$*" in *is-active*) exit "${ACTIVE:-1}";; esac\n'
+                  'case "$*" in *restart*) mkdir -p "$HOME/.shiftkey/accounts/kiro-01";; esac\n')
         r = self.personal()
         self.assertIn("借到了号 kiro-01", r.stdout)
+
+    def test_own_account_present_before_install_is_not_reported_as_borrowed(self):
+        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", "mine"))
+        r = self.personal()
+        self.assertNotIn("借到了号", r.stdout)
+        self.assertIn("暂时还没借到号", r.stdout)
 
     def test_refused_pool_sync_leaves_everything_alone_and_does_not_join(self):
         self.fake("kiro-cli", 'echo "kiro-cli $*" >> "$LOG"\n')

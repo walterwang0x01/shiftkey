@@ -37,7 +37,7 @@ class QuotaCase(S.PoolCase):
         self.calls.append(("oidc", "token", ""))
         return self.oidc[0], json.dumps(self.oidc[1])
 
-    def account(self, aid, expires_in=3000, status="available"):
+    def account(self, aid, expires_in=10 ** 8, status="available"):
         now = self.clock.now()
         cred = S.full_cred(aid, expires_at=now + expires_in)
         # 令牌里的过期时间要写成 RFC 3339 文本，full_cred 已按 kiro_login._time 生成
@@ -136,24 +136,30 @@ class TokenTests(QuotaCase):
         self.assertNotIn("oidc", {c[0] for c in self.calls})
         self.assertTrue(all(c[2] == "Bearer ACCESS-a1" for c in self.calls))
 
-    def test_expired_token_is_refreshed_through_short_token_and_saved(self):
+    def test_short_token_is_skipped_not_refreshed_here(self):
         self.account("a1", expires_in=60)
-        self.run_job()
-        self.assertIn("oidc", {c[0] for c in self.calls})
-        self.assertTrue(all(c[2] == "Bearer ACCESS-NEW" for c in self.calls if c[0] != "oidc"))
-        stored = json.loads(db.read_account_token(self.conn, self.key, "a1"))
-        self.assertGreater(short_token.access_expiry(stored), self.clock.now() + 3000)
+        cipher_before = self.conn.execute("SELECT token_cipher FROM accounts WHERE id='a1'").fetchone()[0]
+        out = self.run_job()
+        self.assertEqual((out["read"], out["failed"]), ([], ["a1"]))
+        self.assertEqual(self.calls, [])                                       # 没联网：不刷新，也没读额度
+        self.assertEqual(self.conn.execute("SELECT token_cipher FROM accounts WHERE id='a1'").fetchone()[0], cipher_before)
+        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='a1'").fetchone()[0], "available")
 
-    def test_permanent_refresh_failure_marks_relogin_transient_only_logs(self):
+    def test_account_is_read_after_token_refresh_job_has_renewed_the_token(self):
+        from poolsvc import jobs_token_refresh
+        self.account("a1", expires_in=60)
+        self.assertEqual(self.run_job()["failed"], ["a1"])
+        jobs_token_refresh.refresh_due(self.ctx)                                # 唯一写令牌的地方
+        self.assertIn("oidc", {c[0] for c in self.calls})
+        self.assertEqual(self.run_job(advance=300)["read"], ["a1"])             # 失败的号 5 分钟后再读
+        self.assertTrue(all(c[2] == "Bearer ACCESS-NEW" for c in self.calls if c[0] not in ("oidc",)))
+
+    def test_bad_refresh_token_is_not_this_jobs_business(self):
         self.account("p", expires_in=60)
         self.oidc = (400, {"error": "invalid_grant"})
         self.run_job()
-        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='p'").fetchone()[0], "relogin")
-        self.assertEqual(self.conn.execute("SELECT type FROM alerts").fetchall(), [("token_invalid",)])   # 和 token_refresh 一致
-        self.account("x", expires_in=60)
-        self.oidc = (500, {})
-        self.assertEqual(self.run_job()["failed"], ["x"])
-        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='x'").fetchone()[0], "available")
+        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='p'").fetchone()[0], "available")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0], 0)
 
 
 class RegisterTests(QuotaCase):

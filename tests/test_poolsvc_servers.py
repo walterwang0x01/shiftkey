@@ -104,8 +104,8 @@ class FlowTests(ServersCase):
 
     def test_command_is_one_line_that_installs_everything(self):
         st, js = self.call("POST", "/api/v1/admin/servers/codes", {"name": "s", "owner_person_id": "pu"}, who="pa")
-        self.assertEqual(js["command"], "curl -fsSL https://pool.example.test/install-client.sh | sh -s -- "
-                         "--url https://pool.example.test --code %s --branch feat/pool-loop-probe" % js["code"])
+        self.assertEqual(js["command"], "curl -fsSL https://pool.example.test/install-client.sh | SHIFTKEY_JOIN_CODE=%s "
+                         "sh -s -- --url https://pool.example.test --branch feat/pool-loop-probe" % js["code"])
         self.assertNotIn("\n", js["command"])
         self.assertEqual(js["expires_in"], 600)
         self.assertEqual(len(servers_db.normalize_code(js["code"])), 26)       # 26 x 5 = 130 位
