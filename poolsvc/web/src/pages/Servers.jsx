@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Card, Steps, Form, Input, Select, Button, Table, Tag, Space, Alert, Typography, Statistic, Popconfirm, Modal, Empty, Badge, App as AntApp } from 'antd';
+import { Card, Steps, Form, Input, Checkbox, Select, Button, Table, Tag, Space, Alert, Typography, Statistic, Popconfirm, Modal, Empty, Badge, App as AntApp } from 'antd';
 import { PlusOutlined, CheckOutlined, CloseOutlined, SettingOutlined, SwapOutlined, StopOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
@@ -32,7 +32,7 @@ export default function Servers() {
   const gen = async (v) => {
     setBusy(true);
     try {
-      const r = await api(ADMIN + '/codes', { method: 'POST', body: { name: v.name, owner_person_id: v.owner } });
+      const r = await api(ADMIN + '/codes', { method: 'POST', body: { name: v.name, owner_person_id: v.owner, needs_approval: !!v.needs } });
       setCmd({ text: r.command, deadline: Date.parse(r.expires_at) });
     } catch (e) { message.error(e.message); } finally { setBusy(false); }
   };
@@ -75,12 +75,13 @@ export default function Servers() {
       loading={data.loading && !data.data} error={data.error} onRetry={data.reload}>
       {isAdmin && (<>
         <Card title={t('添加服务器', 'Add a server')} style={{ marginBottom: 16 }}>
-          <Steps size="small" responsive current={cmd ? 1 : 0} items={[{ title: t('生成命令', 'Generate command'), description: t('填名称、选负责人', 'Name and owner') }, { title: t('在服务器上粘贴', 'Paste on the server'), description: t('10 分钟内有效，只能用一次', 'Valid 10 min, one use') }, { title: t('回到这里批准', 'Approve here'), description: t('在下面「待批准」', 'In "Pending" below') }]} />
+          <Steps size="small" responsive current={cmd ? 1 : 0} items={[{ title: t('生成命令', 'Generate command'), description: t('填名称、选负责人', 'Name and owner') }, { title: t('在服务器上粘贴', 'Paste on the server'), description: t('10 分钟内有效，只能用一次', 'Valid 10 min, one use') }, { title: t('自动加入', 'Joins by itself'), description: t('默认已批准；勾了「还要批准」才到下面「待批准」点批准', 'Pre-approved; tick "also approve" to approve below') }]} />
           <Form form={form} layout="inline" onFinish={gen} style={{ marginTop: 20, rowGap: 12 }}>
             <Form.Item name="name" rules={[{ required: true, message: t('请填服务器名称', 'Enter a name') }, { max: 64, message: t('最长 64 个字符', 'At most 64 characters') }]}>
               <Input placeholder={t('服务器名称，如 dev-server-03', 'Server name, e.g. dev-server-03')} style={{ width: 260 }} maxLength={64} data-testid="servers-name-input" />
             </Form.Item>
             <Form.Item name="owner" rules={[{ required: true, message: t('请选负责人', 'Choose an owner') }]}><Select placeholder={t('负责人', 'Owner')} style={{ width: 160 }} options={ownerOpts} data-testid="servers-owner-select" /></Form.Item>
+            <Form.Item name="needs" valuePropName="checked"><Checkbox data-testid="servers-needs-approval">{t('粘贴后还要我在这里批准', 'I also want to approve it here after pasting')}</Checkbox></Form.Item>
             <Form.Item><Button type="primary" htmlType="submit" icon={<PlusOutlined />} loading={busy} data-testid="servers-add-button">{t('生成命令', 'Generate')}</Button></Form.Item>
           </Form>
           {cmd && (

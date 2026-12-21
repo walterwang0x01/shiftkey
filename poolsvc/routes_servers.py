@@ -2,7 +2,7 @@
 
 流程：管理员生成码（10 分钟、只能用一次）-> 服务器 sk pool join --code -> 出现在「待批准」
 -> 管理员批准 -> 服务器轮询时才拿到设备令牌（只发一次）。批准前、拒绝后、码过期或用过后都拿不到令牌。
-管理员动作只收网页会话（带 CSRF）。待批准的申请不进 devices 表。
+管理员生成码即视为批准（默认）；生成时勾选「还要批准」才进待批准。管理员动作只收网页会话（带 CSRF）。待批准的申请不进 devices 表。
 """
 from __future__ import annotations
 
@@ -77,18 +77,20 @@ def create_code(req):
     branch = body.get("branch") or DEFAULT_BRANCH
     if not isinstance(branch, str) or not _BRANCH_RE.fullmatch(branch):
         raise _bad("branch 不合法")
+    needs = body.get("needs_approval") is True
     code = servers_db.new_code()
     with db.tx(conn):
-        conn.execute("INSERT INTO join_codes(code_hash, name, owner, created_by, created_at, expires_at) "
-                     "VALUES (?,?,?,?,?,?)", (crypto.hash_token(servers_db.normalize_code(code)), name, owner[0],
-                                              req.identity.person_id, now, now + servers_db.CODE_TTL_SECS))
-        audit.write(conn, req.identity.person_id, "server_code_create", name, after={"owner": owner[0]}, now=now)
+        conn.execute("INSERT INTO join_codes(code_hash, name, owner, created_by, created_at, expires_at, needs_approval) "
+                     "VALUES (?,?,?,?,?,?,?)", (crypto.hash_token(servers_db.normalize_code(code)), name, owner[0],
+                                                req.identity.person_id, now, now + servers_db.CODE_TTL_SECS, int(needs)))
+        audit.write(conn, req.identity.person_id, "server_code_create", name,
+                    after={"owner": owner[0], "needs_approval": needs}, now=now)
     url = req.app.cfg.public_url.rstrip("/") if req.app.cfg.public_url else ""
     # 有对外地址：一条命令装完（下载客户端、加入、常驻服务）；没有就只给加入命令
     cmd = ("curl -fsSL %s/install-client.sh | sh -s -- --url %s --code %s --branch %s" % (url, url, code, branch)
            if url else "sk pool join --code %s" % code)
     return 201, {"code": code, "command": cmd, "expires_in": servers_db.CODE_TTL_SECS,
-                 "expires_at": rfc3339(now + servers_db.CODE_TTL_SECS)}
+                 "expires_at": rfc3339(now + servers_db.CODE_TTL_SECS), "needs_approval": needs}
 
 
 # ---------- 服务器：安装脚本、用码登记、轮询 ----------
@@ -147,12 +149,14 @@ def register_server(req):
             if conn.execute("UPDATE join_codes SET used=1 WHERE code_hash=? AND used=0 AND expires_at>?",
                             (h, now)).rowcount != 1:
                 raise _invalid_code()
-            row = conn.execute("SELECT id, name, owner FROM join_codes WHERE code_hash=?", (h,)).fetchone()
+            row = conn.execute("SELECT id, name, owner, needs_approval FROM join_codes WHERE code_hash=?", (h,)).fetchone()
+            status = "pending" if row[3] else "approved"     # 默认：管理员生成码就是批准
             conn.execute("INSERT INTO server_requests(poll_hash, code_id, name, owner, reported_name, reported_os, "
-                         "created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)",
-                         (crypto.hash_token(poll_code), row[0], row[1], row[2], reported, os_name, now,
+                         "status, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (crypto.hash_token(poll_code), row[0], row[1], row[2], reported, os_name, status, now,
                           now + servers_db.REQUEST_TTL_SECS))
-            audit.write(conn, "server:" + row[1], "server_register", row[1], after={"owner": row[2]}, now=now)
+            audit.write(conn, "server:" + row[1], "server_register", row[1],
+                        after={"owner": row[2], "status": status}, now=now)
     except ApiError as e:
         if e.code == "invalid_code":
             _note_failure(req)

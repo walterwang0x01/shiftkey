@@ -1,19 +1,24 @@
 #!/bin/sh
-# ShiftKey 号池客户端一键安装（服务器用）。由号池页面「添加服务器」生成的命令调用：
-#   curl -fsSL <池地址>/install-client.sh | sh -s -- --url <池地址> --code <一次性码> [--branch <分支>]
-# 做的事：检查 python3 和 cryptography -> git clone 客户端 -> file-key enable -> set pool-url
-#   -> 用一次性码加入（等管理员在页面批准）-> set pool-sync on -> 装常驻服务 shiftkey-pool-watch 并开机自启。
+# ShiftKey 号池客户端一键安装。两种用法：
+#   个人电脑（Mac/Linux，页面「接入」页）：curl -fsSL <池地址>/install-client.sh | sh -s -- --url <池地址>
+#     用飞书身份加入：终端打出飞书链接，点一次同意，不需要管理员批准。
+#   服务器（页面「服务器」页生成的命令）：... | sh -s -- --url <池地址> --code <一次性码> [--branch <分支>]
+# 做的事：找 python3，缺 cryptography 就在 ~/.shiftkey-pool-venv 建 venv 装上 -> 检查 kiro-cli 并初始化它的库
+#   -> git clone 客户端 -> file-key enable -> set pool-url -> set pool-sync on -> 加入 -> 装常驻服务 shiftkey-pool-watch 并开机自启。
+# 重复运行安全：已加入就不再加入，已装就更新并重启服务。
 # 不碰已有的 shiftkey-watch 服务和 ~/.shiftkey 里原有账号；机器上已有 shiftkey-watch 在跑就停下提示，不自己关。
 # 退出码：0 成功，1 失败，2 参数不对，3 已有 shiftkey-watch 在跑。
 set -eu
 
 DEFAULT_REPO="https://github.com/walterwang0x01/shiftkey.git"
 DEFAULT_BRANCH="feat/pool-loop-probe"
+CRYPTO_PIN="cryptography==48.0.1"   # 和 README 里导出脚本用的版本一致
 SERVICE="shiftkey-pool-watch"
 LABEL="com.shiftkey.pool-watch"
 
 TMP_UNIT=""
 JOINED=0
+SYNC_ON=0
 
 say() { printf '%s\n' "$*"; }
 
@@ -22,8 +27,10 @@ finish() {
     rc=$?
     [ -z "$TMP_UNIT" ] || rm -f "$TMP_UNIT"
     if [ "$rc" != 0 ] && [ "$JOINED" = 1 ]; then
-        printf '%s\n' "已加入号池，但常驻服务没装上。一次性码已用掉，不用重新要码：" \
+        printf '%s\n' "已加入号池，但常驻服务没装上。不用重新加入，也不用重新要码：" \
             "先手动运行  $PY $DIR/backend/cli.py watch  （即 sk watch）让它在前台跑起来，再请管理员或自己处理服务安装。" >&2
+    elif [ "$rc" != 0 ] && [ "$SYNC_ON" = 1 ]; then
+        sk set pool-sync off >/dev/null 2>&1 || true   # 没加入成功，不留着开着的同步开关
     fi
 }
 trap finish EXIT
@@ -45,11 +52,11 @@ parse_args() {
         esac
         shift 2
     done
-    [ -n "$POOL_URL" ] && [ -n "$CODE" ] || die 2 "要带 --url 和 --code"
+    [ -n "$POOL_URL" ] || die 2 "要带 --url"
     POOL_URL=${POOL_URL%/}
     REPO=${SHIFTKEY_REPO:-$DEFAULT_REPO}
     valid "--url" '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$' "$POOL_URL"
-    valid "--code" '^[A-Za-z0-9-]{8,64}$' "$CODE"
+    [ -z "$CODE" ] || valid "--code" '^[A-Za-z0-9-]{8,64}$' "$CODE"
     valid "--branch" '^[A-Za-z0-9._/-]{1,100}$' "$BRANCH"
     valid "SHIFTKEY_REPO" '^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+$' "$REPO"
 }
@@ -57,13 +64,32 @@ parse_args() {
 setup_paths() {
     PY=${SHIFTKEY_PYTHON:-$(command -v python3 || true)}
     DIR=${SHIFTKEY_DIR:-$HOME/.shiftkey-pool-client}
+    VENV=${SHIFTKEY_VENV:-$HOME/.shiftkey-pool-venv}
     OS=$(uname -s)
 }
 
+# 找 python3；缺 cryptography 就在自己的目录建 venv 装上（已建好就直接用）
 check_tools() {
-    [ -n "$PY" ] || die 1 "没有 python3，请先安装"
+    [ -n "$PY" ] || die 1 "没有 python3。Mac 运行 xcode-select --install，Debian/Ubuntu 运行 sudo apt install python3 python3-venv，装好后重新运行这条命令"
     command -v git >/dev/null 2>&1 || die 1 "没有 git，请先安装"
-    "$PY" -c 'import cryptography' >/dev/null 2>&1 || die 1 "python3 缺少 cryptography，请先运行：$PY -m pip install cryptography"
+    "$PY" -c 'import cryptography' >/dev/null 2>&1 && return 0
+    if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c 'import cryptography' >/dev/null 2>&1; then
+        say "正在 $VENV 装 $CRYPTO_PIN ……"
+        "$PY" -m venv "$VENV" >/dev/null 2>&1 || die 1 "建 venv 失败，没法装 cryptography（Debian/Ubuntu 先运行 sudo apt install python3-venv）"
+        "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check "$CRYPTO_PIN" || die 1 "装 $CRYPTO_PIN 失败，请检查网络"
+    fi
+    PY="$VENV/bin/python"
+}
+
+# kiro-cli：没有就给官方安装命令；有就先让它自己建本地库（不用用户先跑 whoami）
+check_kiro() {
+    [ -x "$HOME/.local/bin/kiro-cli" ] && PATH="$HOME/.local/bin:$PATH"
+    if ! command -v kiro-cli >/dev/null 2>&1; then
+        say "这台机器还没有 kiro-cli。先运行官方安装命令，装好后重新运行这条命令："
+        say "  curl -fsSL https://cli.kiro.dev/install | bash"
+        exit 1
+    fi
+    kiro-cli whoami >/dev/null 2>&1 || true   # 没登录时它返回非 0，但库已经建好
 }
 
 # 已有 1.9.3 的 shiftkey-watch 在跑：提示后退出，不自己关
@@ -82,8 +108,8 @@ check_old_watch() {
         pgrep -fl 'cli.py watch' 2>/dev/null | grep -v -F "$DIR/backend/cli.py" | grep -q . && found="正在运行的 cli.py watch 进程"
     fi
     if [ -n "$found" ]; then
-        say "这台机器上已有 shiftkey-watch 在运行（$found）。"
-        say "号池客户端不会自己关它。请先手动停掉它（例如 systemctl stop shiftkey-watch），再重新运行这条命令。"
+        say "这台机器上已有不在号池模式的 shiftkey-watch 在运行（$found），为了不动你已有的账号，号池客户端不会自己关它。"
+        say "要改用号池：先运行 systemctl stop shiftkey-watch（Mac 或手动启动的，用你启动它的方式停掉），再重新运行这条安装命令。"
         exit 3
     fi
 }
@@ -107,13 +133,19 @@ enable_file_key() {
     return 0
 }
 
+# C：机器上已有不在号池模式、存了多个账号的 ShiftKey：先于加入检查（打开同步会被拒），码不会白用掉
 join_pool() {
     enable_file_key
     sk set pool-url "$POOL_URL" || die 1 "设置池地址失败"
-    say "正在加入号池，等管理员在页面批准……"
-    sk pool join --code "$CODE" || die 1 "加入号池失败（码可能已过期或已用过，请让管理员重新生成）"
+    sk set pool-sync on || die 1 "没有改动这台机器上已有的账号。按上面这句处理好后，重新运行同一条安装命令"
+    SYNC_ON=1
+    if [ -n "$CODE" ]; then
+        say "正在加入号池……"
+        sk pool join --code "$CODE" || die 1 "加入号池失败（码可能已过期或已用过，请让管理员重新生成）"
+    else
+        sk pool join --if-new || die 1 "加入号池失败，请重新运行同一条安装命令"
+    fi
     JOINED=1
-    sk set pool-sync on || die 1 "打开 pool-sync 失败"
 }
 
 write_unit() {   # write_unit <路径> <用户行> <WantedBy>
@@ -149,12 +181,14 @@ install_linux() {
         rm -f "$TMP_UNIT"
         $priv systemctl daemon-reload
         $priv systemctl enable --now "$SERVICE.service"
+        $priv systemctl restart "$SERVICE.service"
     else   # 没有 root 也没有免密 sudo：退到用户服务，开机自启要用户自己开 linger
         udir=${SHIFTKEY_USER_UNIT_DIR:-$HOME/.config/systemd/user}
         mkdir -p "$udir"
         write_unit "$udir/$SERVICE.service" "" default.target
         systemctl --user daemon-reload
         systemctl --user enable --now "$SERVICE.service"
+        systemctl --user restart "$SERVICE.service"
         say "提示：没有 root 权限，装成了用户服务。要开机自启，请让管理员运行：loginctl enable-linger $(id -un)"
     fi
 }
@@ -182,6 +216,7 @@ main() {
     parse_args "$@"
     setup_paths
     check_tools
+    check_kiro
     check_old_watch
     fetch_client
     join_pool
@@ -190,7 +225,23 @@ main() {
         Darwin) install_mac ;;
         *) die 1 "不支持的系统 $OS" ;;
     esac
-    say "已加入并在后台运行"
+    report_borrowed
+}
+
+# 服务一启动就会借号；最多等 $SHIFTKEY_WAIT 秒（默认 60）看借到了哪个号
+report_borrowed() {
+    n=0; got=""
+    while :; do
+        got=""
+        for f in "$HOME"/.shiftkey/accounts/*; do [ -e "$f" ] && got=${f##*/} && break; done
+        [ -n "$got" ] || [ "$n" -ge "${SHIFTKEY_WAIT:-60}" ] && break
+        sleep 3; n=$((n + 3))
+    done
+    if [ -n "$got" ]; then
+        say "已加入并在后台运行，借到了号 $got。管理页：$POOL_URL/#/people"
+    else
+        say "已加入并在后台运行，暂时还没借到号（池里可能没有空号，服务会继续试）。管理页：$POOL_URL/#/people"
+    fi
 }
 
 if [ -z "${SHIFTKEY_INSTALL_NO_MAIN:-}" ]; then
