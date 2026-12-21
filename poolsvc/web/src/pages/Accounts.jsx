@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Table, Tag, Button, Input, Select, Space, Progress, Dropdown, Modal, Alert, Typography, Card, Row, Col, Empty, App as AntApp } from 'antd';
-import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, ReloadOutlined, DollarOutlined, UserOutlined, RollbackOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, DollarOutlined, UserOutlined, RollbackOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
@@ -31,7 +31,8 @@ export default function Accounts() {
   const { t, lang, mobile, isAdmin } = useApp();
   const { message, modal } = AntApp.useApp();
   const list = useLoad(() => fetchAll('/api/v1/web/accounts'), []);
-  const items = list.data || [];
+  const all = list.data || [];
+  const items = useMemo(() => all.filter((a) => !a.removed), [all]);   // 已移出的号默认不进摘要和列表
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('all');
   const [label, setLabel] = useState('all');
@@ -41,13 +42,16 @@ export default function Accounts() {
   const [labelsVal, setLabelsVal] = useState([]);
   const [removeFor, setRemoveFor] = useState(null);
   const [confirmText, setConfirmText] = useState('');
+  const [deleteFor, setDeleteFor] = useState(null);
 
-  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已停用', 'Disabled'), 'default'] };
+  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已停用', 'Disabled'), 'default'], removed: [t('已移出', 'Removed'), 'default'] };
+  const stOf = (a) => (a.removed ? 'removed' : a.status);
   const allLabels = [...new Set(items.flatMap((a) => a.labels))];
-  const regions = useMemo(() => [...new Set(items.flatMap((a) => a.slots.map((s) => s.region)))]
+  // 区域为空的旧数据：有读数才占一列；没读数的在账号名下写「额度未读到」
+  const regions = useMemo(() => [...new Set(items.flatMap((a) => a.slots.filter((s) => s.region || s.reading_at).map((s) => s.region)))]
     .sort((x, y) => (x === '') - (y === '') || (y === 'us-east-1') - (x === 'us-east-1') || x.localeCompare(y)), [items]);
-  const rows = useMemo(() => items.filter((a) => (status === 'all' || a.status === status) && (label === 'all' || a.labels.includes(label))
-    && a.alias.toLowerCase().includes(q.trim().toLowerCase())), [items, q, status, label]);
+  const rows = useMemo(() => (status === 'removed' ? all : items).filter((a) => (status === 'all' || stOf(a) === status) && (label === 'all' || a.labels.includes(label))
+    && a.alias.toLowerCase().includes(q.trim().toLowerCase())), [all, items, q, status, label]);
   const slot = (a, r) => a.slots.find((s) => s.region === r);
 
   // 顶部摘要和两张大卡
@@ -72,6 +76,10 @@ export default function Accounts() {
     const a = labelsFor;
     if (await act(() => api(BASE + encodeURIComponent(a.account_id) + '/labels', { method: 'PUT', body: { labels: labelsVal.map((s) => s.trim()).filter(Boolean) } }), t('标签已保存', 'Labels saved'))) setLabelsFor(null);
   };
+  const doDelete = async () => {
+    const a = deleteFor;
+    if (await act(() => api(BASE + encodeURIComponent(a.account_id) + '/delete', { method: 'POST', body: { alias: a.alias } }), t(`已彻底删除 ${a.alias}`, `Deleted ${a.alias}`))) { setDeleteFor(null); setConfirmText(''); }
+  };
   const doRemove = async () => {
     const a = removeFor;
     if (await act(() => api(BASE + encodeURIComponent(a.account_id) + '/remove', { method: 'POST' }), t(`已移出 ${a.alias}`, `Removed ${a.alias}`))) { setRemoveFor(null); setConfirmText(''); }
@@ -84,8 +92,10 @@ export default function Accounts() {
           {a.labels.map((l) => <Tag key={l} bordered={false}>{l}</Tag>)}
           {a.allow_overage && <Tag color="warning" bordered={false}>{t('允许超额', 'Overage on')}</Tag>}
           {a.in_review && <Tag color="warning" bordered={false}>{t('闲置复核', 'Idle review')}</Tag>}
+          {!a.removed && a.slots.some((s) => !s.region && !s.reading_at) && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('额度未读到', 'Quota not read yet')}</Typography.Text>}
         </div></div>) },
     { title: t('状态', 'Status'), dataIndex: 'status', width: 120, sorter: (a, b) => a.status.localeCompare(b.status), render: (v, a) => {
+      if (a.removed) return <Tag>{STATUS.removed[0]}</Tag>;
       const stopped = v === 'available' && a.slots.some((s) => s.block_reason === 'stop_line');
       const st = STATUS[v] || [v, 'default'];
       return stopped ? <Tag color="error">{t('停借', 'Stopped')}</Tag> : <Tag color={st[1]}>{st[0]}</Tag>; } },
@@ -95,7 +105,9 @@ export default function Accounts() {
       <span data-testid={'accounts-lend-' + a.account_id}>{a.device_count} / {a.max_devices}{a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}</span>) },
     { title: t('最后被借', 'Last borrowed'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => ago(v, lang, t('从未', 'Never')) },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, fixed: mobile ? undefined : 'right', render: (_, a) => (
-      <Dropdown trigger={['click']} menu={{ items: [
+      <Dropdown trigger={['click']} menu={{ items: a.removed ? [
+        { key: 'delete', icon: <CloseCircleOutlined />, danger: true, label: t('彻底删除', 'Delete for good') },
+      ] : [
         { key: 'labels', icon: <TagOutlined />, label: t('改标签', 'Edit labels') },
         a.status === 'needs_relogin' && { key: 'relogin', icon: <ReloadOutlined />, label: t('重新登录', 'Re-login') },
         { key: 'overage', icon: <DollarOutlined />, label: a.allow_overage ? t('关闭超额', 'Turn off overage') : t('允许超额', 'Allow overage') },
@@ -106,6 +118,7 @@ export default function Accounts() {
         if (key === 'relogin') setRelogin(a);
         if (key === 'overage') askOverage(a);
         if (key === 'remove') setRemoveFor(a);
+        if (key === 'delete') setDeleteFor(a);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'accounts-menu-' + a.account_id} /></Dropdown>) }] : []),
   ];
 
@@ -178,9 +191,15 @@ export default function Accounts() {
         <Select mode="tags" style={{ width: '100%' }} value={labelsVal} onChange={setLabelsVal} placeholder={t('输入后回车', 'Type and press Enter')} tokenSeparators={[',', '，']} status={labelsValid(labelsVal.map((s) => s.trim())) ? undefined : 'error'} data-testid="accounts-labels-input" />
         <Typography.Text type={labelsValid(labelsVal.map((s) => s.trim())) ? 'secondary' : 'danger'} style={{ fontSize: 12 }}>{t('标签只能用字母、数字、_ 和 -，每个最长 32 个字符，最多 20 个。', 'Labels: letters, digits, _ and - only, up to 32 characters each, at most 20.')}</Typography.Text>
       </Modal>
+      <Modal open={!!deleteFor} title={t('彻底删除 ', 'Delete ') + (deleteFor ? deleteFor.alias : '') + '？'} onCancel={() => { setDeleteFor(null); setConfirmText(''); }} okText={t('确认删除', 'Delete')} cancelText={t('取消', 'Cancel')}
+        okButtonProps={{ danger: true, disabled: !deleteFor || confirmText !== deleteFor.alias, 'data-testid': 'accounts-delete-confirm' }} onOk={doDelete}>
+        <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('这个号的行、各区域额度、借用记录和用量记录都会删掉，不能恢复。审计记录保留。', 'The account row, its region quotas, leases and usage records are deleted for good. Audit records stay.')} />
+        <Typography.Paragraph>{t('请输入账号名确认：', 'Type the alias to confirm: ')}<Typography.Text code>{deleteFor && deleteFor.alias}</Typography.Text></Typography.Paragraph>
+        <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder={deleteFor ? deleteFor.alias : ''} data-testid="accounts-delete-input" />
+      </Modal>
       <Modal open={!!removeFor} title={t('移出 ', 'Remove ') + (removeFor ? removeFor.alias : '') + '？'} onCancel={() => { setRemoveFor(null); setConfirmText(''); }} okText={t('确认移出', 'Remove')} cancelText={t('取消', 'Cancel')}
         okButtonProps={{ danger: true, disabled: !removeFor || confirmText !== removeFor.alias, 'data-testid': 'accounts-remove-confirm' }} onOk={doRemove}>
-        {removeFor && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t(`正在用它的 ${removeFor.device_count} 台设备会被收回，下次续租时换号。令牌从池里删除，不能恢复，再入池要重新 push。`, `Devices using it (${removeFor.device_count}) are reclaimed and switch at the next renewal. The token is deleted for good; re-adding needs another push.`)} />}
+        {removeFor && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t(`正在用它的 ${removeFor.device_count} 台设备会被收回，下次续租时换号。令牌从池里删除，不能恢复，再入池要重新登录。账号会先留在「已移出」里，可在那里彻底删除。`, `Devices using it (${removeFor.device_count}) are reclaimed and switch at the next renewal. The token is deleted for good; re-adding needs a new sign-in. The row stays under "Removed", where you can delete it for good.`)} />}
         <Typography.Paragraph>{t('请输入账号名确认：', 'Type the alias to confirm: ')}<Typography.Text code>{removeFor && removeFor.alias}</Typography.Text></Typography.Paragraph>
         <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder={removeFor ? removeFor.alias : ''} data-testid="accounts-remove-input" />
       </Modal>

@@ -23,6 +23,7 @@ def register(app):
     app.route("POST", base + "/push", push, auth.ADMIN)
     app.route("POST", base + "/import", import_, auth.ADMIN, max_body=1 << 20)
     app.route("POST", base + "/{account_id}/remove", remove, auth.ADMIN)
+    app.route("POST", base + "/{account_id}/delete", delete, auth.ADMIN)
     app.route("PUT", base + "/{account_id}/labels", labels, auth.ADMIN)
     app.route("POST", base + "/{account_id}/keep", keep, auth.ADMIN)
     app.route("POST", base + "/{account_id}/overage", overage, auth.ADMIN)
@@ -146,6 +147,21 @@ def remove(req):
                     after={"status": "disabled", "revoked_leases": len(lease_ids), "token_wiped": True},
                     now=req.now)
     return {"account_id": aid, "revoked_leases": len(lease_ids)}
+
+
+def delete(req):
+    """彻底删除：只收已移出的号（停用且令牌已删），body 要带账号名确认；审计保留，另写 account_delete。"""
+    conn, aid = req.conn, req.params["account_id"]
+    _must_exist(conn, aid)
+    alias = conn.execute("SELECT alias FROM accounts WHERE id=?", (aid,)).fetchone()[0]
+    if req.json().get("alias") != alias:
+        raise _bad("请输入账号名确认")
+    with db.tx(conn):
+        if not db.account_removed(conn, aid):
+            raise ApiError(409, "not_removed", "只有已移出的号能彻底删除，先移出")
+        db.delete_account(conn, aid)
+        audit.write(conn, req.identity.person_id, "account_delete", aid, before={"alias": alias}, now=req.now)
+    return {"account_id": aid}
 
 
 def labels(req):
