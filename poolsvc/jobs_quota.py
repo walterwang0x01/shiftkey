@@ -17,7 +17,7 @@ import json
 import logging
 import threading
 
-from . import db, kiro_login, scheduler, short_token
+from . import auto_alias, db, kiro_login, scheduler, short_token
 from .jobs_runner import JobContext
 
 log = logging.getLogger("poolsvc")
@@ -156,6 +156,9 @@ def _read_one(ctx, aid: str) -> bool:
     with db.tx(conn):
         for p in items:
             _write_slot(conn, aid, p, now)
+        email = next((p["email"] for p in items if p["email"]), None)
+        if email:       # 还叫旧自动名的号，拿到邮箱后改成邮箱前缀（人手起的名字不动）
+            auto_alias.rename_if_auto(conn, aid, email, now)
     return True
 
 

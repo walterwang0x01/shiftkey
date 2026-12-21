@@ -4,6 +4,7 @@
 - 令牌包必须是号池能刷新的（有长期令牌、格式认得出），否则这个号 failed，不入池。
 - 一次最多 50 个；同一台设备累计最多 50 个新号（数审计里 account_contribute 的条数）。
 - 已移出的号（令牌已删）不复活，回 failed removed_in_pool：设备据此不清本机的号。
+- 条目带 alias_auto=true（设备替没名字的号按邮箱前缀起的名）时，重名加 -2、-3；人手起的名字不改。
 - 标签、用量读数不收（设备说了不算）；每个新号写审计，actor 是设备所属的人，after 里带设备号和负责人。
 - 号的负责人记成这次接入的人：服务器取登记时选的负责人（server_meta.owner），个人电脑取设备所属的人。存在 config 的 account_owner:<号> 里。
 管理员入池仍走 /api/v1/admin/accounts/*，本文件不改它。
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import json
 
-from . import audit, auth, db, short_token, servers_db
+from . import audit, auth, auto_alias, db, short_token, servers_db
 from .auth import ApiError
 from .routes_accounts import IMPORT_MAX_ITEMS, _check_item, _store
 
@@ -66,6 +67,8 @@ def contribute(req):
                     continue
                 if given >= DEVICE_TOTAL_MAX:
                     raise ApiError(409, "contribute_limit", "这台设备放进号池的号已经够多了")
+                if isinstance(raw, dict) and raw.get("alias_auto") is True:      # 设备按邮箱前缀起的名：重名加 -2、-3
+                    item["alias"] = auto_alias.unique(conn, item["alias"], item["account_id"])
                 _store(req, item)
                 given += 1
                 owner = owner_of_device(conn, who)

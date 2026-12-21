@@ -155,3 +155,20 @@ class ContributeTests(ContribCase):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class AutoAliasTests(ContribCase):
+    def alias(self, aid):
+        return self.conn.execute("SELECT alias FROM accounts WHERE id=?", (aid,)).fetchone()[0]
+
+    def test_auto_alias_gets_suffix_when_name_is_taken(self):
+        st, js, _ = self.call([item("acc_1", "kiro-01", alias_auto=True), item("acc_2", "kiro-01", tag="y", alias_auto=True),
+                               item("acc_3", "kiro-01", tag="z", alias_auto=True)])
+        self.assertEqual(st, 200, js)
+        self.assertEqual([self.alias(a) for a in ("acc_1", "acc_2", "acc_3")], ["kiro-01", "kiro-01-2", "kiro-01-3"])
+
+    def test_hand_named_alias_is_never_changed_even_if_taken(self):
+        self.call([item("acc_1", "kiro-01", alias_auto=True)])
+        st, js, _ = self.call([item("acc_2", "kiro-01", tag="y")])
+        self.assertEqual(self.alias("acc_2"), "kiro-01")
+

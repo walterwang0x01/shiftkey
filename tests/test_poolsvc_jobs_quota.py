@@ -172,3 +172,48 @@ class RegisterTests(QuotaCase):
         self.assertEqual(self.app.cfg.quota_read_secs, 3600)
         with self.assertRaises(ValueError):
             config.load(overrides={"quota_read_secs": 10})
+
+
+class _CallableSet(set):
+    def __call__(self, msg=None):
+        raise AssertionError(msg)
+
+
+class AutoAliasRenameTests(QuotaCase):
+    OLD = "acc_0123456789abcdef"      # 旧自动名 acct-012345
+
+    def setUp(self):
+        super().setUp()
+        # QuotaCase 把 self.fail 当成区域集合用，盖住了 unittest 的 fail()；让这个集合也能被调用，断言失败才是 FAIL 不是 ERROR
+        self.fail = _CallableSet(self.fail)
+
+    def alias(self, aid):
+        return self.conn.execute("SELECT alias FROM accounts WHERE id=?", (aid,)).fetchone()[0]
+
+    def add(self, aid, alias):
+        cred = S.full_cred(aid, expires_at=self.clock.now() + 10 ** 8)
+        db.upsert_account(self.conn, self.key, aid, alias, json.dumps(cred), now=self.clock.now())
+
+    def test_old_auto_name_becomes_email_prefix_with_audit(self):
+        self.add(self.OLD, "acct-012345")
+        self.assertEqual(self.run_job()["read"], [self.OLD])
+        self.assertEqual(self.alias(self.OLD), "a")          # 假 Kiro 返回 a@example.com
+        row = self.conn.execute("SELECT before, after FROM audit WHERE action='account_rename'").fetchone()
+        self.assertIn("acct-012345", row[0])
+        self.assertIn('"a"', row[1])
+        self.assertNotIn("example.com", row[0] + row[1])
+
+    def test_hand_named_account_is_not_renamed(self):
+        self.add(self.OLD, "我起的名字")
+        self.run_job()
+        self.assertEqual(self.alias(self.OLD), "我起的名字")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_rename'").fetchone()[0], 0)
+
+    def test_taken_name_gets_suffix_and_second_run_does_not_rename_again(self):
+        self.add("acc_other", "a")
+        self.add(self.OLD, "acct-012345")
+        self.run_job()
+        self.assertEqual(self.alias(self.OLD), "a-2")
+        self.run_job(advance=4000)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_rename'").fetchone()[0], 1)
+

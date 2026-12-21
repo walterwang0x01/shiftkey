@@ -226,6 +226,20 @@ class PushTests(AdminCase):
         self.assertNotIn("@", first["alias"])
         self.assertIn("更新", self.text)
 
+    def test_default_alias_is_email_local_part(self):
+        self.pool.responses[("POST", "/api/v1/admin/accounts/push")] = (
+            200, {"account_id": "x", "result": "created", "status": "available"}, {})
+        self.run_cmd("push")
+        self.assertEqual(json.loads(self.last()["body"])["alias"], "test.user")
+
+    def test_default_alias_falls_back_when_email_is_missing_or_unusable(self):
+        aid = "acc_0123456789abcdef"
+        self.assertEqual(pool_cmd_admin._default_alias(aid, {"email": ""}), "acct-012345")
+        self.assertEqual(pool_cmd_admin._default_alias(aid), "acct-012345")
+        self.assertEqual(pool_cmd_admin._default_alias(aid, {"email": "@example.com"}), "acct-012345")
+        self.assertEqual(pool_cmd_admin._default_alias(aid, {"email": "x" * 65 + "@example.com"}), "acct-012345")
+        self.assertEqual(pool_cmd_admin._default_alias(aid, {"email": "kiro-01@example.com"}), "kiro-01")
+
     def test_device_token_only_in_header_not_in_target_or_body(self):
         self.pool.responses[("POST", "/api/v1/admin/accounts/push")] = (
             200, {"account_id": "x", "result": "created", "status": "available"}, {})
@@ -283,6 +297,14 @@ class ContributeTests(AdminCase):
             self.assertEqual(item["credential"]["kind"], "full")
         self.assertIn("新放入 1 个，号池里已有 1 个，失败 0 个", self.text)
         self.assert_no_secret_in_output()
+
+    def test_current_login_not_saved_is_named_from_email_and_marked_auto(self):
+        self.pool.responses[self.PATH] = (200, {"results": [
+            {"account_id": "a", "result": "created", "error_code": None}]}, {})
+        items, _ = pool_cmd_admin._contribute_items(self.store)
+        cur = [i for i in items if i["alias"] == "test.user"]
+        self.assertEqual(len(cur), 1, items)
+        self.assertIs(cur[0].get("alias_auto"), True)
 
     def test_one_failed_account_makes_the_command_fail_and_names_it(self):
         self.save_two()

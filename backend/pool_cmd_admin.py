@@ -139,8 +139,15 @@ def _alias_ok(alias):
     return bool(alias) and len(alias) <= 64 and "@" not in alias
 
 
-def _default_alias(account_id):
-    return "acct-" + account_id[4:10]
+def _email_alias(info):
+    """本机登录的邮箱 @ 前面那段；拿不到或不合格返回 None。"""
+    local = ((info or {}).get("email") or "").partition("@")[0].strip()
+    return local if "@" in ((info or {}).get("email") or "") and _alias_ok(local) else None
+
+
+def _default_alias(account_id, info=None):
+    """没人起名的号：优先用邮箱前缀，拿不到才用 acct- 加编号。"""
+    return _email_alias(info) or "acct-" + account_id[4:10]
 
 
 # —— push ——
@@ -180,7 +187,7 @@ def _push(args, out):
     account_id = account_id_of(info)
     if account_id is None:
         return _fail(out, i18n.t("account_store.not_logged_in_current"))
-    alias = opts.get("--alias") or _default_alias(account_id)
+    alias = opts.get("--alias") or _default_alias(account_id, info)
     if not _alias_ok(alias):
         return _fail(out, i18n.t("pool.admin_bad_alias"))
     res = _call(out, pool_client.account_push, account_id, alias, pack_credential(alias, files), labels=labels)
@@ -260,8 +267,12 @@ def _item_of(name, files):
     account_id = account_id_of(account_store.parse_whoami(who))
     if account_id is None:
         return None
-    alias = name if isinstance(name, str) and _alias_ok(name) else _default_alias(account_id)
-    return {"account_id": account_id, "alias": alias, "labels": [], "credential": pack_credential(alias, files)}
+    named = isinstance(name, str) and _alias_ok(name)
+    alias = name if named else _default_alias(account_id, account_store.parse_whoami(who))
+    item = {"account_id": account_id, "alias": alias, "labels": [], "credential": pack_credential(alias, files)}
+    if not named:
+        item["alias_auto"] = True
+    return item
 
 
 # —— contribute ——
@@ -279,8 +290,8 @@ def _contribute_items(store):
     files, info, _why = _current_files(store)
     account_id = account_id_of(info) if files else None
     if account_id and account_id not in seen:
-        alias = _default_alias(account_id)
-        items.append({"account_id": account_id, "alias": alias, "labels": [],
+        alias = _default_alias(account_id, info)
+        items.append({"account_id": account_id, "alias": alias, "labels": [], "alias_auto": True,
                       "credential": pack_credential(alias, files)})
     return items, skipped
 
