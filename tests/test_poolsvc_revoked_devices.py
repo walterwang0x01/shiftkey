@@ -192,14 +192,9 @@ class WebPeopleTest(RevokedCase):
 
 
 class InstallFailFieldsTest(RevokedCase):
-    """装号失败三列由另一条线的迁移加；这里手动加列，看接口把它们带出去、暂停标志按「2 次且 1 小时内」算。"""
+    """装号失败三列由 relogin_guard 那条线的迁移加（db.init 里已有）；看接口把它们带出去、暂停标志按「2 次且 1 小时内」算。"""
 
-    def add_cols(self):
-        for col, ddl in (("install_fail_count", "INTEGER NOT NULL DEFAULT 0"), ("install_fail_at", "REAL"),
-                         ("install_fail_reason", "TEXT NOT NULL DEFAULT ''")):
-            self.conn.execute("ALTER TABLE devices ADD COLUMN %s %s" % (col, ddl))
-
-    def fail(self, count, ago):
+    def set_fail(self, count, ago):
         self.conn.execute("UPDATE devices SET install_fail_count=?, install_fail_at=?, install_fail_reason='写入失败' "
                           "WHERE id='u1-d1'", (count, self.clock.now() - ago))
 
@@ -207,23 +202,26 @@ class InstallFailFieldsTest(RevokedCase):
         st, d = self.web_get("/api/v1/web/people")
         return {x["device_id"]: x for p in d["items"] for x in p["devices"]}["u1-d1"]
 
-    def test_without_columns_no_fields_and_no_error(self):
-        self.assertNotIn("install_paused", self.web_dev())
+    def test_columns_come_from_the_migration(self):
+        self.assertIn("install_fail_count", db._cols(self.conn, "devices"))
+
+    def test_no_failure_means_not_paused(self):
+        d = self.web_dev()
+        self.assertFalse(d["install_paused"])
+        self.assertEqual(d["install_fail_count"], 0)
         st, js, _ = self.call("adm1-d1", "GET", "/api/v1/admin/devices")
         self.assertEqual(st, 200)
-        self.assertNotIn("install_paused", js["items"][0])
+        self.assertFalse(js["items"][0]["install_paused"])
 
     def test_paused_needs_two_fails_within_one_hour(self):
-        self.add_cols()
         for count, ago, paused in ((1, 10, False), (2, 10, True), (3, 3599, True), (2, 3600, False), (0, 10, False)):
-            self.fail(count, ago)
+            self.set_fail(count, ago)
             d = self.web_dev()
             self.assertEqual(d["install_paused"], paused, (count, ago))
             self.assertEqual((d["install_fail_count"], d["install_fail_reason"]), (count, "写入失败"))
 
     def test_admin_device_list_carries_fields_too(self):
-        self.add_cols()
-        self.fail(2, 60)
+        self.set_fail(2, 60)
         st, js, _ = self.call("adm1-d1", "GET", "/api/v1/admin/devices?person_id=u1")
         by = {i["device_id"]: i for i in js["items"]}
         self.assertTrue(by["u1-d1"]["install_paused"])

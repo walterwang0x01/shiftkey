@@ -44,7 +44,19 @@ if ROOT not in sys.path:
 
 import _support  # noqa: E402,F401  进程级 HOME 改向和钥匙串防护
 
-from poolsvc import crypto, db, scheduler  # noqa: E402
+from poolsvc import crypto, db, kiro_login, scheduler  # noqa: E402
+
+
+def _no_network(url, headers, body, timeout=15):
+    """整进程防护：服务端测试绝不连真 AWS / Kiro。要联网行为的测试自己在 app.services 放替身（oidc_post、kiro_login_post）。"""
+    raise AssertionError("test tried a real HTTP call to " + str(url).split("/")[2])
+
+
+_real_http_post = kiro_login.http_post
+kiro_login.http_post = _no_network
+from poolsvc import short_token as _short_token  # noqa: E402
+for _fn in (kiro_login.start, kiro_login.poll, kiro_login.profiles_and_usage, _short_token.refresh):
+    _fn.__defaults__ = tuple(_no_network if d is _real_http_post else d for d in (_fn.__defaults__ or ()))
 
 _TMP_DIRS: list[str] = []
 

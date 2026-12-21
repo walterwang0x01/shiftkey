@@ -385,6 +385,8 @@ class RenewTest(LeaseCase):
         self.assertEqual((cm.exception.status, cm.exception.code), (401, "device_revoked"))
 
     def test_login_error_marks_relogin_alerts_and_asks_switch(self):
+        # 号池自己验号时 AWS 明确说长期令牌作废（替身，不连真 AWS），号才标需重新登录
+        self.app.services["oidc_post"] = lambda url, headers, body, timeout=15: (400, '{"error": "invalid_grant"}')
         lid = self.lease_of("p1")
         st, js = self.renew("p1-d1", lid, None, login_error={"kind": "login_failed"})
         self.assertEqual((st, js["action"], js["reason"]), (200, "switch", "account_needs_relogin"))
