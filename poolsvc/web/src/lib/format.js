@@ -3,6 +3,9 @@ export const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US')
 
 export const pctOf = (s) => (s && s.limit > 0 ? Math.round((s.used / s.limit) * 1000) / 10 : 0);
 
+// 这个号一个区域的读数都没有（新放进池、还没读到额度）。有没有 slot 都算。
+export const noReading = (a) => !(a && a.slots && a.slots.some((s) => s.reading_at));
+
 const REGION_NAMES = { 'us-east-1': ['美国', 'US'], 'eu-central-1': ['欧洲', 'Europe'] };
 export const regionName = (r, lang) => {
   if (!r) return lang === 'zh' ? '区域未读到' : 'Region unknown';

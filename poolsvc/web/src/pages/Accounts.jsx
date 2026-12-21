@@ -6,12 +6,12 @@ import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import AddAccountModal from '../components/AddAccount.jsx';
-import { fmt, pctOf, regionName, ago, labelsValid } from '../lib/format.js';
+import { fmt, pctOf, regionName, ago, labelsValid, noReading } from '../lib/format.js';
 
 const BASE = '/api/v1/admin/accounts/';
 
-function SlotCell({ s, t }) {
-  if (!s) return <Typography.Text type="secondary">{t('没开', 'Not enabled')}</Typography.Text>;
+function SlotCell({ s, t, unread }) {
+  if (!s) return <Typography.Text type="secondary">{unread ? t('还没读到', 'Not read yet') : t('没开', 'Not enabled')}</Typography.Text>;
   if (!s.reading_at) return <Typography.Text type="secondary">{t('读不到额度', 'No reading')}</Typography.Text>;
   const over = s.overage > 0;
   const p = pctOf(s);
@@ -119,7 +119,7 @@ export default function Accounts() {
       const st = STATUS[v] || [v, 'default'];
       return stopped ? <Tag color="error">{t('停借', 'Stopped')}</Tag> : <Tag color={st[1]}>{st[0]}</Tag>; } },
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
-      sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} /> })),
+      sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
     { title: t('设备', 'Devices'), key: 'dev', width: 100, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => (
       <span data-testid={'accounts-lend-' + a.account_id}>{a.device_count} / {a.max_devices}{a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}</span>) },
     { title: t('最后被借', 'Last borrowed'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => ago(v, lang, t('从未', 'Never')) },

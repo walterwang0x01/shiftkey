@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fmt, pctOf, regionName, ago, alertMeta } from './format.js';
+import { fmt, pctOf, regionName, ago, alertMeta, noReading } from './format.js';
 
 test('fmt 加千分位，空值写横线', () => {
   assert.equal(fmt(12345), '12,345');
@@ -35,4 +35,11 @@ test('标签规则和服务端一致', async () => {
   assert.equal(labelsValid(['主力']), false);
   assert.equal(labelsValid(['a'.repeat(33)]), false);
   assert.equal(labelsValid(Array.from({ length: 21 }, (_, i) => 'l' + i)), false);
+});
+
+test('noReading：一个读数都没有才算还没读到', () => {
+  assert.equal(noReading({ slots: [] }), true);
+  assert.equal(noReading({ slots: [{ region: 'us-east-1', reading_at: null }] }), true);
+  assert.equal(noReading({ slots: [{ region: 'us-east-1', reading_at: '2026-12-21T10:00:00Z' }] }), false);
+  assert.equal(noReading(undefined), true);
 });
