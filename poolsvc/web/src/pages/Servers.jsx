@@ -105,7 +105,7 @@ export default function Servers() {
       <DeviceDrawer dev={drawer} onClose={() => setDrawer(null)} onSaved={data.reload} />
       <Modal open={!!revoke} title={t('吊销 ', 'Revoke ') + (revoke ? revoke.name : '') + '？'} okText={t('确认吊销', 'Revoke')} cancelText={t('取消', 'Cancel')} okButtonProps={{ danger: true, 'data-testid': 'servers-revoke-confirm' }} onCancel={() => setRevoke(null)}
         onOk={async () => { const s = revoke; setRevoke(null); await act(() => api('/api/v1/admin/devices/' + encodeURIComponent(s.device_id) + '/revoke', { method: 'POST' }), t('已吊销', 'Revoked')); }}>
-        <Alert type="error" showIcon message={t('租约立刻收回，令牌最晚 60 分钟后失效。', 'The lease ends now; the token expires within 60 minutes.')} />
+        <Alert type="error" showIcon message={t('租约立刻收回；在线设备 1 分钟内收回，关机的设备最晚 1 小时。', 'The lease ends now. Online devices are cut off within 1 minute; devices that are off, within 1 hour at most.')} />
       </Modal>
     </Page>
   );

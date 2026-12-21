@@ -6,6 +6,7 @@ import { useLoad } from '../useLoad.js';
 import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, ago } from '../lib/format.js';
+import { deviceLabel } from '../lib/devices.js';
 
 // 图表库只在这一页用到，进这一页才下载
 const Chart = React.lazy(() => import('../Chart.jsx'));
@@ -57,6 +58,13 @@ export default function Reports() {
               { title: '', key: 'b', width: 160, render: (_, a) => <Progress percent={(a.credit / maxAcc) * 100} showInfo={false} size="small" /> }]} />
           </Card></Col>
         </Row>
+        <Card title={t('每台设备用量', 'Usage per device')} extra={<Typography.Text type="secondary">{t('删掉的设备，用量仍算在原来的人名下', 'Usage of deleted devices still counts for the same person')}</Typography.Text>} style={{ marginTop: 16 }} styles={{ body: { padding: 0 } }} data-testid="reports-per-device">
+          <Table size="small" rowKey={(r) => r.device_id + '|' + r.person_name} dataSource={d.per_device || []} pagination={{ pageSize: 8, size: 'small', hideOnSinglePage: true }}
+            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('这个月还没有数据', 'No data for this month yet')} /> }} columns={[
+              { title: t('设备', 'Device'), key: 'n', render: (_, r) => <span data-testid={'reports-device-' + r.device_id}>{deviceLabel(r, lang)}</span> },
+              { title: t('人员', 'Person'), dataIndex: 'person_name' },
+              { title: t('用量', 'Usage'), dataIndex: 'credit', sorter: (a, b) => a.credit - b.credit, defaultSortOrder: 'descend', width: 100, render: fmt }]} />
+        </Card>
         <Card title={t('每号差额', 'Reconciliation gap')} extra={<Typography.Text type="secondary">{t('号上涨的点数减去设备上报之和，不摊给个人', 'Account increase minus device reports; not charged to people')}</Typography.Text>} style={{ marginTop: 16 }} data-testid="reports-recon">
           <Table size="middle" rowKey="account_id" dataSource={d.recon} pagination={false} scroll={{ x: 520 }} columns={[
             { title: t('账号', 'Account'), dataIndex: 'alias' },

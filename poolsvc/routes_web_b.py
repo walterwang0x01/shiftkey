@@ -9,7 +9,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import audit, auth, device_settings, jobs_reports
+from . import audit, auth, db, device_settings, jobs_reports
 from .auth import ApiError
 from .http_app import json_response, rfc3339
 
@@ -53,12 +53,23 @@ def people(req):
     more = len(rows) > limit
     items = []
     for pid, name, status, role in rows[:limit]:
+        fails = db.install_fail_fields(conn, [r[0] for r in conn.execute(
+            "SELECT id FROM devices WHERE person_id=? AND deleted_at IS NULL", (pid,))], now)
         devices = [{"device_id": did, "name": dname, "os": dos, "revoked": bool(revoked),
-                    "last_report_at": _ts(last), **device_settings.device_view(conn, did, now)}
-                   for did, dname, dos, revoked, last in conn.execute(
+                    "last_report_at": _ts(last), "revoked_at": _ts(rat), "revoked_by": rby_name or rby,
+                    "replaced_revoked": old_at is not None or old_n > 0,
+                    "replaced_revoked_at": _ts(old_at),
+                    **device_settings.device_view(conn, did, now), **fails.get(did, {})}
+                   for did, dname, dos, revoked, last, rat, rby, rby_name, old_n, old_at in conn.execute(
                        "SELECT d.id, d.name, d.os, d.revoked, "
-                       "(SELECT MAX(u.period_end) FROM usage u WHERE u.device_id = d.id) "
-                       "FROM devices d WHERE d.person_id=? ORDER BY d.id", (pid,))]
+                       "(SELECT MAX(u.period_end) FROM usage u WHERE u.device_id = d.id), "
+                       "d.revoked_at, d.revoked_by, (SELECT name FROM people WHERE id = d.revoked_by), "
+                       # 同一个人、同名的、更早接入且已吊销（没删）的设备：新设备是它的替换
+                       "(SELECT COUNT(*) FROM devices o WHERE d.revoked=0 AND o.person_id=d.person_id AND o.name=d.name "
+                       "AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at), "
+                       "(SELECT MAX(o.revoked_at) FROM devices o WHERE d.revoked=0 AND o.person_id=d.person_id "
+                       "AND o.name=d.name AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at) "
+                       "FROM devices d WHERE d.person_id=? AND d.deleted_at IS NULL ORDER BY d.id", (pid,))]
         month_usage = [{"account_id": aid, "alias": alias or aid, "credit": round(credit, 6)}
                        for aid, alias, credit in conn.execute(
                            "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u "
@@ -159,6 +170,14 @@ def reports(req):
     per_person = [{"person_id": pid, "name": name or pid, "credit": round(c, 6)} for pid, name, c in conn.execute(
         "SELECT u.person_id, p.name, SUM(u.credit) FROM usage u LEFT JOIN people p ON p.id = u.person_id "
         "WHERE " + span + " GROUP BY u.person_id ORDER BY u.person_id", (start, end))]
+    # 每台设备的用量。设备行软删除后还在，名字照样查得到；查不到行的（只有测试造数据会这样）按已删除处理
+    per_device = [{"device_id": did, "name": name, "person_name": pname or pid,
+                   "deleted": dele is not None or name is None, "credit": round(c, 6)}
+                  for did, name, pid, pname, dele, c in conn.execute(
+        "SELECT u.device_id, d.name, u.person_id, p.name, COALESCE(d.deleted_at, CASE WHEN d.id IS NULL THEN 0 END), "
+        "SUM(u.credit) FROM usage u LEFT JOIN devices d ON d.id = u.device_id "
+        "LEFT JOIN people p ON p.id = u.person_id WHERE " + span +
+        " GROUP BY u.device_id, u.person_id ORDER BY u.device_id", (start, end))]
     per_account = [{"account_id": aid, "alias": alias or aid, "credit": round(c, 6)} for aid, alias, c in conn.execute(
         "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u LEFT JOIN accounts a ON a.id = u.account_id "
         "WHERE " + span + " GROUP BY u.account_id ORDER BY u.account_id", (start, end))]
@@ -179,5 +198,5 @@ def reports(req):
     stop_count = conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_stop' AND ts >= ? AND ts < ?",
                               (start, end)).fetchone()[0]
     review = jobs_reports.review_list(conn, req.app.cfg, now)    # 规则只此一份，在 T11
-    return {"month": label, "pool_usage_total": total, "per_person": per_person, "per_account": per_account,
-            "recon": recon, "stop_count": stop_count, "review_list": review}
+    return {"month": label, "pool_usage_total": total, "per_person": per_person, "per_device": per_device,
+            "per_account": per_account, "recon": recon, "stop_count": stop_count, "review_list": review}

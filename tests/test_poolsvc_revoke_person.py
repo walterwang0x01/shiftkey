@@ -72,7 +72,7 @@ class RevokePersonTest(A.AdminCase):
         src = W.page("People")
         self.assertIn("'/api/v1/admin/people/'", src)
         self.assertIn("吊销此人", src)
-        self.assertIn("最晚 60 分钟后失效", src)
+        self.assertIn("在线设备 1 分钟内收回；关机的设备最晚 1 小时", src)
         self.assertNotIn("令牌仍在设备上", src)
         # 两个吊销都要先输入名字，确认按钮才能点
         self.assertIn("disabled: !revokeDev || typed !== revokeDev.name", src)

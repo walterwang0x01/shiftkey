@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip } from './devices.js';
+
+const person = { name: '张三', person_id: 'p1' };
+const live = { device_id: 'a', name: 'ip-1', revoked: false, lease: { alias: 'x' }, person };
+const idle = { device_id: 'b', name: 'ip-2', revoked: false, lease: null, person };
+const dead = { device_id: 'c', name: 'ip-1', revoked: true, lease: null, person };
+const all = [live, idle, dead];
+
+test('默认只显示使用中的，已吊销的不混进来', () => {
+  assert.equal(DEFAULT_VIEW, 'use');
+  assert.deepEqual(filterDevices(all, DEFAULT_VIEW, '').map((d) => d.device_id), ['a', 'b']);
+});
+
+test('已吊销视图只有已吊销的', () => {
+  assert.deepEqual(filterDevices(all, 'revoked', '').map((d) => d.device_id), ['c']);
+});
+
+test('在借号、没借号都不含已吊销的', () => {
+  assert.deepEqual(filterDevices(all, 'lease', '').map((d) => d.device_id), ['a']);
+  assert.deepEqual(filterDevices(all, 'none', '').map((d) => d.device_id), ['b']);
+  assert.equal(viewMatch(dead, 'none'), false);
+});
+
+test('搜索按设备名和人名，边界：空白、无匹配', () => {
+  assert.deepEqual(filterDevices(all, 'use', '  IP-2 ').map((d) => d.device_id), ['b']);
+  assert.deepEqual(filterDevices(all, 'use', '张三').length, 2);
+  assert.deepEqual(filterDevices(all, 'use', 'zzz'), []);
+});
+
+test('删除记录：只给管理员、已吊销、非服务器设备', () => {
+  assert.equal(canDelete(dead, true), true);
+  assert.equal(canDelete(dead, false), false);
+  assert.equal(canDelete(live, true), false);
+  assert.equal(canDelete({ ...dead, person: { name: 's', person_id: 'server-pool' } }, true), false);
+});
+
+test('报告页设备名：已删除的写原名', () => {
+  assert.equal(deviceLabel({ deleted: true, name: 'ip-10-77-51-13', device_id: 'x' }, 'zh'), '已删除设备（原名 ip-10-77-51-13）');
+  assert.equal(deviceLabel({ deleted: true, name: 'ip-1', device_id: 'x' }, 'en'), 'Deleted device (was ip-1)');
+  assert.equal(deviceLabel({ deleted: false, name: 'ip-1', device_id: 'x' }, 'zh'), 'ip-1');
+  assert.equal(deviceLabel({ deleted: true, name: '', device_id: 'x9' }, 'zh'), '已删除设备（原名 x9）');
+});
+
+test('吊销时间和人；老数据没有时间', () => {
+  assert.equal(revokedText({ revoked_at: '2026-12-20T08:30:00Z', revoked_by: '管理员' }, 'zh'), '2026-12-20 08:30 UTC · 管理员');
+  assert.equal(revokedText({ revoked_at: null, revoked_by: null }, 'zh'), '吊销时间未知');
+});
+
+test('替换标签的悬停提示', () => {
+  assert.equal(replacedTip({ replaced_revoked_at: '2026-12-20T08:30:00Z' }, 'zh'), '旧设备吊销于 2026-12-20 08:30 UTC');
+  assert.equal(replacedTip({ replaced_revoked_at: null }, 'zh'), '旧设备吊销时间未知');
+});
+
+test('装号失败暂停：带原因；没暂停或没有字段时不显示', () => {
+  assert.equal(installPausedText({ install_paused: true, install_fail_reason: '写入失败' }, 'zh'), '暂停借号（装号失败）：写入失败');
+  assert.equal(installPausedText({ install_paused: true, install_fail_reason: '' }, 'en'), 'Paused (install failed)');
+  assert.equal(installPausedText({ install_paused: false, install_fail_count: 1 }, 'zh'), null);
+  assert.equal(installPausedText({}, 'zh'), null);
+});

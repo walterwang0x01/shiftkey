@@ -52,13 +52,13 @@ def _resolve(conn, type_):
     conn.execute("UPDATE alerts SET handled=1 WHERE type=? AND handled=0", (type_,))
 
 
-def revoke_person(conn, person_id: str, *, now: float) -> dict:
+def revoke_person(conn, person_id: str, *, now: float, by: str = ACTOR) -> dict:
     """吊销一个人：设备全部作废、有效租约收回、人标停用、写审计。号池不再给这些设备发令牌，最晚 60 分钟失效。"""
     with db.tx(conn):
         leases = conn.execute("SELECT id, account_id FROM leases WHERE person_id=? AND revoked_at IS NULL",
                               (person_id,)).fetchall()
-        devices = conn.execute("UPDATE devices SET revoked=1 WHERE person_id=? AND revoked=0",
-                               (person_id,)).rowcount
+        devices = conn.execute("UPDATE devices SET revoked=1, revoked_at=?, revoked_by=? "
+                               "WHERE person_id=? AND revoked=0", (now, by, person_id)).rowcount
         scheduler.revoke_by_person(conn, person_id, now=now)
         marked = []     # 设备只有短期令牌，号不用标需重新登录；号池不再续发，最晚 60 分钟失效
         conn.execute("UPDATE people SET status='disabled' WHERE id=?", (person_id,))

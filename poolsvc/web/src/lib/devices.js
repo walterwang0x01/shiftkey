@@ -1,0 +1,48 @@
+// 纯函数：人员和设备页的筛选、已吊销设备的文字。不碰 DOM，node --test 能直接跑。
+
+// 筛选项：use = 使用中（没吊销的），lease = 在借号，none = 没借号，revoked = 已吊销。默认 use：已吊销的不混在里面。
+export const DEFAULT_VIEW = 'use';
+
+export function viewMatch(d, view) {
+  if (view === 'revoked') return !!d.revoked;
+  if (d.revoked) return false;
+  if (view === 'lease') return !!d.lease;
+  if (view === 'none') return !d.lease;
+  return true;
+}
+
+export const filterDevices = (all, view, q) => {
+  const key = (q || '').trim().toLowerCase();
+  return all.filter((d) => (d.name + d.person.name).toLowerCase().includes(key) && viewMatch(d, view));
+};
+
+// 「删除记录」只给管理员、只给已吊销的、不给服务器设备（服务器在「服务器」页管）
+export const canDelete = (d, isAdmin) => !!isAdmin && !!d.revoked && d.person.person_id !== 'server-pool';
+
+// 报告页的设备名：已删除的写「已删除设备（原名 xxx）」
+export const deviceLabel = (d, lang) => {
+  if (!d.deleted) return d.name;
+  const n = d.name || d.device_id;
+  return lang === 'zh' ? '已删除设备（原名 ' + n + '）' : 'Deleted device (was ' + n + ')';
+};
+
+// 吊销时间和吊销人，一行字；老数据没记过时间
+export const revokedText = (d, lang) => {
+  const zh = lang === 'zh';
+  const when = d.revoked_at ? d.revoked_at.replace('T', ' ').replace(/(:\d\d)?Z$/, ' UTC') : (zh ? '吊销时间未知' : 'revoked at unknown');
+  return d.revoked_by ? when + ' · ' + d.revoked_by : when;
+};
+
+// 「暂停借号（装号失败）」：服务端算好 install_paused（连续 2 次失败且 1 小时内）；没带这个字段就不显示
+export const installPausedText = (d, lang) => {
+  if (!d.install_paused) return null;
+  const head = lang === 'zh' ? '暂停借号（装号失败）' : 'Paused (install failed)';
+  return d.install_fail_reason ? head + '：' + d.install_fail_reason : head;
+};
+
+// 同一个人、同名设备重新接入：旧设备的吊销时间放在悬停提示里
+export const replacedTip = (d, lang) => {
+  const zh = lang === 'zh';
+  if (!d.replaced_revoked_at) return zh ? '旧设备吊销时间未知' : 'Old device revoke time unknown';
+  return (zh ? '旧设备吊销于 ' : 'Old device revoked at ') + revokedText({ revoked_at: d.replaced_revoked_at }, lang);
+};

@@ -122,7 +122,7 @@ def on_renew(conn, device_id: str, body: dict, *, now: float):
 def _items(conn):
     default = pool_default(conn)
     rows = conn.execute("SELECT d.id, d.name, d.os, d.revoked, p.name FROM devices d "
-                        "JOIN people p ON p.id = d.person_id ORDER BY d.id").fetchall()
+                        "JOIN people p ON p.id = d.person_id WHERE d.deleted_at IS NULL ORDER BY d.id").fetchall()
     items = []
     for did, name, dos, revoked, pname in rows:
         r = _row(conn, did)
