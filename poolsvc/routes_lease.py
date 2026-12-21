@@ -34,6 +34,7 @@ def register(app):
     app.route("POST", "/api/v1/leases/{lease_id}/renew", renew, auth.DEVICE)
     app.route("POST", "/api/v1/leases/{lease_id}/switch", switch, auth.DEVICE)
     app.route("POST", "/api/v1/leases/{lease_id}/release", release, auth.DEVICE)
+    app.route("GET", "/api/v1/device/status", device_status, auth.DEVICE)
 
 
 def _mapped(fn):
@@ -413,3 +414,17 @@ def release(req):
         released = scheduler.release(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         _hand_usage(req, who, report)
     return {"released": bool(released)}
+
+
+def device_status(req):
+    """设备每分钟的轻量检查：只读，不发令牌、不算告警、不写库。
+    设备被吊销、人被停用由进门校验回 401/403；租约被收回、不是这台设备的或过了宽限期回 lease_revoked。"""
+    _require_active(req.conn, req.identity)
+    raw = req.query.get("lease_id")
+    if raw:
+        try:
+            scheduler.check_lease(req.conn, int(raw), req.identity.person_id, _cfg(req),
+                                  now=req.now, device_id=req.identity.device_id)
+        except (ValueError, scheduler.LeaseMismatch, scheduler.LeaseRevoked):
+            return {"status": "lease_revoked"}
+    return {"status": "ok"}

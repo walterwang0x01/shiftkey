@@ -255,6 +255,11 @@ def lease_acquire(usage_report=None, region=None, **kw):
     return request("POST", "/api/v1/leases/acquire", body, **kw)
 
 
+def device_status(lease_id=None, **kw):
+    """GET /api/v1/device/status：每分钟一次的轻量检查（只读）。data.status 是 ok 或 lease_revoked；吊销、停用走 401/403。"""
+    return request("GET", "/api/v1/device/status", query={"lease_id": lease_id}, **kw)
+
+
 def lease_renew(lease_id, quota, usage_report=None, login_error=None, credential_version=None,
                 credential_update=None, device_settings=None, settings_version=None, **kw):
     """4.3 POST /api/v1/leases/{lease_id}/renew。quota 读不到传 None；可选字段为 None 就不发。"""

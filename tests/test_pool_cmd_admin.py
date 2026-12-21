@@ -419,7 +419,7 @@ class DevicesLogRevokeTests(AdminCase):
         self.pool.responses[("POST", "/api/v1/admin/devices/dev_1/revoke")] = (
             200, {"device_id": "dev_1", "revoked_leases": 1, "accounts_marked_relogin": ["acc_a1"]}, {})
         self.assertEqual(self.run_cmd("revoke", "dev_1"), 0)
-        self.assertIn("已吊销设备 dev_1：收回 1 个租约。号池不再发令牌，设备上的令牌最晚 60 分钟后失效", self.text)
+        self.assertIn("已吊销设备 dev_1：收回 1 个租约。在线设备 1 分钟内收回；关机的设备最晚 1 小时", self.text)
 
     def test_viewer_revoke_gets_no_permission(self):
         self.pool.responses[("POST", "/api/v1/admin/devices/dev_1/revoke")] = err(403, "forbidden")

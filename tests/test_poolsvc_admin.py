@@ -95,7 +95,7 @@ class RevokeTest(AdminCase):
         st, js, _ = self.call("adm1-d1", "POST", "/api/v1/admin/devices/u1-d1/revoke")
         self.assertEqual(st, 200)
         self.assertEqual(js, {"device_id": "u1-d1", "revoked_leases": 1, "accounts_marked_relogin": [],
-                              "notice": "号池不再给这台设备发令牌，设备手里的令牌最晚 60 分钟后失效。号不用重新登录。"})
+                              "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。"})
         # 令牌立即失效
         st, js, _ = self.call("u1-d1", "POST", "/api/v1/leases/%s/renew" % lid, {"quota": None})
         self.assertEqual((st, js.get("code")), (401, "device_revoked"))

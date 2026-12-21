@@ -300,6 +300,17 @@ class _Tick:
             save_state(self.state, self.root)
         return ok
 
+    def quick_check(self):
+        """每分钟的轻量检查：被吊销或租约被收回就删本机借来的号。连不上、被拒、老服务都静默，等下一次。"""
+        lease = self.state["lease"]
+        if not lease or not lease.get("lease_id") or not self.state["borrowed"]:
+            return
+        res = self.call(pool_client.device_status, lease["lease_id"])
+        if res.kind == pool_client.NOT_YOURS:
+            self.not_yours(res)
+        elif res.kind == pool_client.OK and (res.data or {}).get("status") == "lease_revoked":
+            self.not_yours(pool_client.Result(pool_client.NOT_YOURS, code="lease_revoked"))
+
     def acquire(self):
         kw = {"usage_report": self.report}
         region = _current_region(self.store)
@@ -448,6 +459,14 @@ class _Tick:
             self.say("pool.agent_guard", why=why)
             return
         self.acquire()
+
+
+def quick_check(out, root=None, context=None, store=None, clock=time.time):
+    """sk watch 在两次完整续租之间每分钟调一次。出错一律静默。"""
+    try:
+        _Tick(out, root, context, store, None, clock).quick_check()
+    except Exception:
+        pass
 
 
 def tick(out, root=None, context=None, store=None, read_quota=None, clock=time.time):

@@ -35,7 +35,7 @@ ZH = {
     "pool.admin_revoked_tag": "已吊销  ",
     "pool.admin_log_header": "共 {count} 条记录",
     "pool.admin_log_row": "{ts}  {actor}  {action}  {target}",
-    "pool.admin_revoke_done": "已吊销设备 {device_id}：收回 {leases} 个租约。号池不再发令牌，设备上的令牌最晚 60 分钟后失效，号不用重新登录",
+    "pool.admin_revoke_done": "已吊销设备 {device_id}：收回 {leases} 个租约。在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录",
     "pool.admin_forbidden": "无权限：这个命令只有管理员能用",
     "pool.admin_token_rejected": "号池不认这台设备的令牌，先重新运行 pool join",
     "pool.admin_not_found": "号池里没有这一项",
