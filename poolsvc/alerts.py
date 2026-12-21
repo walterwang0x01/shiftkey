@@ -169,6 +169,22 @@ def _alert_card(app, typ: str, text: str) -> dict:
     return notify.build_card("[号池告警] " + title, color, [text, "**怎么处理**：" + fix], _button_url(app, page))
 
 
+COLOR_NAME = {notify.RED: "红色", notify.ORANGE: "橙色"}
+
+
+def _merged_page(items) -> str:
+    """合并卡片的按钮页面：条目都去同一页就去那页，否则去总览。"""
+    pages = {CARD_META[typ][3] for typ, _ in items}
+    return pages.pop() if len(pages) == 1 else "overview"
+
+
+def _merged_alert_card(app, color: str, items: list) -> dict:
+    """同一轮、同一颜色的多条告警合成一张卡：一行一个号或设备，写清数字、阈值和处理办法。"""
+    lines = ["• %s　**怎么处理**：%s" % (text, CARD_META[typ][2]) for typ, text in items]
+    title = "[号池告警] %d 条%s告警" % (len(items), COLOR_NAME[color])
+    return notify.build_card(title, color, lines, _button_url(app, _merged_page(items)))
+
+
 def _target_label(conn, typ: str, target: str) -> str:
     """恢复卡片里的对象名：号用别名，设备用名字，其余用类型名。不含令牌、邮箱。"""
     if typ in (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF):
@@ -180,13 +196,17 @@ def _target_label(conn, typ: str, target: str) -> str:
     return CARD_META[typ][0]
 
 
-def _send_recovery(conn, app, typ: str, target: str) -> None:
-    """恢复卡片：只发一次，失败不重试、不影响主流程。"""
+def _send_recovery(conn, app, items: list) -> None:
+    """恢复卡片：同一轮恢复的合成一张绿卡。只发一次，失败不重试、不影响主流程。"""
     try:
-        title = CARD_META[typ][0]
-        text = "%s：%s 已恢复" % (title, _target_label(conn, typ, target))
-        card = notify.build_card("[号池告警] 已恢复", notify.GREEN, [text], _button_url(app, CARD_META[typ][3]))
-        notify.send_card(app, "[号池告警] " + text, card)
+        texts = ["%s：%s 已恢复" % (CARD_META[typ][0], _target_label(conn, typ, target)) for typ, target in items]
+        pairs = [(typ, t) for (typ, _), t in zip(items, texts)]
+        if len(texts) == 1:
+            title, lines = "[号池告警] 已恢复", texts
+        else:
+            title, lines = "[号池告警] %d 项已恢复" % len(texts), ["• " + t for t in texts]
+        card = notify.build_card(title, notify.GREEN, lines, _button_url(app, _merged_page(pairs)))
+        notify.send_card(app, "[号池告警] " + "；".join(texts), card)
     except Exception:
         pass
 
@@ -219,17 +239,23 @@ def check_alerts(conn, app, now: float) -> dict:
             if was_sent == 1 and typ in CARD_META:
                 recovered.append((typ, target))
     sent = 0
+    groups = {}         # 颜色 -> [(行 id, 类型, 文字)]：同一轮同一颜色合成一张卡
     for aid, typ, target in conn.execute(
             "SELECT id, type, target FROM alerts WHERE sent=0 AND handled=0 ORDER BY id").fetchall():
         body = texts.get((typ, target))
         if body is None:        # 别处（如 login_locked）刚插入、这一轮没算过文字：留给下一轮
             continue
-        text = "[号池告警] " + body
-        if notify.send_card(app, text, _alert_card(app, typ, body)):
-            conn.execute("UPDATE alerts SET sent=1 WHERE id=?", (aid,))
-            sent += 1
-    for typ, target in recovered:
-        _send_recovery(conn, app, typ, target)
+        groups.setdefault(CARD_META[typ][1], []).append((aid, typ, body))
+    for color, rows in groups.items():
+        items = [(typ, body) for _, typ, body in rows]
+        card = _alert_card(app, *items[0]) if len(rows) == 1 else _merged_alert_card(app, color, items)
+        text = "[号池告警] " + "\n".join(body for _, body in items)
+        if notify.send_card(app, text, card):       # 失败：这几行都保持未发，下一轮一起补发
+            for aid, _, _ in rows:
+                conn.execute("UPDATE alerts SET sent=1 WHERE id=?", (aid,))
+            sent += len(rows)
+    if recovered:
+        _send_recovery(conn, app, recovered)
     return {"new": new, "sent": sent, "resolved": resolved}
 
 

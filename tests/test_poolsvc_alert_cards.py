@@ -136,6 +136,70 @@ class RecoveryTest(CardCase):
         self.assertEqual(len(calls), 1)
 
 
+class MergedCardsTest(CardCase):
+    """同一轮同一颜色只发一张卡；只有一条时和以前一样。"""
+    def setUp(self):
+        super().setUp()
+        now = self.clock.now()
+        for i in range(4, 8):                                 # 再放 4 个健康号：这几条用例里池不会快空
+            db.upsert_account(self.conn, self.key, "ok%d" % i, "好号%d" % i, "T", now=now)
+            db.update_account_usage(self.conn, "ok%d" % i, used=100, quota_limit=10000, overage=0,
+                                    reset_day=None, read_at=now)
+
+    def relogin(self, *ids):
+        for i in ids:
+            db.set_account_status(self.conn, i, "relogin", now=self.clock.now())
+
+    def back(self, *ids):
+        for i in ids:
+            db.set_account_status(self.conn, i, "available", now=self.clock.now())
+
+    def test_two_red_in_one_pass_make_one_card_with_a_line_each(self):
+        self.relogin("ok1", "ok2")
+        self.run_alerts()
+        self.assertEqual(len(self.sent), 1)
+        c = self.card()["elements"][0]["text"]["content"].split("\n")
+        self.assertEqual((self.color(), len(c)), ("red", 2))
+        for line, name in zip(c, ("好号1", "好号2")):
+            self.assertIn(name, line)
+            self.assertIn("怎么处理", line)
+        self.assertEqual(self.button()[0]["actions"][0]["url"], URL + "/#/accounts")
+        self.assertEqual(len(self.rows("token_invalid")), 2)
+        self.assertEqual({r[2] for r in self.rows("token_invalid")}, {1})
+
+    def test_five_recoveries_make_one_green_card(self):
+        self.relogin("ok0", "ok1", "ok2", "ok3")
+        self.run_alerts()
+        self.back("ok0", "ok1", "ok2", "ok3")
+        self.run_alerts()
+        greens = [s for s in self.sent if s.card["header"]["template"] == "green"]
+        self.assertEqual(len(greens), 1)
+        body = greens[0].card["elements"][0]["text"]["content"]
+        for name in ("好号0", "好号1", "好号2", "好号3"):
+            self.assertIn(name, body)
+
+    def test_red_and_orange_in_one_pass_make_two_cards(self):
+        self.relogin("ok1")
+        self.drop_accounts("ok2", "ok3", "ok4", "ok5", "ok6", "ok7")           # 池快空（橙）
+        self.run_alerts()
+        self.assertEqual(sorted(s.card["header"]["template"] for s in self.sent), ["orange", "red"])
+
+    def test_failed_merged_send_keeps_all_rows_unsent_then_resends_one_card(self):
+        calls = []
+
+        def flaky(text):
+            calls.append(text)
+            if len(calls) == 1:
+                raise OSError("down")
+            self.sent.append(text)
+        self.app.services["alert_sender"] = flaky
+        self.relogin("ok1", "ok2")
+        self.run_alerts()
+        self.assertEqual({r[2] for r in self.rows("token_invalid")}, {0})
+        self.run_alerts()
+        self.assertEqual(({r[2] for r in self.rows("token_invalid")}, len(self.sent), len(self.rows())), ({1}, 1, 2))
+
+
 class ThresholdApiTest(ADM.AdminCase):
     def test_viewer_can_read_member_and_viewer_cannot_write(self):
         st, js, _ = self.call("view1-d1", "GET", "/api/v1/admin/config")
