@@ -142,9 +142,49 @@ def has_refresh_token(stored: dict) -> bool:
     return bool(tok.get("refresh_token") or row.get("refresh_token"))
 
 
+def _state_fixed(files: dict, tok: dict):
+    """号池页面登录入池的老令牌包，state.tsv 里配置存的是裸 ARN、缺 auth.idc.region / auth.idc.start-url
+    （kiro_login.build_files 以前的写法）。返回补齐后的 state.tsv 文本（base64），不用改返回 None。
+    补法同 kiro_login.state_tsv：值是 JSON。区域、登录地址取令牌 JSON 里的 region、start_url；配置名取 whoami.json。"""
+    try:
+        rows = {}
+        for line in _unb64(files["state.tsv"]).decode().splitlines():
+            key, _, val = line.partition("\t")
+            rows[key] = bytes.fromhex(val[4:]).decode() if val.startswith("hex:") else val
+        prof = rows["api.codewhisperer.profile"]
+        try:
+            obj = json.loads(prof)
+        except ValueError:
+            obj = None
+        want = dict(rows)
+        if not isinstance(obj, dict):
+            name = ""
+            who = _unb64(files["whoami.json"]).decode().splitlines() if "whoami.json" in files else []
+            if "Profile:" in who and who.index("Profile:") + 1 < len(who):
+                name = who[who.index("Profile:") + 1].strip()
+            want["api.codewhisperer.profile"] = json.dumps({"arn": prof.strip(), "profile_name": name or "KiroProfile"},
+                                                           separators=(",", ":"))
+        if isinstance(tok.get("region"), str) and tok["region"]:
+            want.setdefault("auth.idc.region", json.dumps(tok["region"]))
+        if isinstance(tok.get("start_url"), str) and tok["start_url"]:
+            want.setdefault("auth.idc.start-url", json.dumps(tok["start_url"]))
+    except (KeyError, ValueError, TypeError):
+        return None
+    if want == rows:
+        return None
+    return _b64("".join("%s\thex:%s\n" % (k, v.encode().hex().upper()) for k, v in sorted(want.items())))
+
+
 def short_of(stored: dict) -> dict:
-    """发给设备的令牌包：去掉长期令牌，version 换成过期时刻。认不出来抛 Unsupported，不放行。"""
+    """发给设备的令牌包：去掉长期令牌，version 换成过期时刻。认不出来抛 Unsupported，不放行。
+    老入池的包顺带把 state.tsv 补成 kiro-cli 自己的写法（_state_fixed）。"""
     data, name, files, tok, row = _parse(stored)
+    fixed = _state_fixed(files, tok)
+    if fixed is not None:
+        files = dict(files, **{"state.tsv": fixed})
+        data = dict(data, accounts={name: files})
+        stored = dict(stored, data_b64=base64.b64encode(
+            json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).decode("ascii"))
     exp = expires_epoch(row) or expires_epoch(tok)
     strip = lambda t: {k: v for k, v in t.items() if k != "refresh_token"}          # noqa: E731
     if "refresh_token" in tok or "refresh_token" in row:

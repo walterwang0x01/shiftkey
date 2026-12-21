@@ -15,12 +15,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from . import config, db, notify, scheduler
+from . import config, db, notify, relogin_guard, scheduler
 
 POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF = (
     "pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high")
 FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL = "feishu_sync_failed", "admin_group_small"
-TYPES = (POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF, FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL)
+DEVICE_INSTALL_FAILED = "device_install_failed"   # 设备连续装号失败，已暂停借新号（relogin_guard）；号本身没问题
+TYPES = (POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF, FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL,
+         DEVICE_INSTALL_FAILED)
 EXTERNAL_TEXT = {   # 由别的任务记进表的类型 -> 告警文字（不含人名、邮箱、令牌）
     FEISHU_SYNC_FAILED: "飞书同步出错：有人员或群查询失败，已跳过，下次同步重试",
     ADMIN_GROUP_SMALL: "管理员群人数不足：同步后管理员会少于 2 人，角色没有改",
@@ -32,6 +34,7 @@ CARD_META = {
     TOKEN_INVALID: ("号令牌失效", notify.RED, "到账号页重新登录这个号", "accounts"),
     DEVICE_OFFLINE: ("设备掉线", notify.RED, "到人员和设备页看这台设备，确认机器在线、网络通", "people"),
     FEISHU_SYNC_FAILED: ("飞书同步出错", notify.RED, "到敏感参数页检查飞书应用 ID 和密钥", "people"),
+    DEVICE_INSTALL_FAILED: ("设备装号失败", notify.RED, "到人员和设备页看这台设备的原因，到本机排查 kiro-cli 登录", "people"),
     POOL_LOW: ("池快空", notify.ORANGE, "到账号页加入新号", "accounts"),
     RECON_DIFF: ("对账差额过大", notify.ORANGE, "到报告页看这个号每天的差额", "reports"),
     ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "people"),
@@ -134,6 +137,11 @@ def _conditions(conn, cfg, now: float) -> dict:
             tail = ("持有的租约 %s（北京时间）到期" % datetime.fromtimestamp(exp, BEIJING).strftime("%H:%M")
                     if now < exp + grace else "租约已过期，名额已放回")
             out[(DEVICE_OFFLINE, did)] = "设备 %s 已 %d 分钟没续租，%s" % (name or did, (now - last) // 60, tail)
+    for did, name, n, reason in conn.execute(
+            "SELECT id, name, install_fail_count, install_fail_reason FROM devices WHERE revoked=0 "
+            "AND install_fail_count >= ? AND install_fail_at > ?",
+            (relogin_guard.MAX_FAILS, now - relogin_guard.BLOCK_SECS)):
+        out[(DEVICE_INSTALL_FAILED, did)] = "设备 %s 连续 %d 次装不上借来的号，已暂停给它借新号：%s" % (name or did, n, reason)
     for aid, alias in conn.execute("SELECT id, alias FROM accounts WHERE status='relogin'"):
         out[(TOKEN_INVALID, aid)] = "号 %s 令牌失效，需要重新登录" % alias
     for typ, target in conn.execute("SELECT type, target FROM alerts WHERE handled=0 AND type IN (?,?)",
@@ -166,7 +174,7 @@ def _target_label(conn, typ: str, target: str) -> str:
     if typ in (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF):
         row = conn.execute("SELECT alias FROM accounts WHERE id=?", (target,)).fetchone()
         return "号 %s" % (row[0] if row else target)
-    if typ == DEVICE_OFFLINE:
+    if typ in (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED):
         row = conn.execute("SELECT name FROM devices WHERE id=?", (target,)).fetchone()
         return "设备 %s" % ((row[0] if row and row[0] else target))
     return CARD_META[typ][0]
