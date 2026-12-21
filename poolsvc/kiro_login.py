@@ -133,12 +133,27 @@ def _kiro(access, target, body, region, post):
     return st, _json(text)
 
 
-def profiles_and_usage(access, post=http_post, regions=REGIONS) -> list[dict]:
+_SECRET_RE = re.compile(r"[\w.+-]+@[\w.-]+|eyJ[\w.-]+|[A-Za-z0-9_+/=-]{24,}")
+
+
+def _why(st, body) -> str:
+    """Kiro 报错的一句话：状态码 + 错误类型 + 消息前 200 字；邮箱和像令牌的长串抹掉。"""
+    typ = str(body.get("__type") or body.get("code") or "").rsplit("#", 1)[-1][:80]
+    msg = str(body.get("message") or body.get("Message") or "")[:200]
+    return _SECRET_RE.sub("***", " ".join(x for x in (str(st), typ, msg) if x))
+
+
+def profiles_and_usage(access, post=http_post, regions=REGIONS, diag=None) -> list[dict]:
     """每个 Kiro 配置：{arn, name, region, email, used, limit, overage, resets}。读不到额度的留空，不猜。
-    regions 默认两处都查；定时读额度（jobs_quota）只查号上已有格的区域。"""
+    regions 默认两处都查；定时读额度（jobs_quota）只查号上已有格的区域。
+    diag 给列表就往里记每次调用的结果：{region, step: profiles|usage, ok, why}（登录页用来分原因）。"""
     out = []
+    diag = [] if diag is None else diag
     for region in regions:
         st, body = _kiro(access, "ListAvailableProfiles", {}, region, post)
+        found = st == 200 and bool(body.get("profiles"))
+        diag.append({"region": region, "step": "profiles", "ok": found,
+                     "why": "找到配置" if found else _why(st, body) if st != 200 else "200 返回了空列表"})
         for p in body.get("profiles") or [] if st == 200 else []:
             arn = p.get("arn") if isinstance(p, dict) else None
             if not isinstance(arn, str) or not _ARN_RE.match(arn) or any(o["arn"] == arn for o in out):
@@ -149,6 +164,8 @@ def profiles_and_usage(access, post=http_post, regions=REGIONS) -> list[dict]:
                                                           "isEmailRequired": True}, item["region"], post)
             if st2 == 200:
                 _fill(item, usage)
+            diag.append({"region": item["region"], "step": "usage", "ok": st2 == 200,
+                         "why": "ok" if st2 == 200 else _why(st2, usage)})
             out.append(item)
     return out
 

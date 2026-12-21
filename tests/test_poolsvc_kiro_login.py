@@ -24,6 +24,9 @@ class FakeAws:
         self.token_error = None
         self.profiles = {"us-east-1": [ARN], "eu-central-1": [ARN_EU]}
         self.email = "Dev.User@example.com"
+        self.list_error = None      # (状态码, 回包)：ListAvailableProfiles 报错
+        self.usage_error = None     # 同上：GetUsageLimits 报错
+        self.used = 120.5
 
     def __call__(self, url, headers, body):
         self.calls.append(url)
@@ -42,10 +45,14 @@ class FakeAws:
                 return 400, json.dumps({"error": "authorization_pending"})
             return 200, json.dumps({"accessToken": ACCESS, "refreshToken": REFRESH, "expiresIn": 3600})
         region = "eu-central-1" if "eu-central-1" in url else "us-east-1"
-        if headers["X-Amz-Target"].endswith("ListAvailableProfiles"):
+        listing = headers["X-Amz-Target"].endswith("ListAvailableProfiles")
+        err = self.list_error if listing else self.usage_error
+        if err:
+            return err[0], json.dumps(err[1])
+        if listing:
             return 200, json.dumps({"profiles": [{"arn": a, "profileName": "KiroProfile"} for a in self.profiles[region]]})
         return 200, json.dumps({"userInfo": {"email": self.email}, "usageBreakdownList": [
-            {"resourceType": "CREDIT", "currentUsageWithPrecision": 120.5, "usageLimitWithPrecision": 1000}]})
+            {"resourceType": "CREDIT", "currentUsageWithPrecision": self.used, "usageLimitWithPrecision": 1000}]})
 
 
 class LoginCase(S.PoolCase):
@@ -219,6 +226,45 @@ class GuardTests(LoginCase):
         self.assertEqual((st, js["code"]), (502, "login_failed"))
         self.assertEqual(self.call("start")[0], 200)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0], 0)
+
+    def poll_error(self):
+        self.aws.pending = 0
+        self.call("start")
+        self.clock.advance(6)
+        with self.assertLogs("poolsvc.routes_kiro_login", "WARNING") as logs:
+            st, js, raw = self.call("poll")
+        self.assertEqual((st, js["code"]), (502, "login_failed"))
+        self.assertEqual(self.call("start")[0], 200)
+        self.assertNotIn(ACCESS, raw + "".join(logs.output))
+        return js["message"], "".join(logs.output)
+
+    def test_no_profile_in_both_regions_says_so_with_each_status(self):
+        self.aws.list_error = (403, {"__type": "com.amazon#AccessDeniedException", "message": "User x@example.com has no access"})
+        text, log = self.poll_error()
+        self.assertIn("us-east-1 和 eu-central-1 都没有 Kiro 配置", text)
+        self.assertIn("us-east-1：403 AccessDeniedException User ***", text)
+        self.assertIn("eu-central-1：403", text)
+        self.assertNotIn("x@example.com", text + log)
+        self.assertIn("都没有 Kiro 配置", log)
+
+    def test_usage_error_carries_kiro_status_type_and_message(self):
+        self.aws.usage_error = (400, {"__type": "ValidationException", "message": "bad request. " * 20})
+        text, log = self.poll_error()
+        self.assertIn("找到了 Kiro 配置，但读额度时 Kiro 报错：us-east-1 400 ValidationException " + ("bad request. " * 20)[:200], text)
+        self.assertNotIn(("bad request. " * 20)[:201], text)
+        self.assertIn("读额度时 Kiro 报错", log)
+
+    def test_usage_ok_without_email_has_its_own_text(self):
+        self.aws.email = ""
+        text, log = self.poll_error()
+        self.assertIn("没有返回这个号的邮箱", text)
+        self.assertIn("没有返回这个号的邮箱", log)
+
+    def test_used_up_account_still_joins(self):
+        self.aws.used = 1000
+        ready = self.to_ready()
+        self.assertEqual([(r["used"], r["limit"]) for r in ready["regions"]], [(1000.0, 1000.0)] * 2)
+        self.assertEqual(self.call("confirm", {})[1]["result"], "created")
 
     def test_bad_alias(self):
         self.to_ready()

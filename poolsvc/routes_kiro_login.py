@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import functools
 import json
+import logging
 import re
 import threading
 
@@ -18,6 +19,7 @@ from . import audit, auth, crypto, db, kiro_login
 from .auth import ApiError
 from .routes_skex import OVERWRITE_PREFIX, _save
 
+log = logging.getLogger(__name__)
 READY_TTL_SECS = 600
 _LOCK = threading.Lock()      # 登录会话只有一份，读改写串行
 
@@ -64,6 +66,22 @@ def _mine(req):
 def _fail(req, e):
     req.app.services.pop("kiro_login", None)
     raise ApiError(400 if e.kind != "failed" else 502, "login_" + e.kind, e.text) from None
+
+
+def _no_email_text(diag, profiles) -> str:
+    """入池失败的原因：三种分开说，带 Kiro 原始回复；同一句写进服务端日志。"""
+    if not profiles:
+        per = "；".join("%s：%s" % (d["region"], d["why"]) for d in diag if d["step"] == "profiles")
+        text = ("这个号在 us-east-1 和 eu-central-1 都没有 Kiro 配置。常见原因：登录地址选错了（这个号不属于这个公司登录），"
+                "或者还没给它分配 Kiro 订阅。Kiro 回复：" + per)
+    else:
+        bad = [d for d in diag if d["step"] == "usage" and not d["ok"]]
+        if bad:
+            text = "找到了 Kiro 配置，但读额度时 Kiro 报错：" + "；".join("%s %s" % (d["region"], d["why"]) for d in bad)
+        else:
+            text = "读到了额度，但 Kiro 没有返回这个号的邮箱，没法入池"
+    log.warning("page_login: add refused: %s", text)
+    return text
 
 
 def _mask(email: str) -> str:
@@ -127,12 +145,13 @@ def poll(req):
         tokens = kiro_login.poll(cur["sess"], _post(req), now=req.now)
         if tokens is None:
             return {"status": "pending"}
-        profiles = kiro_login.profiles_and_usage(tokens["access_token"], _post(req))
+        diag = []
+        profiles = kiro_login.profiles_and_usage(tokens["access_token"], _post(req), diag=diag)
     except kiro_login.LoginError as e:
         _fail(req, e)
     emails = [p["email"] for p in profiles if p["email"]]
-    if not profiles or not emails:
-        _fail(req, kiro_login.LoginError("failed", "这个账号没有开通 Kiro，或读不到邮箱"))
+    if not emails:
+        _fail(req, kiro_login.LoginError("failed", _no_email_text(diag, profiles)))
     cur.update(state="ready", tokens=tokens, profiles=profiles, email=emails[0], expires=req.now + READY_TTL_SECS)
     return _ready_view(cur)
 
