@@ -93,7 +93,7 @@ class PythonTests(ScriptCase):
         self.assertIn("ExecStart=%s/bin/python %s/backend/cli.py watch" % (self.venv, self.dir), unit)
 
     def test_no_python3_prints_how_to_install(self):
-        for tool in ("sh", "grep"):                     # PATH 里只留替身目录和这两个，没有 python3
+        for tool in ("sh", "grep", "find", "wc", "tr"):                     # PATH 里只留替身目录和这两个，没有 python3
             os.symlink(shutil.which(tool), os.path.join(self.bin, tool))
         r = self.run_script("--url", URL, SHIFTKEY_PYTHON="", PATH=self.bin)
         self.assertEqual(r.returncode, 1)

@@ -8,7 +8,10 @@
 #   -> git clone 客户端 -> file-key enable -> set pool-url -> set pool-sync on -> 加入 -> 装常驻服务 shiftkey-pool-watch 并开机自启。
 # 重复运行安全：已加入就不再加入（带已用过的码重跑也一样，不会关掉 pool-sync），已装就更新并重启服务。
 # 不碰已有的 shiftkey-watch 服务和 ~/.shiftkey 里原有账号；机器上已有 shiftkey-watch 在跑就停下提示，不自己关。
-# 退出码：0 成功，1 失败，2 参数不对，3 已有 shiftkey-watch 在跑。
+# 机器上已有账号（2 个以上）或已有 shiftkey-watch 在跑时：先检查，什么都不装不写就退出，并给出隔离目录的完整命令。
+# 隔离目录（--home <目录>）：借来的号、kiro-cli 登录、客户端、常驻服务（名字带目录编号，和原有服务不冲突）都放在这个目录里，
+#   不碰原有账号。卸载：sh <目录>/.shiftkey-pool-client/poolsvc/install_client.sh --home <目录> --uninstall
+# 退出码：0 成功，1 失败，2 参数不对，3 已有 shiftkey-watch 在跑，4 本机已有 2 个以上账号。
 set -eu
 
 DEFAULT_REPO="https://github.com/walterwang0x01/shiftkey.git"
@@ -18,6 +21,8 @@ SERVICE="shiftkey-pool-watch"
 LABEL="com.shiftkey.pool-watch"
 
 TMP_UNIT=""
+ISO_HOME=""
+UNINSTALL=0
 JOINED=0
 BEFORE=""
 SYNC_ON=0
@@ -30,7 +35,7 @@ finish() {
     [ -z "$TMP_UNIT" ] || rm -f "$TMP_UNIT"
     if [ "$rc" != 0 ] && [ "$JOINED" = 1 ]; then
         printf '%s\n' "已加入号池，但常驻服务没装上。不用重新加入，也不用重新要码：" \
-            "先手动运行  $PY $DIR/backend/cli.py watch  （即 sk watch）让它在前台跑起来，再请管理员或自己处理服务安装。" >&2
+            "先手动运行  ${ISO_HOME:+HOME=$ISO_HOME }$PY $DIR/backend/cli.py watch  （即 sk watch）让它在前台跑起来，再请管理员或自己处理服务安装。" >&2
     elif [ "$rc" != 0 ] && [ "$SYNC_ON" = 1 ]; then
         sk set pool-sync off >/dev/null 2>&1 || true   # 没加入成功，不留着开着的同步开关
     fi
@@ -45,19 +50,23 @@ valid() {   # valid <名字> <正则> <值>
 parse_args() {
     POOL_URL=""; CODE=${SHIFTKEY_JOIN_CODE:-}; BRANCH="$DEFAULT_BRANCH"
     while [ $# -gt 0 ]; do
+        [ "$1" != --uninstall ] || { UNINSTALL=1; shift; continue; }
         [ $# -ge 2 ] || die 2 "参数 $1 缺少值"
         case "$1" in
             --url) POOL_URL=$2 ;;
             --code) CODE=$2 ;;
             --branch) BRANCH=$2 ;;
+            --home) ISO_HOME=${2%/} ;;
             *) die 2 "不认识的参数 $1" ;;
         esac
         shift 2
     done
-    [ -n "$POOL_URL" ] || die 2 "要带 --url"
+    [ "$UNINSTALL" = 1 ] || [ -n "$POOL_URL" ] || die 2 "要带 --url"
+    [ "$UNINSTALL" = 0 ] || [ -n "$ISO_HOME" ] || die 2 "--uninstall 要和 --home <目录> 一起用"
+    [ -z "$ISO_HOME" ] || valid "--home" '^/[A-Za-z0-9._/-]{2,200}$' "$ISO_HOME"
     POOL_URL=${POOL_URL%/}
     REPO=${SHIFTKEY_REPO:-$DEFAULT_REPO}
-    valid "--url" '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$' "$POOL_URL"
+    [ -z "$POOL_URL" ] || valid "--url" '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$' "$POOL_URL"
     [ -z "$CODE" ] || valid "--code" '^[A-Za-z0-9-]{8,64}$' "$CODE"
     valid "--branch" '^[A-Za-z0-9._/-]{1,100}$' "$BRANCH"
     valid "SHIFTKEY_REPO" '^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+$' "$REPO"
@@ -65,9 +74,37 @@ parse_args() {
 
 setup_paths() {
     PY=${SHIFTKEY_PYTHON:-$(command -v python3 || true)}
+    OS=$(uname -s)
+    REAL_HOME=$HOME
+    SERVICE=shiftkey-pool-watch
+    if [ -n "$ISO_HOME" ]; then   # 隔离目录：HOME 指过去，账号、kiro-cli 登录、客户端、venv 全落在里面；服务名带目录编号
+        [ "$ISO_HOME" != "$REAL_HOME" ] || die 2 "--home 不能是你自己的主目录"
+        TAG=$(printf '%s' "$ISO_HOME" | cksum | cut -d' ' -f1)
+        SERVICE="shiftkey-pool-watch-iso-$TAG"; LABEL="com.shiftkey.pool-watch.iso.$TAG"
+        HOME=$ISO_HOME; export HOME
+    fi
     DIR=${SHIFTKEY_DIR:-$HOME/.shiftkey-pool-client}
     VENV=${SHIFTKEY_VENV:-$HOME/.shiftkey-pool-venv}
-    OS=$(uname -s)
+}
+
+# 先检查再动手：不满足就什么都不装、不写，直接退出
+precheck() {
+    [ -z "$ISO_HOME" ] || return 0   # 隔离目录里是空的，不看原有账号和旧服务
+    check_old_watch
+    n=$(find "$HOME/.shiftkey/accounts" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+    [ "${n:-0}" -gt 1 ] || return 0
+    say "这台机器不能直接接入号池：本机已有 $n 个自己的账号，号池模式只放借来的一个，会动到它们。"
+    say "没有改动任何东西（没装依赖、没写设置、一次性码也没用掉）。两种办法："
+    say "  1. 换一台没有自己账号的机器接入。"
+    say "  2. 用隔离目录，借来的号放在单独目录里，不碰你的 $n 个账号。重新运行："
+    say "     $(iso_cmd)"
+    exit 4
+}
+
+iso_cmd() {
+    c="curl -fsSL $POOL_URL/install-client.sh | ${CODE:+SHIFTKEY_JOIN_CODE=<新的一次性码> }sh -s -- --url $POOL_URL --home $REAL_HOME/shiftkey-pool-iso"
+    [ -z "$CODE" ] || c="$c    （服务器的一次性码要在页面重新生成）"
+    printf '%s' "$c"
 }
 
 # 找 python3；缺 cryptography 就在自己的目录建 venv 装上（已建好就直接用）
@@ -85,7 +122,7 @@ check_tools() {
 
 # kiro-cli：没有就给官方安装命令；有就先让它自己建本地库（不用用户先跑 whoami）
 check_kiro() {
-    [ -x "$HOME/.local/bin/kiro-cli" ] && PATH="$HOME/.local/bin:$PATH"
+    [ -x "$REAL_HOME/.local/bin/kiro-cli" ] && PATH="$REAL_HOME/.local/bin:$PATH"
     if ! command -v kiro-cli >/dev/null 2>&1; then
         say "这台机器还没有 kiro-cli。先运行官方安装命令，装好后重新运行这条命令："
         say "  curl -fsSL https://cli.kiro.dev/install | bash"
@@ -111,7 +148,10 @@ check_old_watch() {
     fi
     if [ -n "$found" ]; then
         say "这台机器上已有不在号池模式的 shiftkey-watch 在运行（$found），为了不动你已有的账号，号池客户端不会自己关它。"
-        say "要改用号池：先运行 systemctl stop shiftkey-watch（Mac 或手动启动的，用你启动它的方式停掉），再重新运行这条安装命令。"
+        say "没有改动任何东西。两种办法："
+        say "  1. 先停掉它（systemctl stop shiftkey-watch；Mac 或手动启动的，用你启动它的方式停掉），再重新运行这条安装命令。"
+        say "  2. 用隔离目录，不碰它和你的账号。重新运行："
+        say "     $(iso_cmd)"
         exit 3
     fi
 }
@@ -131,7 +171,8 @@ sk() { "$PY" "$DIR/backend/cli.py" "$@"; }
 # 本机密钥文件只有「Linux、没有钥匙环、还没有密钥文件」时才需要，其余情况 sk 会返回失败（macOS、重跑、有钥匙环）：
 # 这一步不算安装失败，不能让脚本退出，否则重跑和 macOS 都装不上。
 enable_file_key() {
-    sk file-key enable || say "提示：本机密钥文件这一步没有执行（macOS、已有钥匙环、或之前已建好时是正常的），继续。"
+    [ "${OS:-$(uname -s)}" = Linux ] || return 0   # macOS 用钥匙串，不需要密钥文件
+    out=$(sk file-key enable 2>&1) && say "$out"   # 已有钥匙环或密钥文件已存在时会失败，这是正常的，不打字
     return 0
 }
 
@@ -170,13 +211,17 @@ WantedBy=$3
 EOF
 }
 
-install_linux() {
-    command -v systemctl >/dev/null 2>&1 || die 1 "没有 systemd，请手动运行：$PY $DIR/backend/cli.py watch"
-    unit_dir=${SHIFTKEY_UNIT_DIR:-/etc/systemd/system}
+get_priv() {
     priv=""
     if [ "$(id -u)" != 0 ]; then
         if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then priv="sudo -n"; else priv="none"; fi
     fi
+}
+
+install_linux() {
+    command -v systemctl >/dev/null 2>&1 || die 1 "没有 systemd，请手动运行：$PY $DIR/backend/cli.py watch"
+    unit_dir=${SHIFTKEY_UNIT_DIR:-/etc/systemd/system}
+    get_priv
     if [ "$priv" != none ]; then
         TMP_UNIT=$(mktemp)
         write_unit "$TMP_UNIT" "User=$(id -un)
@@ -187,7 +232,7 @@ install_linux() {
         $priv systemctl enable --now "$SERVICE.service"
         $priv systemctl restart "$SERVICE.service"
     else   # 没有 root 也没有免密 sudo：退到用户服务，开机自启要用户自己开 linger
-        udir=${SHIFTKEY_USER_UNIT_DIR:-$HOME/.config/systemd/user}
+        udir=${SHIFTKEY_USER_UNIT_DIR:-$REAL_HOME/.config/systemd/user}
         mkdir -p "$udir"
         write_unit "$udir/$SERVICE.service" "" default.target
         systemctl --user daemon-reload
@@ -198,7 +243,7 @@ install_linux() {
 }
 
 install_mac() {
-    dir=${SHIFTKEY_LAUNCH_DIR:-$HOME/Library/LaunchAgents}
+    dir=${SHIFTKEY_LAUNCH_DIR:-$REAL_HOME/Library/LaunchAgents}
     mkdir -p "$dir"
     plist="$dir/$LABEL.plist"
     cat > "$plist" <<EOF
@@ -207,6 +252,7 @@ install_mac() {
 <plist version="1.0"><dict>
 <key>Label</key><string>$LABEL</string>
 <key>ProgramArguments</key><array><string>$PY</string><string>$DIR/backend/cli.py</string><string>watch</string></array>
+<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 </dict></plist>
@@ -216,12 +262,47 @@ EOF
     launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || die 1 "启动 launchd 服务失败"
 }
 
+# 卸载隔离目录：停掉并删掉它的常驻服务，再删目录。只删带标记文件的目录（标记是安装时建的）
+uninstall_iso() {
+    [ -f "$ISO_HOME/.shiftkey-pool-iso" ] || die 1 "$ISO_HOME 不是这个脚本建的隔离目录，什么都没删"
+    case "$OS" in
+        Linux)
+            command -v systemctl >/dev/null 2>&1 || true
+            get_priv
+            unit_dir=${SHIFTKEY_UNIT_DIR:-/etc/systemd/system}
+            udir=${SHIFTKEY_USER_UNIT_DIR:-$REAL_HOME/.config/systemd/user}
+            if [ -f "$unit_dir/$SERVICE.service" ] && [ "$priv" != none ]; then
+                $priv systemctl disable --now "$SERVICE.service" || true
+                $priv rm -f "$unit_dir/$SERVICE.service"
+                $priv systemctl daemon-reload || true
+            fi
+            if [ -f "$udir/$SERVICE.service" ]; then
+                systemctl --user disable --now "$SERVICE.service" || true
+                rm -f "$udir/$SERVICE.service"
+                systemctl --user daemon-reload || true
+            fi ;;
+        Darwin)
+            launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
+            rm -f "${SHIFTKEY_LAUNCH_DIR:-$REAL_HOME/Library/LaunchAgents}/$LABEL.plist" ;;
+    esac
+    rm -rf "$ISO_HOME"
+    say "已卸载：服务 $SERVICE 和目录 $ISO_HOME 都已删除，你原有的账号没有动。页面「设备」里这台设备的记录要在页面上自己移除。"
+}
+
+prepare_iso() {   # 隔离目录：新建（权限 700）并放标记；已存在但不是我们建的非空目录不用
+    [ -z "$ISO_HOME" ] || [ -f "$ISO_HOME/.shiftkey-pool-iso" ] && return 0
+    [ -z "$(ls -A "$ISO_HOME" 2>/dev/null)" ] || die 1 "$ISO_HOME 已存在且里面有东西，换一个新目录"
+    mkdir -p "$ISO_HOME" && chmod 700 "$ISO_HOME" && : > "$ISO_HOME/.shiftkey-pool-iso"
+}
+
 main() {
     parse_args "$@"
     setup_paths
+    if [ "$UNINSTALL" = 1 ]; then uninstall_iso; exit 0; fi
+    precheck
+    prepare_iso
     check_tools
     check_kiro
-    check_old_watch
     fetch_client
     BEFORE=$(ls -1 "$HOME/.shiftkey/accounts" 2>/dev/null || true)   # 安装前已有的账号，结尾只报新增的
     join_pool
@@ -231,6 +312,7 @@ main() {
         *) die 1 "不支持的系统 $OS" ;;
     esac
     report_borrowed
+    iso_tail
 }
 
 # 服务一启动就会借号；最多等 $SHIFTKEY_WAIT 秒（默认 60）看借到了哪个号
@@ -250,6 +332,10 @@ report_borrowed() {
     else
         say "已加入并在后台运行，暂时还没借到号（池里可能没有空号，服务会继续试）。管理页：$POOL_URL/#/people"
     fi
+}
+
+iso_tail() {
+    [ -z "$ISO_HOME" ] || say "这是隔离目录安装，号和登录都在 $ISO_HOME。看状态：HOME=$ISO_HOME $PY $DIR/backend/cli.py settings    卸载：sh $DIR/poolsvc/install_client.sh --home $ISO_HOME --uninstall"
 }
 
 if [ -z "${SHIFTKEY_INSTALL_NO_MAIN:-}" ]; then
