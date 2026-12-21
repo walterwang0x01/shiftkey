@@ -320,7 +320,7 @@ class SourceScanTest(unittest.TestCase):
         app = W_SRC.src("App.jsx")
         pages = re.findall(r"import\('\./pages/(\w+)\.jsx'\)", app)
         self.assertEqual(pages[0], "Overview")
-        self.assertEqual(sorted(pages), ["Accounts", "Audit", "DeviceSettings", "Overview", "Password", "People", "Reports",
+        self.assertEqual(sorted(pages), ["Accounts", "AlertHelp", "Audit", "DeviceSettings", "Overview", "Password", "People", "Reports",
                                          "Sensitive", "Servers"])
         for name in pages:
             self.assertIn("data-testid", W_SRC.page(name), name)

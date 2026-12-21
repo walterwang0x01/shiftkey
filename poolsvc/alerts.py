@@ -26,6 +26,16 @@ EXTERNAL_TEXT = {   # 由别的任务记进表的类型 -> 告警文字（不含
     ADMIN_GROUP_SMALL: "管理员群人数不足：同步后管理员会少于 2 人，角色没有改",
 }
 RECON_WINDOW_DAYS = 7
+# 类型 -> (卡片标题, 颜色, 怎么处理, 按钮去的页面)。红：马上影响借号或登录；橙：先留意。
+CARD_META = {
+    ACCOUNT_STOP: ("号到线停借", notify.RED, "等额度重置，或到账号页加入新号", "accounts"),
+    TOKEN_INVALID: ("号令牌失效", notify.RED, "到账号页重新登录这个号", "accounts"),
+    DEVICE_OFFLINE: ("设备掉线", notify.RED, "到人员和设备页看这台设备，确认机器在线、网络通", "people"),
+    FEISHU_SYNC_FAILED: ("飞书同步出错", notify.RED, "到敏感参数页检查飞书应用 ID 和密钥", "people"),
+    POOL_LOW: ("池快空", notify.ORANGE, "到账号页加入新号", "accounts"),
+    RECON_DIFF: ("对账差额过大", notify.ORANGE, "到报告页看这个号每天的差额", "reports"),
+    ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "people"),
+}
 OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE)   # 这两类：同一对象只要还有一条未处理就不再新记、不再重发
 BEIJING = timezone(timedelta(hours=8))
 
@@ -141,6 +151,38 @@ def _conditions(conn, cfg, now: float) -> dict:
     return out
 
 
+def _button_url(app, page: str) -> str:
+    base = (app.cfg.public_url or "").rstrip("/")
+    return "%s/#/%s" % (base, page) if base else ""
+
+
+def _alert_card(app, typ: str, text: str) -> dict:
+    title, color, fix, page = CARD_META[typ]
+    return notify.build_card("[号池告警] " + title, color, [text, "**怎么处理**：" + fix], _button_url(app, page))
+
+
+def _target_label(conn, typ: str, target: str) -> str:
+    """恢复卡片里的对象名：号用别名，设备用名字，其余用类型名。不含令牌、邮箱。"""
+    if typ in (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF):
+        row = conn.execute("SELECT alias FROM accounts WHERE id=?", (target,)).fetchone()
+        return "号 %s" % (row[0] if row else target)
+    if typ == DEVICE_OFFLINE:
+        row = conn.execute("SELECT name FROM devices WHERE id=?", (target,)).fetchone()
+        return "设备 %s" % ((row[0] if row and row[0] else target))
+    return CARD_META[typ][0]
+
+
+def _send_recovery(conn, app, typ: str, target: str) -> None:
+    """恢复卡片：只发一次，失败不重试、不影响主流程。"""
+    try:
+        title = CARD_META[typ][0]
+        text = "%s：%s 已恢复" % (title, _target_label(conn, typ, target))
+        card = notify.build_card("[号池告警] 已恢复", notify.GREEN, [text], _button_url(app, CARD_META[typ][3]))
+        notify.send_card(app, "[号池告警] " + text, card)
+    except Exception:
+        pass
+
+
 def check_alerts(conn, app, now: float) -> dict:
     """跑一轮：记新告警、恢复已消失的、发出未发的。返回 {"new": n, "sent": n, "resolved": n}。"""
     collapse_open_duplicates(conn)
@@ -160,17 +202,23 @@ def check_alerts(conn, app, now: float) -> dict:
         if seen is None:
             conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (typ, target, now))
             new += 1
-    for aid, typ, target in conn.execute(
-            "SELECT id, type, target FROM alerts WHERE handled=0").fetchall():
+    recovered = []
+    for aid, typ, target, was_sent in conn.execute(
+            "SELECT id, type, target, sent FROM alerts WHERE handled=0").fetchall():
         if (typ, target) not in cond:
             conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (aid,))
             resolved += 1
+            if was_sent == 1 and typ in CARD_META:
+                recovered.append((typ, target))
     sent = 0
     for aid, typ, target in conn.execute(
             "SELECT id, type, target FROM alerts WHERE sent=0 AND handled=0 ORDER BY id").fetchall():
-        if notify.send(app, "[号池告警] " + texts[(typ, target)]):
+        text = "[号池告警] " + texts[(typ, target)]
+        if notify.send_card(app, text, _alert_card(app, typ, texts[(typ, target)])):
             conn.execute("UPDATE alerts SET sent=1 WHERE id=?", (aid,))
             sent += 1
+    for typ, target in recovered:
+        _send_recovery(conn, app, typ, target)
     return {"new": new, "sent": sent, "resolved": resolved}
 
 

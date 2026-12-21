@@ -112,7 +112,7 @@ export default function Overview() {
             </Card>
           </Col>
         </Row>
-        <Card title={<Space>{t('未处理告警', 'Open alerts')}{d.open_alerts.length > 0 && <Tag color="error" bordered={false}>{d.open_alerts.length}</Tag>}</Space>} style={{ marginTop: 16 }} data-testid="overview-alerts">
+        <Card title={<Space>{t('未处理告警', 'Open alerts')}{d.open_alerts.length > 0 && <Tag color="error" bordered={false}>{d.open_alerts.length}</Tag>}<a onClick={() => go('alert-help')} data-testid="overview-alert-help" style={{ fontSize: 12, fontWeight: 400 }}>{t('告警说明', 'Alert guide')}</a></Space>} style={{ marginTop: 16 }} data-testid="overview-alerts">
           <Table size="middle" rowKey={(r) => r.type + '|' + r.target + '|' + r.triggered_at} dataSource={d.open_alerts} columns={cols} pagination={false} scroll={{ x: 560 }}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span data-testid="overview-no-alerts">{t('现在没有要处理的事', 'Nothing to handle right now')}</span>} /> }} />
         </Card>

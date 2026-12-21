@@ -241,7 +241,8 @@ class OpenOnceTest(AlertCase):
         self.run_alerts()                                    # 再掉线：新的一次
         self.assertEqual(self.rows(alerts.DEVICE_OFFLINE),
                          [(alerts.DEVICE_OFFLINE, "dev1", 1, 1), (alerts.DEVICE_OFFLINE, "dev1", 1, 0)])
-        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(len(self.sent), 3)                  # 掉线、恢复卡片、再掉线
+        self.assertIn("已恢复", self.sent[1])
 
     def test_pool_low_not_repeated_next_day(self):
         self.drop_accounts('ok2', 'ok3')
