@@ -267,9 +267,12 @@ def lease_renew(lease_id, quota, usage_report=None, login_error=None, credential
     return request("POST", f"/api/v1/leases/{_seg(lease_id)}/renew", body, **kw)
 
 
-def lease_switch(lease_id, reason, quota=None, usage_report=None, **kw):
-    """4.4 POST /api/v1/leases/{lease_id}/switch。reason：quota_line、login_failed、manual。"""
+def lease_switch(lease_id, reason, quota=None, usage_report=None, install_error=None, **kw):
+    """4.4 POST /api/v1/leases/{lease_id}/switch。reason：quota_line、login_failed、manual。
+    install_error：本机装不上上一个号时传 {"kind": "install_failed"}，号池据此数这台设备连续失败几次。"""
     body = {"reason": reason}
+    if install_error is not None:
+        body["install_error"] = install_error
     if quota is not None:
         body["quota"] = quota
     if usage_report is not None:

@@ -198,6 +198,21 @@ def _time(seconds):
     return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _state_row(key: str, value: str) -> str:
+    return "%s\thex:%s\n" % (key, value.encode().hex().upper())
+
+
+def state_tsv(region: str, start_url: str, arn: str, name: str = "") -> str:
+    """登录库 state 表里和身份有关的四行，写法同 kiro-cli 3.x 自己存的：值是 JSON（区域、登录地址是带引号的字符串，
+    配置是 {"arn","profile_name"}）。少了 auth.idc.* 两行、或配置只存裸 ARN，kiro-cli 3.x 在 Linux 上 whoami 读不到邮箱
+    （推断，见 t63 记录），ShiftKey 切号后的核对就报「读不到登录信息」。"""
+    return "".join(_state_row(k, v) for k, v in (
+        ("api.codewhisperer.profile", json.dumps({"arn": arn, "profile_name": name or "KiroProfile"}, separators=(",", ":"))),
+        ("auth.idc.region", json.dumps(region)),
+        ("auth.idc.start-url", json.dumps(start_url)),
+        ("desktop.auth-watcher.logged-in", "false")))
+
+
 def build_files(sess: dict, tokens: dict, profile: dict) -> dict:
     """令牌包里一个账号的文件（值是 base64）。格式同 backend 的账号备份。"""
     tok = json.dumps({"access_token": tokens["access_token"], "expires_at": _time(tokens["expires_at"]),
@@ -211,7 +226,7 @@ def build_files(sess: dict, tokens: dict, profile: dict) -> dict:
     kv = "kirocli:odic:token\t%s\nkirocli:odic:device-registration\t%s\n" % (
         tok.encode().hex().upper(), dev.encode().hex().upper())
     return {"token.hex": _b64(tok.encode().hex()), "devreg.hex": _b64(dev.encode().hex()), "auth_kv.tsv": _b64(kv),
-            "state.tsv": _b64("api.codewhisperer.profile\thex:%s\n" % profile["arn"].encode().hex()),
+            "state.tsv": _b64(state_tsv(sess["region"], sess["start_url"], profile["arn"], profile["name"])),
             "whoami.json": _b64("%s\n\nProfile:\n%s\n%s\n" % (head, profile["name"] or "KiroProfile", profile["arn"]))}
 
 

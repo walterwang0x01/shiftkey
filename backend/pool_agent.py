@@ -322,10 +322,11 @@ class _Tick:
                 return
         self.renew(quota)       # 同一轮就把读数报上去，不等下一轮；失败不影响已借到的号
 
-    def switch(self, reason, quota):
+    def switch(self, reason, quota, install_error=None):
         lease = self.state["lease"]
         self.report = self.collect()
-        res = self.call(pool_client.lease_switch, lease["lease_id"], reason, quota=quota, usage_report=self.report)
+        kw = {"install_error": install_error} if install_error else {}
+        res = self.call(pool_client.lease_switch, lease["lease_id"], reason, quota=quota, usage_report=self.report, **kw)
         if not self.settle(res):
             return
         self.committed()
@@ -408,7 +409,8 @@ class _Tick:
             save_state(self.state, self.root)
         self.apply_settings(data.get("settings"))
         if data.get("action") == "switch":
-            reason = "login_failed" if data.get("reason") == "account_needs_relogin" else "quota_line"
+            reason = {"account_needs_relogin": "login_failed", "device_install_failed": "manual"}.get(
+                data.get("reason"), "quota_line")      # 号没问题、只是本机装不上：照手动换号走，号池不再把号标失效
             self.switch(reason, quota)
             return
         if isinstance(data.get("credential"), dict) and lease.get("local_name"):
@@ -436,7 +438,7 @@ class _Tick:
         self.report = self.collect()
         if self.state["lease"] is not None:
             if self.state["install_failed"]:
-                self.switch("manual", None)        # 本机装不上这个号：换一个，不报登录失效
+                self.switch("manual", None, install_error={"kind": "install_failed"})      # 本机装不上这个号：换一个，不报登录失效
             else:
                 self.renew()
             return

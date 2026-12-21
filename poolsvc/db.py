@@ -241,6 +241,9 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "accounts", "overage_set_at", "REAL")
     _add_col(conn, "account_slots", "read_source", "TEXT")
     _add_col(conn, "accounts", "token_expires_at", "REAL")      # 访问令牌过期时刻（短期令牌，挑号时用）；未知为空
+    _add_col(conn, "devices", "install_fail_count", "INTEGER NOT NULL DEFAULT 0")   # 连续装号失败次数（relogin_guard）
+    _add_col(conn, "devices", "install_fail_at", "REAL")                              # 最近一次装号失败的时刻
+    _add_col(conn, "devices", "install_fail_reason", "TEXT NOT NULL DEFAULT ''")      # 原因（一句话，不含令牌、邮箱）
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")

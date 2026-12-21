@@ -4,6 +4,8 @@
 刷新失败：
   永久（AWS 说长期令牌不能用了、令牌包里没有长期令牌）：号标「需重新登录」，不再借出，写审计，记 token_invalid 告警（和设备报登录失效同一条告警线）。
   暂时（连不上、AWS 5xx、限流）：只写一行日志，下一轮再试；访问令牌过期前设备手里的还能用，过期后借号和换号报 503 token_refreshing。
+另有 relogin_recover：定时看「需重新登录」的号，号池自己能刷新、Kiro 接口也能调通就恢复成可借（被设备误报标掉的号），写审计 account_recovered；
+真的失效的号保持原样，隔 1 小时再验。恢复后「令牌失效」告警条件消失，由告警任务发恢复卡片。
 刷新在事务外联网：写回时比对读的时候的密文，期间被换过（管理员重新入池同一个号）就放弃这一轮，不盖掉新令牌。
 """
 from __future__ import annotations
@@ -11,14 +13,16 @@ from __future__ import annotations
 import json
 import logging
 
-from . import audit, db, kiro_login, routes_lease, short_token
+from . import audit, db, kiro_login, relogin_guard, routes_lease, short_token
 
 log = logging.getLogger("poolsvc")
 ACTOR = "system:token-refresh"
+ACTOR_RECOVER = "system:relogin-recover"
 
 
 def register(runner):
     runner.add("token_refresh", refresh_due, every_secs=300)
+    runner.add("relogin_recover", recover_relogin, every_secs=relogin_guard.RECOVER_EVERY_SECS)
 
 
 def refresh_due(ctx) -> dict:
@@ -64,3 +68,27 @@ def _needs_relogin(conn, aid: str, now: float, why: str) -> None:
             audit.write(conn, ACTOR, "account_relogin", aid, before={"status": "available"},
                         after={"status": "relogin", "why": why}, now=now)
             routes_lease._alert(conn, "token_invalid", aid, now)
+
+
+def recover_relogin(ctx) -> dict:
+    """自动恢复被误标成「需重新登录」的号：验证通过（relogin_guard.verify_account 返回 ok）才恢复，其余不动。
+    联网在事务外；一轮最多验 RECOVER_MAX_PER_RUN 个，验过仍失效的号 RECOVER_RETRY_SECS 内不再验。"""
+    conn, now = ctx.conn, ctx.now
+    nxt = ctx.app.services.setdefault("relogin_recover_next_at", {})      # 号 -> 最早下次验证时刻（内存）
+    out = {"recovered": [], "still_bad": [], "unknown": []}
+    ids = [r[0] for r in conn.execute("SELECT id FROM accounts WHERE status='relogin' AND length(token_cipher) > 0 "
+                                      "ORDER BY id")]
+    for aid in [a for a in ids if nxt.get(a, 0) <= now][:relogin_guard.RECOVER_MAX_PER_RUN]:
+        verdict, why = relogin_guard.verify_account(ctx.app, conn, aid, now)
+        nxt[aid] = now + relogin_guard.RECOVER_RETRY_SECS
+        if verdict != "ok":
+            out["still_bad" if verdict == "dead" else "unknown"].append(aid)
+            continue
+        with db.tx(conn):
+            if conn.execute("UPDATE accounts SET status='available', updated_at=? WHERE id=? AND status='relogin'",
+                            (now, aid)).rowcount:
+                audit.write(conn, ACTOR_RECOVER, "account_recovered", aid, before={"status": "relogin"},
+                            after={"status": "available", "why": why}, now=now)
+                out["recovered"].append(aid)
+        nxt.pop(aid, None)
+    return out

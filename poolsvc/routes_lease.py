@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, device_settings, scheduler, short_token
+from . import audit, auth, config, db, device_settings, relogin_guard, scheduler, short_token
 from .auth import ApiError
 from .http_app import log, rfc3339
 
@@ -232,6 +232,25 @@ def _credential(req, account_id: str, strict: bool = True):
     return out
 
 
+def _refuse_if_blocked(conn, identity, now: float) -> None:
+    """这台设备连续装号失败：暂停借新号（relogin_guard）。事务里抛出即回滚。"""
+    if relogin_guard.blocked(conn, identity.device_id, now):
+        raise ApiError(409, "device_install_blocked", "这台设备连续装号失败，暂时不借新号，请先在本机查原因")
+
+
+def _verify_before_marking(req, lease_id: int, identity):
+    """设备报登录失效：事务外先让号池自己验一次这个号。返回 (verdict, why) 或 None（租约不是这个人的、号已是需重新登录）。"""
+    row = req.conn.execute("SELECT l.account_id, a.status FROM leases l JOIN accounts a ON a.id=l.account_id "
+                           "WHERE l.id=? AND l.person_id=?", (lease_id, identity.person_id)).fetchone()
+    if row is None or row[1] == "relogin":
+        return None
+    return relogin_guard.verify_account(req.app, req.conn, row[0], req.now)
+
+
+class _Blocked(Exception):
+    """switch 里这台设备刚好到了连续装号失败的次数：不换号，事务正常提交后回 409。"""
+
+
 def _touch_device(conn, lease_id: int, identity, now: float) -> None:
     db.link_lease_device(conn, lease_id, identity.device_id)
     conn.execute("UPDATE devices SET last_renew_at=? WHERE id=?", (now, identity.device_id))
@@ -253,6 +272,7 @@ def acquire(req):
     failed = ""
     with db.tx(conn):
         _require_active(conn, who)
+        _refuse_if_blocked(conn, who, req.now)
         _hand_usage(req, who, report)
         try:
             grant = scheduler.acquire(conn, who.person_id, cfg, now=req.now, person_groups=_all_tags(conn),
@@ -286,23 +306,39 @@ def renew(req):
         raise ApiError(400, "invalid_request", "credential_version 必须是整数")
     who, conn = req.identity, req.conn
     cfg = _cfg(req)
+    login_dead = login_error is not None and login_error.get("kind") == "login_failed"
+    verdict = _verify_before_marking(req, lease_id, who) if login_dead else None     # 联网，在事务外
     with db.tx(conn):
         _require_active(conn, who)
         row = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         account_id = row["account_id"]
         _apply_quota(req, who, row, quota, cfg)
         _hand_usage(req, who, report)
-        if login_error is not None and login_error.get("kind") == "login_failed":
+        device_failed, give_up = False, False
+        if login_dead:
             acct = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
             if acct is not None and acct[0] != "relogin":
-                db.set_account_status(conn, account_id, "relogin", now=req.now)
-                audit.write(conn, who.person_id, "account_relogin", account_id,
-                            before={"status": acct[0]}, after={"status": "relogin"}, now=req.now)
-                _alert(conn, "token_invalid", account_id, req.now)
+                if verdict is not None and verdict[0] == "dead":     # 号池自己也刷新不了：号才算失效
+                    db.set_account_status(conn, account_id, "relogin", now=req.now)
+                    audit.write(conn, who.person_id, "account_relogin", account_id,
+                                before={"status": acct[0]}, after={"status": "relogin", "why": verdict[1]}, now=req.now)
+                    _alert(conn, "token_invalid", account_id, req.now)
+                else:       # 号没问题（或证明不了有问题）：号保持可借，只记这台设备装号失败
+                    device_failed = True
+                    why = verdict[1] if verdict else "号池没有验证"
+                    n = relogin_guard.record_device_failure(conn, who.device_id, who.person_id, account_id, req.now,
+                                                            "本机读不到登录信息；号池验证：" + why)
+                    give_up = n >= relogin_guard.MAX_FAILS
+        elif who.device_id:
+            relogin_guard.clear_device_failure(conn, who.device_id)
         res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         _touch_device(conn, lease_id, who, req.now)
         out = {"action": res.action, "reason": res.reason, "lease": _lease_json(conn, res.lease),
                "server_time": rfc3339(req.now)}
+        if device_failed:       # 本机装不上：叫它换号（旧客户端照 switch 去换，新客户端看 reason）
+            out["action"], out["reason"] = "switch", "device_install_failed"
+            if give_up:         # 连续失败：收回这条租约把名额放回池里，这台设备暂停借新号
+                db.revoke_lease(conn, lease_id, now=req.now)
         if cred_version is not None:
             cred = _credential(req, account_id, strict=False)
             if cred is not None and cred_version < cred["version"]:
@@ -328,14 +364,27 @@ def switch(req):
     who, conn = req.identity, req.conn
     cfg = _cfg(req)
     failed = ""
+    install_error = _optional_object(body, "install_error")
+    blocked_now = False
     with db.tx(conn):
         _require_active(conn, who)
         old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
+        _refuse_if_blocked(conn, who, req.now)
+        if install_error is not None and install_error.get("kind") == "install_failed":
+            n = relogin_guard.record_device_failure(conn, who.device_id, who.person_id, old["account_id"], req.now,
+                                                    "本机装号失败（写文件、令牌包格式或切换命令）")
+            if n >= relogin_guard.MAX_FAILS:        # 连续失败：收回这条租约，这台设备暂停借新号
+                db.revoke_lease(conn, lease_id, now=req.now)
+                blocked_now = True
         _apply_quota(req, who, old, quota, cfg)
         _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
         try:
+            if blocked_now:
+                raise _Blocked()
             grant = scheduler.switch(conn, lease_id, who.person_id, cfg, now=req.now,
                                      person_groups=_all_tags(conn), device_id=who.device_id)
+        except _Blocked:
+            pass        # 记录和收回租约照常提交，事务后回 409
         except scheduler.NoAvailableAccount as e:
             _alert(conn, "pool_low", "", req.now)
             failed = _no_account_text(e)      # 旧租约不动；用量和告警照常提交
@@ -343,6 +392,8 @@ def switch(req):
             _touch_device(conn, grant.lease["lease_id"], who, req.now)
             out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
                    "reading_stale": grant.reading_stale, "previous_lease_id": str(grant.previous_lease_id)}
+    if blocked_now:
+        raise ApiError(409, "device_install_blocked", "这台设备连续装号失败，暂时不借新号，请先在本机查原因")
     if failed:
         raise ApiError(409, "no_available_account", failed)
     return out
