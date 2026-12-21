@@ -133,17 +133,18 @@ def _kiro(access, target, body, region, post):
     return st, _json(text)
 
 
-def profiles_and_usage(access, post=http_post) -> list[dict]:
-    """每个 Kiro 配置：{arn, name, region, email, used, limit, overage}。读不到额度的留空，不猜。"""
+def profiles_and_usage(access, post=http_post, regions=REGIONS) -> list[dict]:
+    """每个 Kiro 配置：{arn, name, region, email, used, limit, overage, resets}。读不到额度的留空，不猜。
+    regions 默认两处都查；定时读额度（jobs_quota）只查号上已有格的区域。"""
     out = []
-    for region in REGIONS:
+    for region in regions:
         st, body = _kiro(access, "ListAvailableProfiles", {}, region, post)
         for p in body.get("profiles") or [] if st == 200 else []:
             arn = p.get("arn") if isinstance(p, dict) else None
             if not isinstance(arn, str) or not _ARN_RE.match(arn) or any(o["arn"] == arn for o in out):
                 continue
             item = {"arn": arn, "name": str(p.get("profileName") or "")[:100], "region": _ARN_RE.match(arn).group(1),
-                    "email": "", "used": None, "limit": None, "overage": None}
+                    "email": "", "used": None, "limit": None, "overage": None, "resets": None}
             st2, usage = _kiro(access, "GetUsageLimits", {"origin": "AI_EDITOR", "profileArn": arn,
                                                           "isEmailRequired": True}, item["region"], post)
             if st2 == 200:
@@ -164,6 +165,10 @@ def _fill(item, usage):
         if used is not None and limit and limit > 0:
             item["used"], item["limit"] = used, limit
             item["overage"] = _num(pool.get("currentOverages")) or max(0.0, used - limit)
+            try:        # 重置日：同设备上报的写法（UTC 日期）
+                item["resets"] = datetime.fromtimestamp(float(usage.get("nextDateReset")), tz=timezone.utc).strftime("%Y-%m-%d")
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
 
 
 # ---------- 拼令牌包 ----------

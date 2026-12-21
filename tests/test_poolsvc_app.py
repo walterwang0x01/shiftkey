@@ -241,7 +241,7 @@ class AutoLoadTest(AppCase):
         self.assertEqual((st, js), (200, {"hi": "pv"}))
         self.assertEqual(self.runner.run_due(), [])
         self.clock.advance(61)
-        self.assertEqual(self.runner.run_due(), ["x"])
+        self.assertEqual([n for n in self.runner.run_due() if n != "quota_read"], ["x"])   # quota_read 也是每 60 秒
 
     def test_module_without_register_fails_loudly(self):
         d = S.make_tmp_dir()

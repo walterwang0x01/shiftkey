@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记
   overage REAL NOT NULL DEFAULT 0,
   reset_day TEXT,
   read_at REAL,
+  read_source TEXT,                         -- 读数来源：job = 号池定时读；空 = 设备上报或入池带的
   PRIMARY KEY (account_id, region)
 );
 CREATE TABLE IF NOT EXISTS handoffs (       -- 一起换号：同一个号上的设备换号时先试这个目标号（只是偏好，不占位）
@@ -238,6 +239,7 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "leases", "device_id", "TEXT")
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
     _add_col(conn, "accounts", "overage_set_at", "REAL")
+    _add_col(conn, "account_slots", "read_source", "TEXT")
     _add_col(conn, "accounts", "token_expires_at", "REAL")      # 访问令牌过期时刻（短期令牌，挑号时用）；未知为空
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
@@ -408,19 +410,20 @@ def slot_for(conn, account_id: str, region: str | None) -> dict | None:
 
 
 def update_account_usage(conn, account_id: str, *, used: float, quota_limit: float, overage: float,
-                         reset_day: str | None, read_at: float, region: str | None = None) -> bool:
+                         reset_day: str | None, read_at: float, region: str | None = None,
+                         source: str | None = None) -> bool:
     """写一个槽的读数。region 为空写「区域未读到」的槽。
     带区域的读数：写这个区域的槽，并删掉「区域未读到」的槽（不改名：那份读数不知道来自哪个区域）。
     调用方负责事务（两步要一起成功）。账号不存在返回 False。"""
     if conn.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone() is None:
         return False
     region = region or NO_REGION
-    conn.execute("INSERT INTO account_slots(%s) VALUES (?,?,?,?,?,?,?) ON CONFLICT(account_id, region) "
+    conn.execute("INSERT INTO account_slots(%s, read_source) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(account_id, region) "
                  "DO UPDATE SET used=excluded.used, "
                  "quota_limit=CASE WHEN excluded.quota_limit > 0 THEN excluded.quota_limit ELSE account_slots.quota_limit END, "
                  "overage=excluded.overage, "
-                 "reset_day=excluded.reset_day, read_at=excluded.read_at" % _SLOT_COLS,
-                 (account_id, region, used, quota_limit, overage, reset_day, read_at))
+                 "reset_day=excluded.reset_day, read_at=excluded.read_at, read_source=excluded.read_source" % _SLOT_COLS,
+                 (account_id, region, used, quota_limit, overage, reset_day, read_at, source))
     if region != NO_REGION:
         conn.execute("DELETE FROM account_slots WHERE account_id=? AND region=''", (account_id,))
     return True
