@@ -201,7 +201,7 @@ def revoke_device(req):
                         {"revoked": False}, {"revoked": True, "revoked_leases": revoked}, now=now)
     # 设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录
     return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
-            "notice": "号池不再给这台设备发令牌，设备手里的令牌最晚 60 分钟后失效。号不用重新登录。"}
+            "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。"}
 
 
 def revoke_person(req):
@@ -223,7 +223,7 @@ def revoke_person(req):
                        "accounts_marked_relogin": res["accounts"]}, now=now)
     return {"person_id": pid, "devices_revoked": res["devices"], "leases_revoked": res["leases"],
             "accounts_marked_relogin": res["accounts"],
-            "notice": "号池不再给他的设备发令牌，设备手里的令牌最晚 60 分钟后失效。他用过的号不用重新登录，同号的其他人不受影响。"}
+            "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。他用过的号不用重新登录，同号的其他人不受影响。"}
 
 
 # ---------- 配置 ----------

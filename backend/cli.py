@@ -515,11 +515,21 @@ def watch_once(out, was_off=False):
     return False
 
 
+def watch_quick(out):
+    """两次完整检查之间的每分钟轻量检查：只在号池同步开着时做，别的情况什么都不做。"""
+    if settings.pool_load(auto_instance().root)["pool_sync"]:
+        import pool_agent
+        pool_agent.quick_check(out)
+
+
+QUICK_SECS = 60
+
+
 def _is_linux():
     return sys.platform.startswith("linux")
 
 
-def cmd_watch(out, stop=None, interval=auto_switch.INTERVAL):
+def cmd_watch(out, stop=None, interval=auto_switch.INTERVAL, quick=QUICK_SECS, clock=time.monotonic):
     """前台常驻：每隔一阵查一次额度，开关打开时到线就切。Ctrl+C 或 SIGTERM 退出。"""
     if not _is_linux():
         return False, i18n.t("cli.watch_linux_only")
@@ -528,12 +538,18 @@ def cmd_watch(out, stop=None, interval=auto_switch.INTERVAL):
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
     was_off = False
+    step = min(interval, quick)
+    next_full = clock()
     while not stop.is_set():
         try:
-            was_off = watch_once(out, was_off)
+            if clock() >= next_full:
+                was_off = watch_once(out, was_off)
+                next_full = clock() + interval
+            else:
+                watch_quick(out)
         except Exception as exc:      # 一次出错不让常驻的进程退出，下一轮再试
             out(i18n.t("cli.failed", why=i18n.t("cli.crashed", why=exc)))
-        stop.wait(interval)
+        stop.wait(step)
     return True, i18n.t("cli.watch_stopped")
 
 

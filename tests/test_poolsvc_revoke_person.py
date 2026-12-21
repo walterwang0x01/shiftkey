@@ -23,7 +23,7 @@ class RevokePersonTest(A.AdminCase):
         st, js, _ = self.call("adm1-d1", "POST", self.path("u1"))
         self.assertEqual(st, 200, js)
         self.assertEqual((js["devices_revoked"], js["leases_revoked"], js["accounts_marked_relogin"]), (2, 2, []))
-        self.assertIn("最晚 60 分钟后失效", js["notice"])
+        self.assertIn("在线设备 1 分钟内收回；关机的设备最晚 1 小时", js["notice"])
         self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='acc1'").fetchone()[0], "available")
         q = self.conn.execute
         self.assertEqual(q("SELECT COUNT(*) FROM devices WHERE person_id='u1' AND revoked=0").fetchone()[0], 0)
