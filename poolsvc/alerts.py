@@ -221,8 +221,11 @@ def check_alerts(conn, app, now: float) -> dict:
     sent = 0
     for aid, typ, target in conn.execute(
             "SELECT id, type, target FROM alerts WHERE sent=0 AND handled=0 ORDER BY id").fetchall():
-        text = "[号池告警] " + texts[(typ, target)]
-        if notify.send_card(app, text, _alert_card(app, typ, texts[(typ, target)])):
+        body = texts.get((typ, target))
+        if body is None:        # 别处（如 login_locked）刚插入、这一轮没算过文字：留给下一轮
+            continue
+        text = "[号池告警] " + body
+        if notify.send_card(app, text, _alert_card(app, typ, body)):
             conn.execute("UPDATE alerts SET sent=1 WHERE id=?", (aid,))
             sent += 1
     for typ, target in recovered:

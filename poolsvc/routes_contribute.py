@@ -1,6 +1,6 @@
 """设备把本机原来的号放进号池（接入脚本的「放进号池」用）。只认设备令牌，任何有效设备都能调，但只能做这几件事：
 
-- 只新建：号池里已经有的号（含已移出的）不覆盖、不复活，回 exists。设备不能借此改别人入池的令牌。
+- 只新建：号池里已经有的号（含已移出的）不覆盖、不复活，回 exists 并带池里该号的状态。设备不能借此改别人入池的令牌。
 - 令牌包必须是号池能刷新的（有长期令牌、格式认得出），否则这个号 failed，不入池。
 - 一次最多 50 个；同一台设备累计最多 50 个新号（数审计里 account_contribute 的条数）。
 - 已移出的号（令牌已删）不复活，回 failed removed_in_pool：设备据此不清本机的号。
@@ -57,10 +57,12 @@ def contribute(req):
             if not short_token.has_refresh_token(item["credential"]):
                 raise ApiError(400, "no_refresh_token", "令牌包里没有长期令牌，号池没法刷新")
             with db.tx(conn):
-                if conn.execute("SELECT 1 FROM accounts WHERE id=?", (item["account_id"],)).fetchone():
+                row = conn.execute("SELECT status FROM accounts WHERE id=?", (item["account_id"],)).fetchone()
+                if row:
                     if db.account_removed(conn, item["account_id"]):
                         raise ApiError(409, "removed_in_pool", "这个号在号池里已被移出")
-                    results.append({"account_id": aid, "result": "exists", "error_code": None})
+                    # 带上池里这个号的状态：不是 available 时设备不能当成功处理，不清本机的号
+                    results.append({"account_id": aid, "result": "exists", "error_code": None, "status": row[0]})
                     continue
                 if given >= DEVICE_TOTAL_MAX:
                     raise ApiError(409, "contribute_limit", "这台设备放进号池的号已经够多了")

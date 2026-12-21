@@ -3,7 +3,9 @@
 全部用假 HTTP，不连真 AWS。"""
 import base64
 import json
+import threading
 import time
+from unittest import mock
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
@@ -67,6 +69,7 @@ class VerifyBeforeMarkingTests(GuardCase):
         self.assertIn("号池验证", self.dev()[2])
         self.assertNotIn(REFRESH_OF(self), json.dumps(js))
 
+    @mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)   # 令牌没快过期也要走刷新这条路
     def test_permanent_refresh_failure_still_marks_relogin(self):
         lid, aid = self.lease_of()
         self.oidc = (400, {"error": "invalid_grant"})
@@ -92,6 +95,7 @@ class VerifyBeforeMarkingTests(GuardCase):
         self.assertTrue(self.in_tx_during_net)
         self.assertEqual(set(self.in_tx_during_net), {False})
 
+    @mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)   # 令牌没快过期也要走刷新这条路
     def test_rotated_long_token_is_written_back(self):
         lid, aid = self.lease_of()
         self.oidc = (200, {"accessToken": "ACCESS-NEW", "refreshToken": "REFRESH-ROTATED", "expiresIn": 3600})
@@ -179,6 +183,74 @@ class BlockDeviceTests(GuardCase):
         self.assertNotIn("@", text)
 
 
+class SharedRefreshTests(GuardCase):
+    """S3：同一个号的长期令牌同一时刻只有一边刷新；访问令牌还够用就不刷新；写回失败不能算 ok。"""
+    def setUp(self):
+        super().setUp()
+        self.net = {"calls": 0, "active": 0, "max": 0}
+        self.lock = threading.Lock()
+
+    def slow_oidc(self, url, headers, raw):
+        with self.lock:
+            self.net["calls"] += 1
+            self.net["active"] += 1
+            self.net["max"] = max(self.net["max"], self.net["active"])
+        time.sleep(0.15)
+        with self.lock:
+            self.net["active"] -= 1
+        return 200, json.dumps({"accessToken": "ACCESS-NEW", "expiresIn": 3600})
+
+    def test_valid_access_token_is_used_as_is_without_refreshing(self):
+        self.app.services["oidc_post"] = self.slow_oidc
+        self.assertEqual(relogin_guard.verify_account(self.app, self.conn, "a1", self.clock.now())[0], "ok")
+        self.assertEqual(self.net["calls"], 0)                  # a1 还有约 20000 秒：不碰长期令牌
+
+    def test_access_token_about_to_expire_is_refreshed(self):
+        self.account("a3", expires_in=relogin_guard.USE_AS_IS_SECS - 60)
+        self.app.services["oidc_post"] = self.slow_oidc
+        self.assertEqual(relogin_guard.verify_account(self.app, self.conn, "a3", self.clock.now())[0], "ok")
+        self.assertEqual(self.net["calls"], 1)
+
+    def test_failed_write_back_is_unknown_not_ok(self):
+        self.account("a3", expires_in=60)
+        with mock.patch.object(db, "write_account_token", return_value=False):
+            verdict, _ = relogin_guard.verify_account(self.app, self.conn, "a3", self.clock.now())
+        self.assertEqual(verdict, "unknown")
+
+    def test_verify_and_scheduled_refresh_never_refresh_the_same_account_at_once(self):
+        self.account("a3", expires_in=60)
+        self.conn.execute("UPDATE accounts SET status='relogin' WHERE id IN ('a1','a2')")   # 定时任务只看 a3
+        self.app.services["oidc_post"] = self.slow_oidc
+        now = self.clock.now()
+        errors = []
+
+        def verify():
+            c = self.app.open_conn()
+            try:
+                relogin_guard.verify_account(self.app, c, "a3", now)
+            except Exception as e:      # noqa: BLE001
+                errors.append(e)
+            finally:
+                c.close()
+
+        def job():
+            c = self.app.open_conn()
+            try:
+                jobs_token_refresh.refresh_due(jobs_runner.JobContext(self.app, c, now))
+            except Exception as e:      # noqa: BLE001
+                errors.append(e)
+            finally:
+                c.close()
+        ts = [threading.Thread(target=verify), threading.Thread(target=job)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual(self.net["max"], 1)                    # 从不同时联网刷新
+        self.assertEqual(self.net["calls"], 1)                  # 后到的看到新令牌，不再刷新第二次
+
+
 class RecoverJobTests(GuardCase):
     def setUp(self):
         super().setUp()
@@ -215,6 +287,7 @@ class RecoverJobTests(GuardCase):
         alerts.check_alerts(self.conn, self.app, self.clock.now())
         self.assertTrue([t for t in sent if "已恢复" in t and "别名-a1" in t], sent)
 
+    @mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)   # 令牌没快过期也要走刷新这条路
     def test_really_dead_account_stays_and_is_not_retried_within_an_hour(self):
         self.mark("a1")
         self.oidc = (400, {"error": "invalid_grant"})

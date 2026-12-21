@@ -292,6 +292,23 @@ class ContributeTests(AdminCase):
         self.assertEqual(self.run_cmd("contribute"), 1)
         self.assertIn("失败：b（no_refresh_token）", self.text)
 
+    def test_exists_with_a_dead_pool_copy_fails_and_tells_to_log_in_again(self):
+        self.save_two()
+        self.pool.responses[self.PATH] = (200, {"results": [
+            {"account_id": "a", "result": "created", "error_code": None},
+            {"account_id": "b", "result": "exists", "error_code": None, "status": "relogin"}]}, {})
+        self.assertEqual(self.run_cmd("contribute"), 1)                       # 失败：调用方据此不清本机的号
+        self.assertIn("pool_relogin", self.text)
+        self.assertIn("池里这个号已失效，请在页面重新登录", self.text)
+
+    def test_exists_with_a_healthy_or_unreported_pool_copy_still_succeeds(self):
+        self.save_two()
+        for extra in ({"status": "available"}, {}):                           # 老服务端不带 status
+            self.pool.responses[self.PATH] = (200, {"results": [
+                {"account_id": "a", "result": "exists", "error_code": None, **extra},
+                {"account_id": "b", "result": "exists", "error_code": None, **extra}]}, {})
+            self.assertEqual(self.run_cmd("contribute"), 0)
+
     def test_failure_line_names_the_local_account_not_a_hash(self):
         self.save_two()
         def reply(body):

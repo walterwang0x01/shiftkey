@@ -4,6 +4,7 @@ import glob
 import os
 import shutil
 import stat
+import time
 import unittest
 
 import _support  # noqa: F401  整进程防护
@@ -145,7 +146,37 @@ class UpgradeFlowTests(UpgradeCase):
         self.assertEqual(sorted(os.listdir(self.unit_dir)), self.units0)           # 没装号池服务
         self.assertIn("一个都没清", r.stderr)
         self.assertIn("--restore", r.stderr)
+        self.assertIn("重新运行同一条命令", r.stderr)
+        self.assertNotIn("已加入号池，但常驻服务没装上", r.stderr)    # S7：号没清、旧服务还在，不能说这句
+        self.assertNotIn("sk watch", r.stderr)
         self.assertEqual(len(self.backups()), 1)
+
+    def test_rerun_after_failed_contribute_stays_in_the_upgrade_flow_and_skips_join(self):
+        self.make_machine(3)
+        self.old_unit()
+        r = self.go("pool", ACTIVE="0", FAIL_CONTRIBUTE="1", MAKE_TOKEN="1")      # join 成功、设备令牌已写下、contribute 失败
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(os.path.exists(os.path.join(self.home, ".shiftkey", "pool-device-token")))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.home, ".shiftkey", "accounts"))), ["acc0", "acc1", "acc2"])
+        open(self.log, "w").close()
+        time.sleep(1.1)                                                           # 备份目录名按秒，不能撞
+        r = self.go("pool", ACTIVE="0")                                           # 同一条命令再来一次
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.calls()
+        self.assertNotIn("sk pool join", calls)                                   # 不再加入
+        self.assertIn("sk pool contribute", calls)                                # 从 contribute 重试
+        self.assertIn("systemctl disable --now shiftkey-watch.service", calls)    # 走升级流程：旧服务停掉
+        self.assertEqual(os.listdir(os.path.join(self.home, ".shiftkey", "accounts")), [])
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".shiftkey", "pool-upgrade-pending")))
+
+    def test_machine_already_joined_and_only_borrowing_is_not_an_upgrade(self):
+        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", "borrowed"))
+        with open(os.path.join(self.home, ".shiftkey", "pool-device-token"), "w") as f:
+            f.write("dev-token")
+        r = self.go("pool")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("sk pool contribute", self.calls())
+        self.assertEqual(self.backups(), [])
 
     def test_failed_join_clears_nothing_and_stops_nothing(self):
         self.make_machine(3)

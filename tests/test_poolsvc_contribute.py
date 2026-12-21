@@ -82,6 +82,13 @@ class ContributeTests(ContribCase):
         self.assertEqual(self.call([item()])[0], 401)
         self.assertEqual(self.count(), 0)
 
+    def test_exists_carries_the_pool_status_of_that_account(self):
+        self.call([item("acc_1")], who="pa")
+        self.assertEqual(self.call([item("acc_1")])[1]["results"][0].get("status"), "available")
+        self.conn.execute("UPDATE accounts SET status='relogin' WHERE id='acc_1'")
+        r = self.call([item("acc_1")])[1]["results"][0]
+        self.assertEqual((r["result"], r.get("status")), ("exists", "relogin"))
+
     def test_existing_account_is_not_overwritten_even_by_a_device(self):
         self.assertEqual(self.call([item("acc_1")], who="pa")[1]["results"][0]["result"], "created")
         before = db.read_account_token(self.conn, self.key, "acc_1")

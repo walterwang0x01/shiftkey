@@ -43,6 +43,7 @@ ZH = {
     "pool.admin_too_large": "一次发的内容太大",
     "pool.contribute_done": "放进号池：本机共 {total} 个号，新放入 {created} 个，号池里已有 {exists} 个，失败 {failed} 个",
     "pool.contribute_failed_item": "  失败：{name}（{code}）",
+    "pool.contribute_stale": "池里这个号已失效，请在页面重新登录。本机的号没有动。",
     "pool.contribute_unknown": "有 {count} 个号认不出身份，没法放进号池",
     "pool.contribute_mismatch": "号池的回复和发出的号数对不上",
 }

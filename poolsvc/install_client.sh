@@ -302,10 +302,13 @@ cli_dir_from() {   # 从一段文字（ExecStart 行、plist、进程命令行�
 # 本机有没有 ShiftKey：有自己的号，或有旧 shiftkey-watch 在跑。已经加入号池的机器（有设备令牌）不算：它里面的号是借来的
 detect_existing() {
     EXISTING=0
-    [ ! -f "$HOME/.shiftkey/pool-device-token" ] || return 0
     find_old_services
     NACC=$(find "$HOME/.shiftkey/accounts" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
     ACC_NAMES=$(find "$HOME/.shiftkey/accounts" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null | sort | tr '\n' ' ' || true)
+    if [ -f "$HOME/.shiftkey/pool-device-token" ] && [ ! -f "$HOME/.shiftkey/pool-upgrade-pending" ] && [ -z "$OLD" ]; then
+        EXISTING=0      # 已经加入、没有升级到一半：号都是借来的
+        return 0
+    fi
     if [ "${NACC:-0}" -gt 0 ] || [ -n "$OLD" ]; then EXISTING=1; fi
 }
 
@@ -426,20 +429,25 @@ upgrade_install() {
     if [ -n "$PROG_DIR" ]; then DIR=$PROG_DIR; fetch_inplace; else fetch_client; fi
     enable_file_key
     sk set pool-url "$POOL_URL" || die 1 "设置池地址失败"
-    if [ -n "$CODE" ]; then
+    if [ -f "$HOME/.shiftkey/pool-device-token" ]; then
+        say "这台机器上次已经加入过号池，不再重新加入，直接继续。"
+    elif [ -n "$CODE" ]; then
         say "正在加入号池……"
         ( SHIFTKEY_JOIN_CODE=$CODE; export SHIFTKEY_JOIN_CODE; sk pool join ) || die 1 "加入号池失败（码可能已过期或已用过，请让管理员重新生成）。本机的号一个都没清、旧服务没停"
     else
         sk pool join --if-new || die 1 "加入号池失败，本机的号一个都没清、旧服务没停"
     fi
-    JOINED=1
+    # 升级做到一半的记号：重跑同一条命令时仍走升级流程（设备令牌已经有了）
+    [ ! -f "$HOME/.shiftkey/pool-device-token" ] || : > "$HOME/.shiftkey/pool-upgrade-pending"
     if [ "$CHOICE" = pool ]; then
         say "正在把本机的号放进号池……"
-        sk pool contribute || die 1 "放进号池没有全部成功。本机的号一个都没清、旧服务没停；已放进去的号还在号池里"
+        sk pool contribute || die 1 "放进号池没有全部成功。本机的号一个都没清、旧服务没停；已放进去的号还在号池里。可以重新运行同一条命令"
         : > "$BK/contributed"
     fi
+    JOINED=1
     stop_old_services
     find "$HOME/.shiftkey/accounts" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    rm -f "$HOME/.shiftkey/pool-upgrade-pending"
     sk set pool-sync on || die 1 "打开号池同步失败"
     say "旧服务已停，本机自己的 $NACC 个号已清掉。接着装号池服务……"
     install_service

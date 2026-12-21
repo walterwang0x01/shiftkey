@@ -8,10 +8,11 @@ import io
 import json
 import threading
 import unittest
+from unittest import mock
 
 import _support  # noqa: F401  整进程防护
 import _poolsvc_support as S
-from poolsvc import auth, config, db, http_app, routes_lease
+from poolsvc import auth, config, db, http_app, relogin_guard, routes_lease
 
 TOKEN = "dev-token-LEASE-SECRET-"
 ACCT_SECRET = "kiro-account-token-VERY-SECRET-"
@@ -384,6 +385,7 @@ class RenewTest(LeaseCase):
             self.direct(routes_lease.renew, "p1", "p1-d1", lid, {"quota": None})
         self.assertEqual((cm.exception.status, cm.exception.code), (401, "device_revoked"))
 
+    @mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)   # 令牌没快过期也要走刷新这条路
     def test_login_error_marks_relogin_alerts_and_asks_switch(self):
         # 号池自己验号时 AWS 明确说长期令牌作废（替身，不连真 AWS），号才标需重新登录
         self.app.services["oidc_post"] = lambda url, headers, body, timeout=15: (400, '{"error": "invalid_grant"}')

@@ -293,7 +293,7 @@ def _contribute(args, out):
     items, skipped = _contribute_items(_store())
     if skipped:
         return _fail(out, i18n.t("pool.contribute_unknown", count=skipped))
-    counts, failed = {"created": 0, "exists": 0, "failed": 0}, []
+    counts, failed, stale = {"created": 0, "exists": 0, "failed": 0}, [], False
     alias_of = {i["account_id"]: i["alias"] for i in items}
     for start in range(0, len(items), BATCH):
         res = _call(out, pool_client.account_contribute, items[start:start + BATCH])
@@ -306,12 +306,19 @@ def _contribute(args, out):
             return _fail(out, i18n.t("pool.contribute_mismatch"))
         for r in got:
             kind = r.get("result") if r.get("result") in counts else "failed"
+            name = alias_of.get(r.get("account_id")) or r.get("account_id") or "-"
+            if kind == "exists" and r.get("status", "available") != "available":
+                kind = "failed"        # 池里这个号已失效：本机的号不能清
+                stale = True
+                r = dict(r, error_code="pool_" + str(r.get("status")))
             counts[kind] += 1
             if kind == "failed":
-                failed.append((alias_of.get(r.get("account_id")) or r.get("account_id") or "-", r.get("error_code") or "-"))
+                failed.append((name, r.get("error_code") or "-"))
     out(i18n.t("pool.contribute_done", total=len(items), **counts))
     for account_id, code in failed:
         out(i18n.t("pool.contribute_failed_item", name=account_id, code=code))
+    if stale:
+        out(i18n.t("pool.contribute_stale"))
     return 1 if failed else 0
 
 

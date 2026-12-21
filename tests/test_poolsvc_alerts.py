@@ -212,6 +212,26 @@ class DedupAndRecoverTest(AlertCase):
         self.assertEqual(self.rows(), [(alerts.ACCOUNT_STOP, "ok0", 1, 0)])
         self.assertEqual(len(calls), 2)
 
+    def test_row_inserted_by_another_thread_between_the_loops_does_not_break_the_round(self):
+        """别处（login_locked）在「标已处理」之后、「发送」之前插入一行：这一轮不能 KeyError 中断。"""
+        conn, now = self.conn, self.clock.now()
+
+        class Racy:
+            def __getattr__(self, name):
+                return getattr(conn, name)
+
+            def execute(self, sql, *a):
+                if "sent=0 AND handled=0" in sql:
+                    conn.execute("INSERT INTO alerts(type, target, created_at) VALUES ('login_locked', 'x', ?)", (now,))
+                return conn.execute(sql, *a)
+        self.stop_account(10000)
+        try:
+            out = alerts.check_alerts(Racy(), self.app, now)
+        except KeyError as e:
+            self.fail("告警任务这一轮被中断：KeyError %s" % e)
+        self.assertEqual(out["sent"], 1)                                     # 本轮正常告警照发
+        self.assertEqual(self.rows("login_locked"), [("login_locked", "x", 0, 0)])   # 外部那行没丢，等下一轮
+
     def test_no_webhook_no_sender_keeps_unsent(self):
         del self.app.services["alert_sender"]
         self.app.cfg.alert_webhook = ""

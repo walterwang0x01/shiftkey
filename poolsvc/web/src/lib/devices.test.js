@@ -37,7 +37,7 @@ test('删除记录：只给管理员、已吊销、非服务器设备', () => {
 });
 
 test('报告页设备名：已删除的写原名', () => {
-  assert.equal(deviceLabel({ deleted: true, name: 'ip-10-77-51-13', device_id: 'x' }, 'zh'), '已删除设备（原名 ip-10-77-51-13）');
+  assert.equal(deviceLabel({ deleted: true, name: 'ip-10-0-0-1', device_id: 'x' }, 'zh'), '已删除设备（原名 ip-10-0-0-1）');
   assert.equal(deviceLabel({ deleted: true, name: 'ip-1', device_id: 'x' }, 'en'), 'Deleted device (was ip-1)');
   assert.equal(deviceLabel({ deleted: false, name: 'ip-1', device_id: 'x' }, 'zh'), 'ip-1');
   assert.equal(deviceLabel({ deleted: true, name: '', device_id: 'x9' }, 'zh'), '已删除设备（原名 x9）');

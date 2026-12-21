@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 
-from . import audit, db, kiro_login, relogin_guard, routes_lease, short_token
+from . import account_lock, audit, db, kiro_login, relogin_guard, routes_lease, short_token
 
 log = logging.getLogger("poolsvc")
 ACTOR = "system:token-refresh"
@@ -31,34 +31,39 @@ def refresh_due(ctx) -> dict:
     out = {"refreshed": [], "relogin": [], "retry": [], "conflict": []}
     rows = conn.execute("SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0 ORDER BY id").fetchall()
     for (aid,) in rows:
-        try:
-            text, cipher = db.read_account_token_with_cipher(conn, ctx.app.key, aid)
-            stored = json.loads(text)
-        except Exception as e:
-            log.warning("token_refresh: cannot read account=%s type=%s", aid, type(e).__name__)
-            continue
-        exp = short_token.access_expiry(stored)
-        conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=? AND token_expires_at IS NOT ?", (exp, aid, exp))   # 老库补列、保持一致
-        if exp is None or exp - now > short_token.REFRESH_BEFORE_SECS:
-            continue                        # 认不出的令牌包（不是 kiro-cli 令牌）不碰；还有余量的下一轮再看
-        try:
-            new = short_token.refresh(stored, post, now)
-        except short_token.RefreshError as e:
-            if e.permanent:
-                _needs_relogin(conn, aid, now, str(e))
-                out["relogin"].append(aid)
-            else:
-                log.warning("token_refresh: retry later account=%s", aid)
-                out["retry"].append(aid)
-            continue
-        with db.tx(conn):
-            written = db.write_account_token(conn, ctx.app.key, aid, json.dumps(new), now=now, expect_cipher=cipher)
-        if written:
-            out["refreshed"].append(aid)
-        else:       # 联网期间令牌被换过（管理员重新入池）：放弃这一轮，下一轮按新令牌再看
-            log.warning("token_refresh: token changed while refreshing, dropped account=%s", aid)
-            out["conflict"].append(aid)
+        with account_lock.of(aid):      # 和号池验号共用：同一个号同一时刻只有一边刷新
+            _refresh_one(ctx, conn, post, aid, now, out)
     return out
+
+
+def _refresh_one(ctx, conn, post, aid, now, out) -> None:
+    try:
+        text, cipher = db.read_account_token_with_cipher(conn, ctx.app.key, aid)
+        stored = json.loads(text)
+    except Exception as e:
+        log.warning("token_refresh: cannot read account=%s type=%s", aid, type(e).__name__)
+        return
+    exp = short_token.access_expiry(stored)
+    conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=? AND token_expires_at IS NOT ?", (exp, aid, exp))   # 老库补列、保持一致
+    if exp is None or exp - now > short_token.REFRESH_BEFORE_SECS:
+        return                        # 认不出的令牌包（不是 kiro-cli 令牌）不碰；还有余量的下一轮再看
+    try:
+        new = short_token.refresh(stored, post, now)
+    except short_token.RefreshError as e:
+        if e.permanent:
+            _needs_relogin(conn, aid, now, str(e))
+            out["relogin"].append(aid)
+        else:
+            log.warning("token_refresh: retry later account=%s", aid)
+            out["retry"].append(aid)
+        return
+    with db.tx(conn):
+        written = db.write_account_token(conn, ctx.app.key, aid, json.dumps(new), now=now, expect_cipher=cipher)
+    if written:
+        out["refreshed"].append(aid)
+    else:       # 联网期间令牌被换过（管理员重新入池）：放弃这一轮，下一轮按新令牌再看
+        log.warning("token_refresh: token changed while refreshing, dropped account=%s", aid)
+        out["conflict"].append(aid)
 
 
 def _needs_relogin(conn, aid: str, now: float, why: str) -> None:

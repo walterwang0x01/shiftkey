@@ -43,6 +43,7 @@ EN = {
     "pool.admin_too_large": "The request is too large",
     "pool.contribute_done": "Put into the pool: {total} local accounts, {created} added, {exists} already in the pool, {failed} failed",
     "pool.contribute_failed_item": "  failed: {name} ({code})",
+    "pool.contribute_stale": "This account in the pool is no longer valid. Log in again on the page. Your local account was not touched.",
     "pool.contribute_unknown": "{count} accounts have no readable identity and cannot be put into the pool",
     "pool.contribute_mismatch": "the pool reply does not match the number of accounts sent",
 }
