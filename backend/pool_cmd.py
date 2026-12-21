@@ -1,7 +1,7 @@
 """sk pool 入口：按子命令名转给对应模块（归 T01）。模块都在用到时才导入。
 
     join                                  -> pool_cmd_join.run(args, out)
-    push import list devices log revoke   -> pool_cmd_admin.run(sub, args, out)
+    push import list devices log revoke contribute   -> pool_cmd_admin.run(sub, args, out)
 
 两个 run 都返回退出码（0 成功、1 失败、2 用法不对）。
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import i18n
 
-ADMIN_SUBS = ("push", "import", "list", "devices", "log", "revoke")
+ADMIN_SUBS = ("push", "import", "list", "devices", "log", "revoke", "contribute")
 
 
 def run(args, out=print):

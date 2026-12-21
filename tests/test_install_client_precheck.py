@@ -20,25 +20,35 @@ class PrecheckCase(ScriptCase):
 
 
 class RefuseBeforeAnythingTests(PrecheckCase):
-    def test_two_accounts_exit_4_writes_nothing_and_prints_the_isolated_command(self):
+    def test_two_accounts_and_no_choice_exit_4_write_nothing_and_print_the_unattended_commands(self):
         self.make_accounts(2)
         r = self.good(FAKE_OS="Darwin")
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assert_untouched()
         self.assertNotIn("失败", r.stdout + r.stderr)
-        self.assertIn("2 个自己的账号", r.stdout)
-        self.assertIn("--url %s --home %s/shiftkey-pool-iso" % (URL, self.home), r.stdout)
+        self.assertIn("2 个", r.stdout)
+        self.assertIn("--url %s --accounts=pool --yes" % URL, r.stdout)
+        self.assertIn("--url %s --accounts=backup --yes" % URL, r.stdout)
         self.assertIn("一次性码", r.stdout)
         self.assertNotIn(CODE, r.stdout + r.stderr)
 
-    def test_one_account_is_still_allowed(self):
+    def test_home_is_only_mentioned_as_test_use_not_recommended(self):
+        self.make_accounts(2)
+        r = self.good()
+        self.assertIn("--home <目录> 是测试用", r.stdout)
+        self.assertNotIn("用隔离目录", r.stdout)
+
+    def test_one_account_also_asks_now(self):
         self.make_accounts(1)
+        self.assertEqual(self.good().returncode, 4)
+
+    def test_no_accounts_and_no_old_service_installs_without_asking(self):
         self.assertEqual(self.good().returncode, 0)
 
-    def test_running_old_watch_message_also_offers_isolated_command(self):
+    def test_running_old_watch_alone_also_asks(self):
         r = self.good(ACTIVE="0")
-        self.assertEqual(r.returncode, 3)
-        self.assertIn("--home", r.stdout)
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("--accounts=pool", r.stdout)
 
     def test_macos_skips_file_key_quietly(self):
         r = self.good(FAKE_OS="Darwin")

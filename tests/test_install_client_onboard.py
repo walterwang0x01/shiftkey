@@ -10,6 +10,12 @@ from test_install_client_script import URL, ScriptCase
 
 
 class PersonalModeTests(ScriptCase):
+    def already_in_pool(self):
+        """已经加入过号池的机器：有设备令牌，目录里的号是之前借的，重跑不当作「本机已有自己的号」。"""
+        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", "mine"))
+        with open(os.path.join(self.home, ".shiftkey", "pool-device-token"), "w") as f:
+            f.write("x")
+
     def personal(self, **env):
         return self.run_script("--url", URL, **env)
 
@@ -40,14 +46,14 @@ class PersonalModeTests(ScriptCase):
 
     def test_reports_the_borrowed_account(self):
         # 桩 sk 不会真借号：安装后目录里多出来的才算借到的，装前就有的不算
-        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", "mine"))
+        self.already_in_pool()
         self.fake("systemctl", 'echo "systemctl $*" >> "$LOG"\ncase "$*" in *is-active*) exit "${ACTIVE:-1}";; esac\n'
                   'case "$*" in *restart*) mkdir -p "$HOME/.shiftkey/accounts/kiro-01";; esac\n')
         r = self.personal()
         self.assertIn("借到了号 kiro-01", r.stdout)
 
     def test_own_account_present_before_install_is_not_reported_as_borrowed(self):
-        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", "mine"))
+        self.already_in_pool()
         r = self.personal()
         self.assertNotIn("借到了号", r.stdout)
         self.assertIn("暂时还没借到号", r.stdout)
@@ -61,10 +67,11 @@ class PersonalModeTests(ScriptCase):
         self.assertFalse(any("pool join" in c for c in self.calls()))
         self.assertEqual(os.listdir(self.unit_dir), [])
 
-    def test_old_watch_message_names_the_command_to_run(self):
+    def test_old_watch_without_a_choice_names_the_commands_to_run(self):
         r = self.personal(ACTIVE="0")
-        self.assertEqual(r.returncode, 3)
-        self.assertIn("systemctl stop shiftkey-watch", r.stdout)
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("--accounts=pool --yes", r.stdout)
+        self.assertIn("--accounts=backup --yes", r.stdout)
 
 
 class PythonTests(ScriptCase):

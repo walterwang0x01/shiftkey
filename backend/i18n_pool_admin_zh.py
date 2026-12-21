@@ -7,7 +7,8 @@ ZH = {
         "  pool list [--limit N]                        看池里的账号\n"
         "  pool devices [--person 人员号] [--all]       看设备\n"
         "  pool log [--actor 人员号] [--action 动作] [--target 对象] [--from 时间] [--to 时间] [--limit N]\n"
-        "  pool revoke <设备号>                         吊销设备"),
+        "  pool revoke <设备号>                         吊销设备\n"
+        "  pool contribute                              把本机的号放进号池（只新建，设备令牌就行）"),
     "pool.admin_bad_alias": "别名不合格：不超过 64 个字符，不能是邮箱",
     "pool.admin_bad_label": "标签不合格：最多 20 个，每个不超过 32 个字符，只能是字母、数字、下划线、连字符",
     "pool.admin_bad_limit": "--limit 要是 1 到 500 的整数",
@@ -40,4 +41,8 @@ ZH = {
     "pool.admin_not_found": "号池里没有这一项",
     "pool.admin_invalid": "号池认为请求内容不对（{code}）",
     "pool.admin_too_large": "一次发的内容太大",
+    "pool.contribute_done": "放进号池：本机共 {total} 个号，新放入 {created} 个，号池里已有 {exists} 个，失败 {failed} 个",
+    "pool.contribute_failed_item": "  失败：{name}（{code}）",
+    "pool.contribute_unknown": "有 {count} 个号认不出身份，没法放进号池",
+    "pool.contribute_mismatch": "号池的回复和发出的号数对不上",
 }

@@ -270,16 +270,24 @@ rm -rf /tmp/restore-drill
 | 设备只拿短期令牌 | 设备拿到的访问令牌约 60 分钟有效，长期令牌只在号池，号池每 5 分钟检查、剩不到 35 分钟就刷新。刷新被 AWS 明确拒绝时号标「需重新登录」并告警；吊销设备或人，号池不再续发，设备手里的令牌最晚 60 分钟失效，号不用重新登录。不认识短期模式的旧客户端也只会拿到短期令牌，不会拿到长期令牌 |
 | 吊销后令牌失效的时间 | 库里记的访问令牌有效期封顶 1 小时，但设备手里令牌真正什么时候失效以 AWS 为准：AWS 以后若返回更长的有效期，「最晚 60 分钟」就不成立。号池只能保证不再续发，不能缩短 AWS 已发出的令牌 |
 
-## 12. 客户端接入：本机已有自己的号时
+## 12. 客户端接入：本机已经装了 ShiftKey 时
 
-接入命令在页面「接入」「服务器」页生成。本机已有 2 个以上自己的号，或旧的 shiftkey-watch 在运行时，脚本先检查，不改任何东西就退出，并给出三种办法：
+接入命令在页面「接入」「服务器」页生成。本机没有 ShiftKey、没有号时，脚本照常装，什么都不问。
 
-| 办法 | 参数 | 对本机自己的号 |
-|---|---|---|
-| 换一台没有自己账号的机器 | 无 | 不涉及 |
-| 隔离目录 | `--home <目录>` | 不碰。卸载用 `--home <目录> --uninstall` |
-| 本机只用号池 | `--replace` | 先备份，再清掉 |
+本机已经有自己的号，或旧的 shiftkey-watch 在跑时，脚本不报错退出，改成原地升级这一份：从 shiftkey-watch 的 `ExecStart`（Mac 是 launchd plist）找到原来的程序目录，换成号池版，不另装一份。找不到、不是干净的 git 目录、或是 Kiro Crew 自带的 app（`~/.kiro/crew/apps/shiftkey`）时不替换，号池版装到 `~/.shiftkey-pool-client`，结尾写明。
 
-`--replace` 的顺序：检查（python3、git、kiro-cli、仓库能连上）、列出要清的号和要停的旧服务并要求输入 `yes`、备份、停旧服务并取消自启、清号、接入。`--yes` 跳过确认；读不到终端又没加 `--yes` 时直接退出。备份放在 `~/.shiftkey-backup-<时间>`（权限 700），里面是整个 `~/.shiftkey`、kiro-cli 当前登录文件（Mac：`~/Library/Application Support/kiro-cli/data.sqlite3`；Linux：`$XDG_DATA_HOME/kiro-cli/data.sqlite3`，没设就是 `~/.local/share/kiro-cli/data.sqlite3`）和被停服务的清单。只停 `shiftkey-watch`（systemd 系统级或用户级；Mac 是名字带 shiftkey 和 watch 的 launchd 项），不碰别的服务。
+动手前从 `/dev/tty` 问一次：
 
-撤回：`sh <客户端目录>/poolsvc/install_client.sh --restore <备份目录>`。它卸掉号池服务，把现在的 `~/.shiftkey` 和 kiro-cli 登录挪到带 `pool-after` 的名字下（不删），放回备份里的两样，再把旧服务开回来。`--replace` 不能和 `--home` 一起用（退出码 2）。
+| 选择 | 做什么 |
+|---|---|
+| 1 放进号池（默认，直接回车） | 先备份，再用设备令牌把本机每个号放进号池（`sk pool contribute`），全部成功后才停旧服务、清本机的号、接入、借回一个号。任何一个号失败就整体停下，什么都不清 |
+| 2 只备份 | 备份后清掉本机的号，接入号池 |
+| 3 取消 | 什么都不改，退出码 4 |
+
+无人值守：`--accounts=pool|backup|cancel` 加 `--yes`；`--yes` 不带 `--accounts` 按 pool；读不到终端又没给参数按取消处理。`--home <目录>` 是测试用，借来的号放在单独目录，不碰自己的号，不能和 `--accounts` 一起用。
+
+备份放在 `~/.shiftkey-backup-<时间>`（权限 700）：整个 `~/.shiftkey`、kiro-cli 当前登录文件（Mac：`~/Library/Application Support/kiro-cli/data.sqlite3`；Linux：`$XDG_DATA_HOME/kiro-cli/data.sqlite3`，没设就是 `~/.local/share/kiro-cli/data.sqlite3`）、被停服务清单、原程序的版本。只停 `shiftkey-watch`，不碰别的服务。
+
+撤回：`sh <程序目录>/poolsvc/install_client.sh --restore <备份目录>`。卸掉号池服务，把现在的 `~/.shiftkey` 和 kiro-cli 登录挪到带 `pool-after` 的名字下（不删），放回备份，原程序切回备份时的版本，旧服务开回来。已经放进号池的号不会自动删，要在页面上自己移除。
+
+放进号池的服务端入口：`POST /api/v1/device/accounts/contribute`，只认设备令牌，任何有效设备都能调，但只新建（号池里已有的不覆盖，已移出的回 `removed_in_pool`），令牌包必须带长期令牌（号池要能自己刷新），不收标签和用量，每台设备累计最多 50 个。号的负责人记成接入的人（服务器取登记时选的负责人，个人电脑取设备所属的人），存在 config 的 `account_owner:<号>` 和审计里。

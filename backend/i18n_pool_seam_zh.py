@@ -1,7 +1,7 @@
 """号池接缝文案（中文）：归 T01，键都以 pool. 开头。"""
 ZH = {
-    "pool.usage": "号池：python3 cli.py pool join | push | import | list | devices | log | revoke；设置：set pool-sync on|off，set pool-url <https 地址>",
-    "pool.cmd_usage": "用法：python3 cli.py pool join | push | import | list | devices | log | revoke",
+    "pool.usage": "号池：python3 cli.py pool join | push | import | list | devices | log | revoke | contribute；设置：set pool-sync on|off，set pool-url <https 地址>",
+    "pool.cmd_usage": "用法：python3 cli.py pool join | push | import | list | devices | log | revoke | contribute",
     "pool.not_implemented": "这个号池命令还没实现",
     "pool.set_sync": "号池同步：{v}",
     "pool.set_url": "号池地址：{v}",

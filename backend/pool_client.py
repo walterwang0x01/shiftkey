@@ -303,6 +303,11 @@ def accounts_import(items, **kw):
     return request("POST", "/api/v1/admin/accounts/import", {"items": items}, **kw)
 
 
+def account_contribute(items, **kw):
+    """POST /api/v1/device/accounts/contribute：设备把本机的号放进号池（只新建，最多 50 项）。"""
+    return request("POST", "/api/v1/device/accounts/contribute", {"items": items}, **kw)
+
+
 def account_remove(account_id, **kw):
     """5.3 POST /api/v1/admin/accounts/{account_id}/remove。"""
     return request("POST", f"/api/v1/admin/accounts/{_seg(account_id)}/remove", **kw)

@@ -1,4 +1,4 @@
-"""sk pool 管理命令（T20）：push、import、list、devices、log、revoke。
+"""sk pool 管理命令（T20）：push、import、list、devices、log、revoke，以及设备自己用的 contribute。
 
 接口见 api-contract.md 第 5、6、8.3 节。令牌只由 pool_client 放进请求头；本模块不读令牌、
 不把令牌或令牌包打到输出里。list 读网页同一个账号接口（8.3），数字和网页一致。
@@ -264,6 +264,57 @@ def _item_of(name, files):
     return {"account_id": account_id, "alias": alias, "labels": [], "credential": pack_credential(alias, files)}
 
 
+# —— contribute ——
+
+def _contribute_items(store):
+    """本机所有保存的号（加上当前登录，如果它不在里面），变成 contribute 的条目。返回 (items, 认不出身份的个数)。"""
+    items, seen, skipped = [], set(), 0
+    for name, files in sorted(export_import.ExportImport(store).build_payload()["accounts"].items()):
+        item = _item_of(name, files)
+        if item is None:
+            skipped += 1
+        elif item["account_id"] not in seen:
+            seen.add(item["account_id"])
+            items.append(item)
+    files, info, _why = _current_files(store)
+    account_id = account_id_of(info) if files else None
+    if account_id and account_id not in seen:
+        alias = _default_alias(account_id)
+        items.append({"account_id": account_id, "alias": alias, "labels": [],
+                      "credential": pack_credential(alias, files)})
+    return items, skipped
+
+
+def _contribute(args, out):
+    """把本机的号放进号池（设备令牌就够，不要管理员）。只要有一个没成功就返回 1，调用方据此什么都不清。"""
+    if _parse(args, valued=()) is None:
+        out(i18n.t("pool.admin_usage"))
+        return 2
+    items, skipped = _contribute_items(_store())
+    if skipped:
+        return _fail(out, i18n.t("pool.contribute_unknown", count=skipped))
+    counts, failed = {"created": 0, "exists": 0, "failed": 0}, []
+    alias_of = {i["account_id"]: i["alias"] for i in items}
+    for start in range(0, len(items), BATCH):
+        res = _call(out, pool_client.account_contribute, items[start:start + BATCH])
+        if res is None:
+            return 1
+        if not res.ok:
+            return _fail(out, _explain(res))
+        got = (res.data or {}).get("results", [])
+        if len(got) != len(items[start:start + BATCH]):
+            return _fail(out, i18n.t("pool.contribute_mismatch"))
+        for r in got:
+            kind = r.get("result") if r.get("result") in counts else "failed"
+            counts[kind] += 1
+            if kind == "failed":
+                failed.append((alias_of.get(r.get("account_id")) or r.get("account_id") or "-", r.get("error_code") or "-"))
+    out(i18n.t("pool.contribute_done", total=len(items), **counts))
+    for account_id, code in failed:
+        out(i18n.t("pool.contribute_failed_item", name=account_id, code=code))
+    return 1 if failed else 0
+
+
 # —— 读列表 ——
 
 def _pages(out, fetch, limit):
@@ -380,7 +431,7 @@ def _revoke(args, out):
     return 0
 
 
-_SUBS = {"push": _push, "import": _import, "list": _list, "devices": _devices, "log": _log, "revoke": _revoke}
+_SUBS = {"contribute": _contribute, "push": _push, "import": _import, "list": _list, "devices": _devices, "log": _log, "revoke": _revoke}
 
 
 def run(sub, args, out=print):

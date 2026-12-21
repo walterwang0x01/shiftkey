@@ -265,6 +265,84 @@ class PushTests(AdminCase):
         self.assertEqual(self.pool.requests, [])
 
 
+class ContributeTests(AdminCase):
+    """sk pool contribute：本机的号放进号池，设备令牌就够；有一个没成功就返回 1（安装脚本据此什么都不清）。"""
+    PATH = ("POST", "/api/v1/device/accounts/contribute")
+
+    def test_sends_every_saved_account_to_the_device_endpoint_without_secrets_in_output(self):
+        self.save_two()
+        self.pool.responses[self.PATH] = (200, {"results": [
+            {"account_id": "a", "result": "created", "error_code": None},
+            {"account_id": "b", "result": "exists", "error_code": None}]}, {})
+        self.assertEqual(self.run_cmd("contribute"), 0)
+        self.assertEqual(self.last()["path"], "/api/v1/device/accounts/contribute")
+        body = json.loads(self.last()["body"])
+        self.assertEqual(len(body["items"]), 2)
+        for item in body["items"]:
+            self.assertRegex(item["account_id"], r"^acc_[0-9a-f]{16}$")
+            self.assertEqual(item["credential"]["kind"], "full")
+        self.assertIn("新放入 1 个，号池里已有 1 个，失败 0 个", self.text)
+        self.assert_no_secret_in_output()
+
+    def test_one_failed_account_makes_the_command_fail_and_names_it(self):
+        self.save_two()
+        self.pool.responses[self.PATH] = (200, {"results": [
+            {"account_id": "a", "result": "created", "error_code": None},
+            {"account_id": "b", "result": "failed", "error_code": "no_refresh_token"}]}, {})
+        self.assertEqual(self.run_cmd("contribute"), 1)
+        self.assertIn("失败：b（no_refresh_token）", self.text)
+
+    def test_failure_line_names_the_local_account_not_a_hash(self):
+        self.save_two()
+        def reply(body):
+            ids = [i["account_id"] for i in json.loads(body)["items"]]
+            return {"results": [{"account_id": ids[0], "result": "created"},
+                                {"account_id": ids[1], "result": "failed", "error_code": "removed_in_pool"}]}
+        self.pool.responses[self.PATH] = (200, reply(json.dumps({"items": [
+            {"account_id": a["account_id"], "alias": a["alias"]} for a in pool_cmd_admin._contribute_items(self.store)[0]]})), {})
+        self.assertEqual(self.run_cmd("contribute"), 1)
+        failed = [l for l in self.lines if "失败：" in l and "removed_in_pool" in l]
+        self.assertEqual(len(failed), 1)
+        self.assertNotIn("acc_", failed[0])
+
+    def test_server_refusal_unreachable_and_short_reply_all_fail(self):
+        self.save_two()
+        for resp in (err(403, "forbidden"), err(503, "service_unavailable"),
+                     (200, {"results": [{"account_id": "a", "result": "created"}]}, {})):
+            self.pool.responses[self.PATH] = resp
+            self.assertEqual(self.run_cmd("contribute"), 1, resp)
+
+    def test_account_with_unreadable_identity_stops_before_any_request(self):
+        self.save_two()
+        os.remove(os.path.join(self.store.acct_dir("two"), "whoami.json"))
+        self.assertEqual(self.run_cmd("contribute"), 1)
+        self.assertEqual(self.pool.requests, [])
+
+    def test_current_login_is_included_when_not_saved_and_not_duplicated_when_saved(self):
+        self.pool.responses[self.PATH] = (200, {"results": [{"account_id": "a", "result": "created"}]}, {})
+        self.assertEqual(self.run_cmd("contribute"), 0)                       # 只有当前登录，没保存
+        self.assertEqual(len(json.loads(self.last()["body"])["items"]), 1)
+        self.store.save_account("one")
+        self.assertEqual(self.run_cmd("contribute"), 0)                       # 保存后同一个号只算一个
+        self.assertEqual(len(json.loads(self.last()["body"])["items"]), 1)
+
+    def test_no_accounts_means_no_request_and_success(self):
+        with mock.patch.object(pool_cmd_admin, "_current_files", lambda s: (None, None, "x")):
+            self.assertEqual(self.run_cmd("contribute"), 0)
+        self.assertEqual(self.pool.requests, [])
+
+    def test_extra_arguments_are_a_usage_error(self):
+        self.assertEqual(self.run_cmd("contribute", "--nope"), 2)
+        self.assertEqual(self.pool.requests, [])
+
+    def test_does_not_change_local_accounts(self):
+        self.save_two()
+        before = sorted(self.store.names())
+        self.pool.responses[self.PATH] = (200, {"results": [{"account_id": "a", "result": "created"}] * 2}, {})
+        self.run_cmd("contribute")
+        self.assertEqual(sorted(self.store.names()), before)
+
+
 class ImportTests(AdminCase):
     def test_import_sends_each_account_and_counts_results(self):
         path = self.save_two()

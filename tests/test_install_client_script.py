@@ -44,9 +44,12 @@ class ScriptCase(unittest.TestCase):
                     "    open(os.environ['LOG'] + '.code', 'a').write(os.environ.get('SHIFTKEY_JOIN_CODE', '') + '\\n')\n"
                     "if sys.argv[1:2] == ['settings'] and os.environ.get('PREV_SYNC'):\n    print('pool sync: on')\n"
                     "sys.exit(1 if (os.environ.get('FAIL_JOIN') and sys.argv[1:3] == ['pool', 'join']) "
+                    "or (os.environ.get('FAIL_CONTRIBUTE') and sys.argv[1:3] == ['pool', 'contribute']) "
                     "or (os.environ.get('FAIL_FILEKEY') and sys.argv[1] == 'file-key') "
                     "or (os.environ.get('FAIL_SYNC') and sys.argv[1:4] == ['set', 'pool-sync', 'on']) else 0)\n")
         self.fake("git", 'echo "git $*" >> "$LOG"\n'
+                         'case "$*" in *"rev-parse HEAD"*) echo "${GIT_HEAD:-aaaa1111}";; *symbolic-ref*) echo "${GIT_BRANCH:-main}";; '
+                         '*"status --porcelain"*) echo "${GIT_DIRTY:-}";; esac\n'
                          'if [ "$1" = clone ]; then for a; do d=$a; done; mkdir -p "$d/backend" "$d/.git"; '
                          'cp "%s" "$d/backend/cli.py"; fi\n' % self.stub)
         self.fake("systemctl", 'echo "systemctl $*" >> "$LOG"\ncase "$*" in *is-active*) exit "${ACTIVE:-1}";; esac\n')
@@ -69,7 +72,8 @@ class ScriptCase(unittest.TestCase):
         e = {"PATH": self.bin + ":/usr/bin:/bin", "HOME": self.home, "LOG": self.log, "SHIFTKEY_DIR": self.dir,
              "SHIFTKEY_PYTHON": sys.executable, "SHIFTKEY_UNIT_DIR": self.unit_dir,
              "SHIFTKEY_USER_UNIT_DIR": os.path.join(self.tmp, "uunits"),
-             "SHIFTKEY_LAUNCH_DIR": os.path.join(self.tmp, "agents"), "SHIFTKEY_WAIT": "0"}
+             "SHIFTKEY_LAUNCH_DIR": os.path.join(self.tmp, "agents"), "SHIFTKEY_WAIT": "0",
+             "SHIFTKEY_TTY": os.path.join(self.tmp, "no-such-tty")}   # 默认读不到终端，测试不会卡在提问上
         e.update(env)
         return subprocess.run(["sh", SCRIPT, *args], capture_output=True, text=True, env=e, timeout=60)
 
@@ -201,9 +205,9 @@ class RefusalTests(ScriptCase):
         self.assertFalse(any(c.startswith(("git", "sk ")) for c in self.calls()), self.calls())
         self.assertEqual(os.listdir(self.unit_dir), [])
 
-    def test_old_systemd_watch_running_stops_with_message_and_does_not_stop_it(self):
+    def test_old_systemd_watch_running_and_no_choice_exits_4_and_does_not_stop_it(self):
         r = self.good(ACTIVE="0")
-        self.assertEqual(r.returncode, 3)
+        self.assertEqual(r.returncode, 4)
         self.assertIn("shiftkey-watch", r.stdout)
         self.assert_nothing_installed()
         self.assertFalse(any(" stop " in c or "disable" in c for c in self.calls()))

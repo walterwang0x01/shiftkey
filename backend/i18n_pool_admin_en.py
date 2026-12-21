@@ -7,7 +7,8 @@ EN = {
         "  pool list [--limit N]                        show pool accounts\n"
         "  pool devices [--person ID] [--all]           show devices\n"
         "  pool log [--actor ID] [--action NAME] [--target ID] [--from TIME] [--to TIME] [--limit N]\n"
-        "  pool revoke <device id>                      revoke a device"),
+        "  pool revoke <device id>                      revoke a device\n"
+        "  pool contribute                              put the local accounts into the pool (create only; a device token is enough)"),
     "pool.admin_bad_alias": "Bad alias: at most 64 characters, and not an email address",
     "pool.admin_bad_label": "Bad label: at most 20 labels, each up to 32 characters of letters, digits, _ or -",
     "pool.admin_bad_limit": "--limit must be an integer from 1 to 500",
@@ -40,4 +41,8 @@ EN = {
     "pool.admin_not_found": "The pool has no such item",
     "pool.admin_invalid": "The pool says the request is invalid ({code})",
     "pool.admin_too_large": "The request is too large",
+    "pool.contribute_done": "Put into the pool: {total} local accounts, {created} added, {exists} already in the pool, {failed} failed",
+    "pool.contribute_failed_item": "  failed: {name} ({code})",
+    "pool.contribute_unknown": "{count} accounts have no readable identity and cannot be put into the pool",
+    "pool.contribute_mismatch": "the pool reply does not match the number of accounts sent",
 }
