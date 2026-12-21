@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from . import account_lock, audit, db, kiro_login, short_token
 
@@ -64,7 +65,15 @@ def verify_account(app, conn, aid: str, now: float):
         return "unknown", "调 Kiro 接口出错"
     if any(d["ok"] for d in diag):
         return "ok", "刷新成功，Kiro 接口可用"
-    return "unknown", "刷新成功，但 Kiro 接口都没成功"
+    # 每个区域、每一步的状态码和错误类型（_why 已抹掉邮箱和令牌；消息正文不带）
+    parts = ["%s/%s %s" % (d["region"], d["step"], _code_of(str(d["why"]))) for d in diag]
+    return "unknown", ("刷新成功，但 Kiro 接口都没成功：" + "；".join(parts))[:400]
+
+
+def _code_of(why: str) -> str:
+    """kiro_login._why 的「状态码 错误类型 消息」里只留状态码和像 AccessDeniedException 的错误类型。"""
+    head = why.split(" ")[:2]
+    return " ".join(head[:1] + [w for w in head[1:] if re.fullmatch(r"[A-Z][A-Za-z0-9]{2,79}", w)])
 
 
 def blocked(conn, device_id, now: float) -> bool:

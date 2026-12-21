@@ -88,6 +88,10 @@ def recover_relogin(ctx) -> dict:
         nxt[aid] = now + relogin_guard.RECOVER_RETRY_SECS
         if verdict != "ok":
             out["still_bad" if verdict == "dead" else "unknown"].append(aid)
+            log.warning("relogin_recover: not recovered account=%s verdict=%s why=%s", aid, verdict, why)
+            with db.tx(conn):       # 留下为什么没恢复；每个号隔 RECOVER_RETRY_SECS 才验一次，所以 1 小时最多一条
+                audit.write(conn, ACTOR_RECOVER, "account_recover_failed", aid,
+                            after={"verdict": verdict, "why": why}, now=now)
             continue
         with db.tx(conn):
             if conn.execute("UPDATE accounts SET status='available', updated_at=? WHERE id=? AND status='relogin'",

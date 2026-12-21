@@ -222,4 +222,6 @@ def refresh(stored: dict, post=kiro_login.http_post, now: float = 0.0) -> dict:
         return _repack(stored, data, name, files, dict(tok, **upd), dict(row, **upd))
     if status in (400, 401, 403) and body.get("error") in _PERMANENT:
         raise RefreshError(True, "AWS 说长期令牌不能用了：%s" % body.get("error"))
-    raise RefreshError(False, "刷新暂时没成功（HTTP %s）" % status)
+    code = body.get("error")
+    code = " " + code if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", code) else ""    # 只收像错误码的短串，不带令牌
+    raise RefreshError(False, "刷新暂时没成功（HTTP %s%s）" % (status, code))

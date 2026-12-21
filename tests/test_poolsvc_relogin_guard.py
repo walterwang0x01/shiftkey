@@ -299,6 +299,52 @@ class RecoverJobTests(GuardCase):
         self.oidc = (200, {"accessToken": "A", "expiresIn": 3600})
         self.assertEqual(self.run_job(relogin_guard.RECOVER_RETRY_SECS)["recovered"], ["a1"])
 
+    def failed_rows(self):
+        return self.conn.execute("SELECT actor, target, after FROM audit WHERE action='account_recover_failed' ORDER BY id").fetchall()
+
+    @mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)
+    def test_dead_account_leaves_an_audit_row_with_the_aws_error_code_and_no_token(self):
+        self.mark("a1")
+        self.oidc = (400, {"error": "invalid_grant"})
+        with self.assertLogs("poolsvc", "WARNING") as lg:
+            self.run_job()
+        rows = self.failed_rows()
+        self.assertEqual([(r[0], r[1]) for r in rows], [("system:relogin-recover", "a1")])
+        after = json.loads(rows[0][2])
+        self.assertEqual(after["verdict"], "dead")
+        self.assertIn("invalid_grant", after["why"])
+        self.assertNotIn(TS.REFRESH, rows[0][2])
+        self.assertTrue(any("relogin_recover" in m and "a1" in m for m in lg.output))
+        self.run_job(60)                                        # 1 小时内不再验，也就不再写
+        self.assertEqual(len(self.failed_rows()), 1)
+
+    @mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)
+    def test_temporary_refresh_failure_says_the_http_status_and_error_code(self):
+        self.mark("a1")
+        self.oidc = (500, {"error": "server_error"})
+        self.run_job()
+        self.assertEqual(len(self.failed_rows()), 1)
+        after = json.loads(self.failed_rows()[0][2])
+        self.assertEqual(after["verdict"], "unknown")
+        self.assertIn("HTTP 500 server_error", after["why"])
+
+    def test_kiro_failure_lists_status_per_region_without_message_text(self):
+        self.mark("a1")
+        self.kiro_ok = False
+        self.run_job()
+        self.assertEqual(len(self.failed_rows()), 1)
+        after = json.loads(self.failed_rows()[0][2])
+        self.assertEqual(after["verdict"], "unknown")
+        for region in kiro_login.REGIONS:
+            self.assertIn("%s/profiles 403" % region, after["why"])
+        self.assertNotIn("denied", after["why"])
+
+    def test_recovered_account_writes_recovered_and_no_failure_row(self):
+        self.mark("a1")
+        self.run_job()
+        self.assertEqual(self.failed_rows(), [])
+        self.assertEqual(self.count_audit("account_recovered"), 1)
+
     def test_unproven_account_is_not_recovered(self):
         self.mark("a1")
         self.kiro_ok = False
