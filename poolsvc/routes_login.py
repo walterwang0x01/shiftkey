@@ -16,7 +16,7 @@ import hmac
 import html
 import urllib.parse
 
-from . import audit, auth, crypto, db, local_login, routes_web_a
+from . import audit, auth, crypto, db, local_login, login_limit, routes_web_a
 from .auth import ApiError
 from .http_app import Response, cookie_header, html_response, redirect
 
@@ -116,19 +116,26 @@ def login_submit(req):
     if not cookie or not hmac.compare_digest(cookie, form.get("form_token", "")):
         return _form_page(req, 403, "登录页已过期，请重新输入。", username)
     conn, now = req.conn, req.now
+    try:
+        login_limit.check(req, username)
+    except ApiError as e:
+        return _form_page(req, 429, e.message, username)
     err = None
     with db.tx(conn):
         try:
             person_id, _ = local_login.authenticate(conn, username, form.get("password", ""), now=now)
         except local_login.LoginError as e:
             err = e      # 输错次数要留在库里，所以不在事务里抛
-            if e.code == "locked":
-                audit.write(conn, "system", "password_locked", username.strip(), now=now)
         else:
             token = auth.create_web_session(conn, person_id, now=now, ttl=req.app.cfg.web_session_secs)
             audit.write(conn, person_id, "password_login", person_id, now=now)
     if err is not None:
-        return _form_page(req, 403 if err.code == "person_disabled" else 401, err.message, username)
+        if err.code == "person_disabled":
+            return _form_page(req, 403, err.message, username)
+        if login_limit.failed(req, username) or err.code == "locked":
+            return _form_page(req, 429, login_limit.MESSAGE, username)
+        return _form_page(req, 401, err.message, username)
+    login_limit.succeeded(req, username)
     return redirect("/", headers={"Set-Cookie": cookie_header(token, req.app.cfg.web_session_secs)})
 
 
@@ -147,6 +154,9 @@ def password_change(req):
     if not isinstance(current, str) or not isinstance(new, str):
         raise ApiError(400, "invalid_request", "current_password 和 new_password 都要给字符串")
     conn, who, now = req.conn, req.identity, req.now
+    info = local_login.info_for_person(conn, who.person_id)
+    name = info["username"] if info else who.person_id
+    login_limit.check(req, name)
     err = None
     with db.tx(conn):
         try:
@@ -161,6 +171,9 @@ def password_change(req):
             audit.write(conn, who.person_id, "password_change", who.person_id,
                         after={"other_sessions_ended": kicked}, now=now)
     if err is not None:
+        if err.code in ("wrong_password", "locked") and (login_limit.failed(req, name) or err.code == "locked"):
+            raise login_limit.locked_error()
         raise err
+    login_limit.succeeded(req, name)
     local_login.drop_initial_file(req.app.cfg.data_dir)
     return {"changed": True, "other_sessions_ended": kicked}
