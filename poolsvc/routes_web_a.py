@@ -217,7 +217,7 @@ def accounts(req):
                               device_count=_device_count(conn, aid, sl["region"], now),
                               users=list(su.values()), **_lend_json(conn, acct, sl["region"], cfg, now)))
         item = {"account_id": aid, "alias": alias, "labels": json.loads(tags),
-                "status": _STATUS_OUT.get(status, status)}
+                "status": _STATUS_OUT.get(status, status), "removed": db.account_removed(conn, aid)}
         item.update(_reading_json(db.slot_for(conn, aid, ""), now))   # 顶层是账号级读数（老字段，sk list 用）
         item.update({
             "last_borrowed_at": _ts(last_lease), "user_count": len(users), "users": list(users.values()),

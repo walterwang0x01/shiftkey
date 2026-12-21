@@ -367,6 +367,22 @@ def wipe_account_token(conn, account_id: str, *, now: float) -> bool:
     return cur.rowcount == 1
 
 
+def account_removed(conn, account_id: str) -> bool:
+    """已移出：停用且令牌已删（wipe_account_token 的结果）。"""
+    r = conn.execute("SELECT status, length(token_cipher) FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return r is not None and r[0] == "disabled" and not r[1]
+
+
+def delete_account(conn, account_id: str) -> bool:
+    """彻底删除：账号行和它的槽、租约、用量、对账、换号偏好、保留标记；审计不动。调用方负责事务和先查已移出。"""
+    conn.execute("DELETE FROM lease_devices WHERE lease_id IN (SELECT id FROM leases WHERE account_id=?)", (account_id,))
+    for table in ("leases", "usage", "recon", "used_delta", "account_slots"):
+        conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
+    conn.execute("DELETE FROM handoffs WHERE account_id=? OR target_account=?", (account_id, account_id))
+    conn.execute("DELETE FROM config WHERE key=?", ("review_until:" + account_id,))
+    return conn.execute("DELETE FROM accounts WHERE id=?", (account_id,)).rowcount == 1
+
+
 def set_account_status(conn, account_id: str, status: str, *, now: float) -> bool:
     if status not in ACCOUNT_STATUSES:
         raise ValueError("bad account status: %s" % status)

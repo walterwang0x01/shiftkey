@@ -8,11 +8,13 @@ shortcut: 会话放进程内存，服务重启就作废（要重新登录一次�
 """
 from __future__ import annotations
 
+import base64
 import functools
+import json
 import re
 import threading
 
-from . import audit, auth, db, kiro_login
+from . import audit, auth, crypto, db, kiro_login
 from .auth import ApiError
 from .routes_skex import OVERWRITE_PREFIX, _save
 
@@ -30,6 +32,7 @@ def _locked(fn):
 
 def register(app):
     base = "/api/v1/admin/accounts/login"
+    app.route("GET", base + "/options", options, auth.ADMIN)
     app.route("POST", base + "/start", _locked(start), auth.ADMIN, max_body=2048)
     app.route("POST", base + "/poll", _locked(poll), auth.ADMIN, max_body=1024)
     app.route("POST", base + "/confirm", _locked(confirm), auth.ADMIN, max_body=2048)
@@ -70,6 +73,33 @@ def _mask(email: str) -> str:
 
 def _alias(email: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "-", email.partition("@")[0])[:40].strip("-.") or "account"
+
+
+def _login_of(stored: dict):
+    """令牌包 -> (登录地址, 区域)，只读 whoami.json 头一行；读不出返回 None。"""
+    try:
+        accounts = json.loads(base64.b64decode(stored["data_b64"]))["accounts"]
+        files = next(iter(accounts.values()))
+        head = json.loads(base64.b64decode(files["whoami.json"]).decode("utf-8").splitlines()[0])
+        url = head.get("startUrl") or head.get("start_url")
+        return (url, head.get("region") or kiro_login.DEFAULT_REGION) if isinstance(url, str) and url else None
+    except (KeyError, ValueError, TypeError, StopIteration, IndexError, AttributeError):
+        return None
+
+
+def options(req):
+    """池里号用过的登录地址和区域（去重，用得多的在前）。只给地址、区域、个数，不含令牌和邮箱。"""
+    conn, count = req.conn, {}
+    for (aid,) in conn.execute("SELECT id FROM accounts WHERE length(token_cipher) > 0").fetchall():
+        try:
+            found = _login_of(json.loads(db.read_account_token(conn, req.app.key, aid)))
+        except (ValueError, crypto.DecryptError):     # 坏密文跳过，不让一个号拖垮下拉
+            continue
+        if found:
+            count[found] = count.get(found, 0) + 1
+    items = [{"start_url": u, "region": r, "count": n} for (u, r), n in count.items()]
+    items.sort(key=lambda x: (-x["count"], x["start_url"]))
+    return {"items": items, "default": {"start_url": kiro_login.DEFAULT_START_URL, "region": kiro_login.DEFAULT_REGION}}
 
 
 def start(req):
