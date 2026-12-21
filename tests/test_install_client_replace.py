@@ -115,6 +115,18 @@ class ReplaceFlowTests(ReplaceCase):
         self.assertEqual(sorted(os.listdir(os.path.join(bk[0], "shiftkey", "accounts"))), ["acc0", "acc1"])
 
 
+class UnbufferedOutputTests(ReplaceCase):
+    def test_system_and_user_units_and_plist_set_pythonunbuffered(self):
+        self.assertEqual(self.good().returncode, 0)
+        self.assertIn("Environment=PYTHONUNBUFFERED=1", self.read(os.path.join(self.unit_dir, "shiftkey-pool-watch.service")))
+        self.fake("sudo", "exit 1\n")
+        self.assertEqual(self.good().returncode, 0)
+        self.assertIn("Environment=PYTHONUNBUFFERED=1", self.read(os.path.join(self.tmp, "uunits", "shiftkey-pool-watch.service")))
+        self.assertEqual(self.good(FAKE_OS="Darwin").returncode, 0)
+        plist = self.read(os.path.join(self.agents, "com.shiftkey.pool-watch.plist"))
+        self.assertIn("<key>PYTHONUNBUFFERED</key><string>1</string>", plist)
+
+
 class ReplaceConfirmTests(ReplaceCase):
     def test_no_tty_and_no_yes_exits_without_changing_anything(self):
         self.make_machine(3)

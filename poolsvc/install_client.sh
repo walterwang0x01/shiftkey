@@ -232,6 +232,7 @@ Wants=network-online.target
 
 [Service]
 $2Environment=HOME=$HOME
+Environment=PYTHONUNBUFFERED=1
 ExecStart=$PY $DIR/backend/cli.py watch
 Restart=on-failure
 RestartSec=30
@@ -282,7 +283,7 @@ install_mac() {
 <plist version="1.0"><dict>
 <key>Label</key><string>$LABEL</string>
 <key>ProgramArguments</key><array><string>$PY</string><string>$DIR/backend/cli.py</string><string>watch</string></array>
-<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>
+<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PYTHONUNBUFFERED</key><string>1</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 </dict></plist>
