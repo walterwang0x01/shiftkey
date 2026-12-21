@@ -1,0 +1,168 @@
+"""号池定时读额度（jobs_quota）：假 HTTP，不连真 AWS。"""
+import json
+
+import _support  # noqa: F401  整进程防护
+import _poolsvc_support as S
+from poolsvc import config, db, http_app, jobs_quota, jobs_runner, short_token
+
+ARN = "arn:aws:codewhisperer:%s:123456789012:profile/ABCDEF"
+RESET = 1_702_000_000       # 2023-12-08 UTC
+
+
+class QuotaCase(S.PoolCase):
+    def setUp(self):
+        super().setUp()
+        self.app = http_app.App(config.load(overrides={"data_dir": self.tmp}), self.key, clock=self.clock.now)
+        self.calls = []          # (主机里的区域, 目标)
+        self.used = {"us-east-1": 100.0, "eu-central-1": 7.0}
+        self.fail = set()        # 这些区域的 Kiro 请求失败
+        self.oidc = (200, {"accessToken": "ACCESS-NEW", "expiresIn": 3600})
+        self.app.services["kiro_login_post"] = self.kiro
+        self.app.services["oidc_post"] = self.oidc_post
+        self.ctx = jobs_runner.JobContext(self.app, self.conn, self.clock.now())
+
+    def kiro(self, url, headers, raw):
+        region = url.split("management.")[1].split(".kiro")[0]
+        target = headers["X-Amz-Target"].rsplit(".", 1)[1]
+        self.calls.append((region, target, headers["Authorization"]))
+        if region in self.fail:
+            raise RuntimeError("boom")
+        if target == "ListAvailableProfiles":
+            return 200, json.dumps({"profiles": [{"arn": ARN % region, "profileName": "P"}]})
+        return 200, json.dumps({"userInfo": {"email": "a@example.com"}, "nextDateReset": RESET,
+                                "usageBreakdownList": [{"resourceType": "CREDIT", "currentUsageWithPrecision": self.used[region],
+                                                        "usageLimitWithPrecision": 10000}]})
+
+    def oidc_post(self, url, headers, raw):
+        self.calls.append(("oidc", "token", ""))
+        return self.oidc[0], json.dumps(self.oidc[1])
+
+    def account(self, aid, expires_in=3000, status="available"):
+        now = self.clock.now()
+        cred = S.full_cred(aid, expires_at=now + expires_in)
+        # 令牌里的过期时间要写成 RFC 3339 文本，full_cred 已按 kiro_login._time 生成
+        db.upsert_account(self.conn, self.key, aid, "别名-" + aid, json.dumps(cred), now=now)
+        if status != "available":
+            db.set_account_status(self.conn, aid, status, now=now)
+
+    def run_job(self, advance=0):
+        self.clock.advance(advance)
+        self.ctx = jobs_runner.JobContext(self.app, self.conn, self.clock.now())
+        return jobs_quota.read_due(self.ctx)
+
+    def slot(self, aid, region):
+        return next((s for s in db.slots_of(self.conn, aid) if s["region"] == region), None)
+
+    def source(self, aid, region):
+        return self.conn.execute("SELECT read_source FROM account_slots WHERE account_id=? AND region=?",
+                                 (aid, region)).fetchone()[0]
+
+
+class ReadTests(QuotaCase):
+    def test_account_without_reading_is_read_in_the_first_run_for_both_regions(self):
+        self.account("a1")
+        self.assertEqual(self.run_job()["read"], ["a1"])
+        self.assertEqual((self.slot("a1", "us-east-1")["used"], self.slot("a1", "eu-central-1")["used"]), (100.0, 7.0))
+        s = self.slot("a1", "us-east-1")
+        self.assertEqual((s["limit"], s["read_at"], s["reset_day"]), (10000.0, self.clock.now(), "2023-12-08"))
+        self.assertEqual(self.source("a1", "us-east-1"), "job")
+
+    def test_reads_again_only_when_due(self):
+        self.account("a1")
+        self.run_job()
+        n = len(self.calls)
+        self.assertEqual(self.run_job(advance=3000)["read"], [])          # 还没到 3600 秒
+        self.assertEqual(len(self.calls), n)
+        self.used["us-east-1"] = 150.0
+        self.assertEqual(self.run_job(advance=700)["read"], ["a1"])
+        self.assertEqual(self.slot("a1", "us-east-1")["used"], 150.0)
+        self.assertEqual(self.conn.execute("SELECT SUM(delta) FROM used_delta WHERE region='us-east-1'").fetchone()[0], 50.0)
+
+    def test_only_known_slot_regions_are_read(self):
+        self.account("a1")
+        db.update_account_usage(self.conn, "a1", used=5, quota_limit=10000, overage=0, reset_day=None,
+                                read_at=self.clock.now() - 4000, region="eu-central-1")
+        self.run_job()
+        self.assertEqual({c[0] for c in self.calls if c[0] != "oidc"}, {"eu-central-1"})
+
+    def test_lower_reading_does_not_overwrite_but_equal_or_higher_does(self):
+        self.account("a1")
+        self.run_job()
+        self.used["us-east-1"] = 40.0
+        self.run_job(advance=4000)
+        self.assertEqual(self.slot("a1", "us-east-1")["used"], 100.0)
+
+    def test_lower_reading_accepted_after_reset_day_passed(self):
+        self.account("a1")
+        self.run_job()
+        self.clock.set(RESET + 10)                                # 重置日已过，旧读数早于重置日
+        self.used["us-east-1"] = 3.0
+        self.run_job()
+        self.assertEqual(self.slot("a1", "us-east-1")["used"], 3.0)
+
+    def test_disabled_removed_and_relogin_accounts_are_not_read(self):
+        self.account("off", status="disabled")
+        self.account("gone")
+        db.wipe_account_token(self.conn, "gone", now=self.clock.now())
+        self.account("re", status="relogin")
+        self.assertEqual(self.run_job(), {"read": [], "failed": [], "skipped": []})
+        self.assertEqual(self.calls, [])
+
+    def test_one_failing_account_does_not_stop_the_others_and_log_has_no_secrets(self):
+        self.account("bad")
+        self.account("good")
+        orig = self.kiro
+
+        def pick(url, headers, raw):
+            if "ACCESS-bad" in headers["Authorization"]:
+                raise RuntimeError("boom ACCESS-bad a@example.com")
+            return orig(url, headers, raw)
+        self.app.services["kiro_login_post"] = pick
+        with self.assertLogs("poolsvc", "WARNING") as cm:
+            out = self.run_job()
+        self.assertEqual((out["read"], out["failed"]), (["good"], ["bad"]))
+        text = "\n".join(cm.output)
+        self.assertIn("account=bad", text)
+        for secret in ("ACCESS", "REFRESH", "@example.com"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(self.run_job(advance=60)["failed"], [])        # 失败的号 5 分钟内不重试
+        self.assertEqual(self.run_job(advance=300)["failed"], ["bad"])
+
+
+class TokenTests(QuotaCase):
+    def test_unexpired_token_is_used_without_refreshing(self):
+        self.account("a1", expires_in=3000)
+        self.run_job()
+        self.assertNotIn("oidc", {c[0] for c in self.calls})
+        self.assertTrue(all(c[2] == "Bearer ACCESS-a1" for c in self.calls))
+
+    def test_expired_token_is_refreshed_through_short_token_and_saved(self):
+        self.account("a1", expires_in=60)
+        self.run_job()
+        self.assertIn("oidc", {c[0] for c in self.calls})
+        self.assertTrue(all(c[2] == "Bearer ACCESS-NEW" for c in self.calls if c[0] != "oidc"))
+        stored = json.loads(db.read_account_token(self.conn, self.key, "a1"))
+        self.assertGreater(short_token.access_expiry(stored), self.clock.now() + 3000)
+
+    def test_permanent_refresh_failure_marks_relogin_transient_only_logs(self):
+        self.account("p", expires_in=60)
+        self.oidc = (400, {"error": "invalid_grant"})
+        self.run_job()
+        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='p'").fetchone()[0], "relogin")
+        self.assertEqual(self.conn.execute("SELECT type FROM alerts").fetchall(), [("token_invalid",)])   # 和 token_refresh 一致
+        self.account("x", expires_in=60)
+        self.oidc = (500, {})
+        self.assertEqual(self.run_job()["failed"], ["x"])
+        self.assertEqual(self.conn.execute("SELECT status FROM accounts WHERE id='x'").fetchone()[0], "available")
+
+
+class RegisterTests(QuotaCase):
+    def test_job_is_registered_with_the_startup_loader(self):
+        runner = jobs_runner.JobRunner(self.app)
+        self.assertIn("jobs_quota", jobs_runner.discover(self.app, runner))
+        self.assertEqual(runner.jobs["quota_read"].every_secs, 60)
+
+    def test_quota_read_secs_default_and_floor(self):
+        self.assertEqual(self.app.cfg.quota_read_secs, 3600)
+        with self.assertRaises(ValueError):
+            config.load(overrides={"quota_read_secs": 10})

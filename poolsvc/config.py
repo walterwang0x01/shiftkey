@@ -39,6 +39,7 @@ class Config:
     alert_recon_ratio: float = 0.3      # 近 7 天对账差额占已用增量超过这个比例告警
     alert_offline_secs: int = 7200      # 持有租约的设备这么久没续租告警
     idle_review_days: int = 30          # 多少天没人借进复核名单
+    quota_read_secs: int = 3600         # 号池自己读每个号额度的间隔（jobs_quota 读，启动时读一次）
     # ---- 外部服务（T04 T05 T10 T11 读；密钥类放环境变量）----
     public_url: str = ""
     feishu_app_id: str = ""
@@ -62,6 +63,8 @@ class Config:
             raise ValueError("pool_max_users 至少为 1")
         if self.lease_ttl_secs <= 0 or self.grace_secs < 0:
             raise ValueError("lease_ttl_secs 要大于 0，grace_secs 不能为负")
+        if self.quota_read_secs < 60:
+            raise ValueError("quota_read_secs 至少 60")
         if not (0 <= self.port <= 65535):
             raise ValueError("port 超出范围")
 
