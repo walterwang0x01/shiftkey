@@ -38,6 +38,7 @@ body.login-body { margin: 0; min-height: 100vh; display: flex; align-items: cent
 .btn { display: block; width: 100%; height: 40px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: inherit; cursor: pointer; text-align: center; text-decoration: none; line-height: 38px; }
 .btn.sec { background: var(--primary); border-color: var(--primary); color: #fff; letter-spacing: 2px; }
 .btn.sec:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn.ghost { background: var(--card); }
 .btn.ghost:hover { border-color: var(--primary-hover); color: var(--primary-hover); }
 .or { display: flex; align-items: center; gap: 16px; margin: 20px 0; color: var(--muted); font-size: 12px; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); opacity: .6; }

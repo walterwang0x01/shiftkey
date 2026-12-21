@@ -94,10 +94,26 @@ class LoginTest(LoginCase):
         self.cfg.feishu_app_id, self.cfg.public_url = "cli_x", "https://pool.example.cn"
         both = self.req("GET", "/login").body.decode()
         self.assertIn('href="/auth/web/login"', both)
-        # 表单在前，下面是「或」分隔线和飞书按钮（和原型一致）
-        self.assertGreater(both.index("login-feishu-link"), both.index('data-testid="login-form"'))
+        # 飞书主按钮在最上面，然后「或」分隔线，然后表单；「登录」是白底次按钮
+        self.assertLess(both.index("login-feishu-link"), both.index('data-testid="login-username"'))
+        self.assertLess(both.index("login-feishu-link"), both.index('class="or"'))
+        self.assertLess(both.index('class="or"'), both.index('data-testid="login-form"'))
+        self.assertIn('<a class="btn sec" href="/auth/web/login"', both)
+        self.assertIn('class="btn ghost" data-testid="login-submit"', both)
         self.assertIn('class="or"><span>或</span>', both)
         self.assertNotIn('class="or"', text)               # 没配飞书只有表单
+        self.assertIn('class="btn sec" data-testid="login-submit"', text)   # 没配飞书：登录仍是主按钮
+
+    def test_login_page_english_with_feishu_keeps_order(self):
+        self.cfg.feishu_app_id, self.cfg.public_url = "cli_x", "https://pool.example.cn"
+        en = self.req("GET", "/login?lang=en").body.decode()
+        self.assertLess(en.index("Sign in with Feishu"), en.index('data-testid="login-username"'))
+        self.assertIn('<span>or</span>', en)
+        self.assertIn('action="/login?lang=en"', en)
+
+    def test_login_css_ghost_button_has_card_background(self):
+        css = self.req("GET", "/web/login.css").body.decode()
+        self.assertIn(".btn.ghost { background: var(--card); }", css)
 
     def test_login_page_english_by_query_only(self):
         resp = self.req("GET", "/login?lang=en")
