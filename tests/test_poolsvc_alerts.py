@@ -23,6 +23,13 @@ class AlertCase(S.PoolCase):
         db.add_person(self.conn, "pa", "甲", now=now)
         for i in range(4):                                   # 4 个健康号，池不算快空
             db.upsert_account(self.conn, self.key, "ok%d" % i, "好号%d" % i, "T", now=now)
+            db.update_account_usage(self.conn, "ok%d" % i, used=100, quota_limit=10000, overage=0,
+                                    reset_day=None, read_at=now)       # 有读数才算可借（告警口径）
+
+    def drop_accounts(self, *ids):
+        for i in ids:
+            self.conn.execute("DELETE FROM account_slots WHERE account_id=?", (i,))
+            self.conn.execute("DELETE FROM accounts WHERE id=?", (i,))
 
     def run_alerts(self):
         return alerts.check_alerts(self.conn, self.app, self.clock.now())
@@ -49,7 +56,7 @@ class FiveAlertsTest(AlertCase):
         self.assertEqual(self.rows(), [])
 
     def test_pool_low(self):
-        self.conn.execute("DELETE FROM accounts WHERE id IN ('ok2','ok3')")   # 剩 2 个 < 3
+        self.drop_accounts('ok2', 'ok3')   # 剩 2 个 < 3
         self.run_alerts()
         self.assertEqual(len(self.sent), 1)
         self.assertIn("池快空", self.sent[0])
@@ -211,6 +218,150 @@ class DedupAndRecoverTest(AlertCase):
         self.stop_account(10000)
         self.run_alerts()
         self.assertEqual(self.rows(), [(alerts.ACCOUNT_STOP, "ok0", 0, 0)])
+
+
+class OpenOnceTest(AlertCase):
+    """device_offline 和 pool_low：还有未处理的一条就不再记、不再发；其他类型照旧每天一条。"""
+
+    def test_device_offline_not_repeated_next_day(self):
+        self.lease_device(renew_ago=7200 + 60)
+        self.run_alerts()
+        self.clock.advance(DAY)
+        self.conn.execute("UPDATE devices SET last_renew_at=? WHERE id='dev1'", (self.clock.now() - 9000,))
+        self.run_alerts()
+        self.assertEqual(self.rows(alerts.DEVICE_OFFLINE), [(alerts.DEVICE_OFFLINE, "dev1", 1, 0)])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_device_offline_new_episode_after_recovery(self):
+        self.lease_device(renew_ago=9000)
+        self.run_alerts()
+        self.conn.execute("UPDATE devices SET last_renew_at=?", (self.clock.now(),))
+        self.run_alerts()                                    # 恢复：标已处理
+        self.clock.advance(9000)
+        self.run_alerts()                                    # 再掉线：新的一次
+        self.assertEqual(self.rows(alerts.DEVICE_OFFLINE),
+                         [(alerts.DEVICE_OFFLINE, "dev1", 1, 1), (alerts.DEVICE_OFFLINE, "dev1", 1, 0)])
+        self.assertEqual(len(self.sent), 2)
+
+    def test_pool_low_not_repeated_next_day(self):
+        self.drop_accounts('ok2', 'ok3')
+        self.run_alerts()
+        self.clock.advance(DAY)
+        self.run_alerts()
+        self.assertEqual(len(self.rows(alerts.POOL_LOW)), 1)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_unsent_open_one_still_retried_not_duplicated(self):
+        calls = []
+
+        def flaky(text):
+            calls.append(text)
+            if len(calls) == 1:
+                raise OSError("down")
+        self.app.services["alert_sender"] = flaky
+        self.drop_accounts('ok2', 'ok3')
+        self.run_alerts()
+        self.clock.advance(DAY)
+        self.run_alerts()
+        self.assertEqual(self.rows(alerts.POOL_LOW), [(alerts.POOL_LOW, "pool", 1, 0)])
+
+    def test_other_types_still_once_per_day(self):
+        db.update_account_usage(self.conn, "ok0", used=10000, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=self.clock.now())
+        self.run_alerts()
+        self.clock.advance(DAY)
+        self.run_alerts()
+        self.assertEqual(len(self.rows(alerts.ACCOUNT_STOP)), 2)
+
+
+class CollapseDuplicatesTest(AlertCase):
+    def add(self, typ, target, handled=0):
+        self.conn.execute("INSERT INTO alerts(type,target,created_at,sent,handled) VALUES (?,?,?,1,?)",
+                          (typ, target, self.clock.now(), handled))
+
+    def test_keeps_latest_open_marks_rest_handled(self):
+        for _ in range(3):
+            self.add(alerts.DEVICE_OFFLINE, "dev1")
+        self.add(alerts.DEVICE_OFFLINE, "dev2")
+        self.add(alerts.POOL_LOW, "pool")
+        self.add(alerts.POOL_LOW, "pool")
+        self.assertEqual(alerts.collapse_open_duplicates(self.conn), 3)
+        ids = self.conn.execute("SELECT id, handled FROM alerts ORDER BY id").fetchall()
+        self.assertEqual([h for _, h in ids], [1, 1, 0, 0, 1, 0])
+        self.assertEqual(len(ids), 6)                        # 不删行
+
+    def test_nothing_to_collapse_and_other_types_untouched(self):
+        self.add(alerts.ACCOUNT_STOP, "ok0")
+        self.add(alerts.ACCOUNT_STOP, "ok0")
+        self.add(alerts.DEVICE_OFFLINE, "dev1", handled=1)
+        self.add(alerts.DEVICE_OFFLINE, "dev1", handled=1)
+        self.assertEqual(alerts.collapse_open_duplicates(self.conn), 0)
+        self.assertEqual(self.conn.execute("SELECT SUM(handled) FROM alerts").fetchone()[0], 2)
+
+    def test_check_alerts_collapses_before_running(self):
+        self.lease_device(renew_ago=9000)
+        self.add(alerts.DEVICE_OFFLINE, "dev1")
+        self.add(alerts.DEVICE_OFFLINE, "dev1")
+        self.run_alerts()
+        self.assertEqual([r[3] for r in self.rows(alerts.DEVICE_OFFLINE)], [1, 0])
+
+
+class OfflineTextTest(AlertCase):
+    def test_lease_still_valid_shows_beijing_expiry(self):
+        self.lease_device(renew_ago=9000)                    # ttl 3 天，没过期
+        self.run_alerts()
+        exp = self.conn.execute("SELECT MAX(expires_at) FROM leases").fetchone()[0]
+        hhmm = time.strftime("%H:%M", time.gmtime(exp + 8 * 3600))
+        self.assertIn("设备 本机 已 150 分钟没续租，持有的租约 %s（北京时间）到期" % hhmm, self.sent[0])
+
+    def test_lease_expired_past_grace_says_slot_returned(self):
+        self.lease_device(renew_ago=9000)
+        self.conn.execute("UPDATE leases SET expires_at=?", (self.clock.now() - 1801,))
+        self.run_alerts()
+        self.assertIn("设备 本机 已 150 分钟没续租，租约已过期，名额已放回", self.sent[0])
+
+    def test_expired_but_inside_grace_still_holds(self):
+        self.lease_device(renew_ago=9000)
+        self.conn.execute("UPDATE leases SET expires_at=?", (self.clock.now() - 1799,))
+        self.run_alerts()
+        self.assertIn("北京时间）到期", self.sent[0])
+
+    def test_no_name_uses_id(self):
+        self.lease_device(renew_ago=9000)
+        self.conn.execute("UPDATE devices SET name=''")
+        self.run_alerts()
+        self.assertIn("设备 dev1 已", self.sent[0])
+
+
+class UnknownReadingTest(AlertCase):
+    def test_unknown_account_not_counted_and_text_has_unknown(self):
+        self.drop_accounts('ok2', 'ok3')
+        self.conn.execute("DELETE FROM account_slots WHERE account_id='ok1'")      # ok1 读数未知
+        self.run_alerts()
+        self.assertIn("池快空：可借的号只剩 1 个（阈值 3），另有 1 个号读数未知", self.sent[0])
+
+    def test_no_unknown_suffix_when_all_known(self):
+        self.drop_accounts('ok2', 'ok3')
+        self.run_alerts()
+        self.assertIn("池快空：可借的号只剩 2 个（阈值 3）", self.sent[0])
+        self.assertNotIn("读数未知", self.sent[0])
+
+    def test_all_unknown_counts_zero(self):
+        self.conn.execute("DELETE FROM account_slots")
+        self.run_alerts()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("只剩 0 个（阈值 3），另有 4 个号读数未知", self.sent[0])
+
+    def test_one_region_with_reading_is_known(self):
+        self.drop_accounts('ok2', 'ok3')
+        db.update_account_usage(self.conn, "ok1", used=5, quota_limit=10000, overage=0, reset_day=None,
+                                read_at=self.clock.now(), region="us-east-1")
+        self.assertEqual(alerts.alert_pool_counts(self.conn, self.cfg, self.clock.now()), (2, 0))
+
+    def test_old_counters_unchanged_for_other_callers(self):
+        self.conn.execute("DELETE FROM account_slots WHERE account_id='ok1'")
+        self.assertEqual(alerts.borrowable_count(self.conn, self.cfg, self.clock.now()), 4)
+        self.assertEqual(alerts.pool_counts(self.conn, self.cfg, self.clock.now())["available"], 4)
 
 
 class SecretTest(AlertCase):
