@@ -330,9 +330,10 @@ class Stage6(E2ECase):
         types = {r[0] for r in self.server.sql("SELECT type FROM alerts WHERE handled=0")}
         self.assertEqual(types, {"pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high"})
         msgs = [m for m in self.server.sent if m.startswith("[号池告警]")]
-        # 掉线告警每台持有租约的设备一条（Carl 和 Dan 各一条），其余四类各一条
+        # 同一轮按颜色合并：红一张（停借、掉线两台、令牌失效）、橙一张（池快空、对账）；每个对象一行
+        self.assertEqual(len(msgs), 2, msgs)
         for word, count in (("池快空", 1), ("已停借", 1), ("没续租", 2), ("令牌失效", 1), ("对账差额", 1)):
-            self.assertEqual(len([m for m in msgs if word in m]), count, (word, msgs))
+            self.assertEqual(sum(m.count(word) for m in msgs), count, (word, msgs))
         self.assertFalse(any("TOKEN-" in m or "@" in m for m in msgs))
         # 同一对象同一类型一天只发一次
         sent = len(self.server.sent)
