@@ -25,6 +25,7 @@ const ROUTES = [
   { key: 'servers', icon: <CloudServerOutlined />, zh: '服务器', en: 'Servers', C: page(() => import('./pages/Servers.jsx')) },
   { key: 'device-settings', icon: <ThunderboltOutlined />, zh: '自动切换设置', en: 'Auto-switch', C: page(() => import('./pages/DeviceSettings.jsx')) },
   { key: 'reports', icon: <BarChartOutlined />, zh: '报告', en: 'Reports', C: page(() => import('./pages/Reports.jsx')) },
+  { key: 'alert-help', icon: <BellOutlined />, zh: '告警说明', en: 'Alert guide', C: page(() => import('./pages/AlertHelp.jsx')) },
   { key: 'audit', icon: <AuditOutlined />, zh: '审计', en: 'Audit log', C: page(() => import('./pages/Audit.jsx')) },
   { key: 'sensitive', icon: <SafetyCertificateOutlined />, zh: '敏感参数', en: 'Secrets', C: page(() => import('./pages/Sensitive.jsx')) },
   { key: 'password', icon: <KeyOutlined />, zh: '修改密码', en: 'Change password', C: page(() => import('./pages/Password.jsx')), hidden: true },

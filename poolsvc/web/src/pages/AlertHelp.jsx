@@ -1,0 +1,73 @@
+import React, { useEffect, useState } from 'react';
+import { Card, Table, Tag, Space, Button, InputNumber, Typography, Alert, App as AntApp } from 'antd';
+import { api } from '../api.js';
+import { useLoad } from '../useLoad.js';
+import { Page } from '../ui.jsx';
+import { useApp } from '../ctx.jsx';
+
+// 7 类告警的说明。阈值列从 /api/v1/admin/config 读真实值，不写死。
+const ROWS = [
+  { type: 'pool_low', color: 'warning', zh: '池快空', en: 'Pool nearly empty', when: (c, t) => t(`可借的号少于 ${c.alert_pool_low_threshold} 个`, `Fewer than ${c.alert_pool_low_threshold} lendable accounts`), once: 'open', fixZh: '到账号页加入新号', fixEn: 'Add accounts' },
+  { type: 'account_stopped', color: 'error', zh: '号到线停借', en: 'Account at stop line', when: (c, t) => t(`某个号已用量达到停借线 ${c.pool_stop_at}`, `An account reached the stop line ${c.pool_stop_at}`), once: 'day', fixZh: '等额度重置，或加入新号', fixEn: 'Wait for the reset or add accounts' },
+  { type: 'device_offline', color: 'error', zh: '设备掉线', en: 'Device offline', when: (c, t) => t(`持有租约的设备超过 ${Math.round(c.alert_offline_secs / 60)} 分钟没续租`, `A device holding a lease did not renew for ${Math.round(c.alert_offline_secs / 60)} min`), once: 'open', fixZh: '到人员和设备页看这台设备，确认机器在线', fixEn: 'Check the device is online' },
+  { type: 'token_invalid', color: 'error', zh: '号令牌失效', en: 'Account token invalid', when: (c, t) => t('号的状态变成需要重新登录', 'An account needs re-login'), once: 'day', fixZh: '到账号页重新登录这个号', fixEn: 'Re-login the account in Accounts' },
+  { type: 'recon_diff_high', color: 'warning', zh: '对账差额过大', en: 'Reconciliation gap', when: (c, t) => t(`近 7 天差额超过已用增量的 ${Math.round(c.alert_recon_ratio * 100)}%`, `7-day gap is over ${Math.round(c.alert_recon_ratio * 100)}% of usage growth`), once: 'day', fixZh: '到报告页看这个号每天的差额', fixEn: 'See the daily gap in Reports' },
+  { type: 'feishu_sync_failed', color: 'error', zh: '飞书同步出错', en: 'Feishu sync failed', when: (c, t) => t('飞书同步时有人员或群查询失败', 'A person or group lookup failed during sync'), once: 'sync', fixZh: '到敏感参数页检查飞书应用 ID 和密钥', fixEn: 'Check the Feishu app ID and secret' },
+  { type: 'admin_group_small', color: 'warning', zh: '管理员太少', en: 'Too few admins', when: (c, t) => t('同步后管理员会少于 2 人', 'Admins would drop below 2 after sync'), once: 'sync', fixZh: '到敏感参数页检查管理员飞书群 ID', fixEn: 'Check the admin Feishu group ID' },
+];
+const ONCE = {
+  open: ['没处理完之前只报一次；恢复后再出现才再报', 'Once until it clears; reported again only if it comes back'],
+  day: ['同一对象同一天只报一次', 'Once per object per day'],
+  sync: ['每次同步发现时记一条，同一天只报一次', 'Once per day when sync finds it'],
+};
+
+export default function AlertHelp() {
+  const { t, lang, isAdmin } = useApp();
+  const { message } = AntApp.useApp();
+  const data = useLoad(() => api('/api/v1/admin/config'), []);
+  const cfg = {};
+  if (data.data) data.data.items.forEach((i) => { cfg[i.key] = i.value; });
+  const [edit, setEdit] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (data.data) setEdit({ low: cfg.alert_pool_low_threshold, mins: Math.round(cfg.alert_offline_secs / 60), pct: Math.round(cfg.alert_recon_ratio * 100) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.data]);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api('/api/v1/admin/config', { method: 'PUT', body: { changes: { alert_pool_low_threshold: edit.low, alert_offline_secs: edit.mins * 60, alert_recon_ratio: edit.pct / 100 } } });
+      message.success(t('阈值已保存，下一轮检查生效', 'Saved. Applies from the next check'));
+      data.reload();
+    } catch (e) { message.error(e.message); } finally { setBusy(false); }
+  };
+  const ok = (v) => Number.isInteger(v);
+  const cols = [
+    { title: t('名字', 'Name'), key: 'n', width: 150, render: (_, r) => <Tag color={r.color} bordered={false}>{lang === 'zh' ? r.zh : r.en}</Tag> },
+    { title: t('什么时候报（当前阈值）', 'When (current threshold)'), key: 'w', render: (_, r) => r.when(cfg, t) },
+    { title: t('多久查一次', 'Checked'), key: 'c', width: 110, render: () => t('每 5 分钟', 'Every 5 min') },
+    { title: t('多久报一次', 'Repeat rule'), key: 'o', render: (_, r) => ONCE[r.once][lang === 'zh' ? 0 : 1] },
+    { title: t('发到哪', 'Sent to'), key: 'to', responsive: ['md'], render: () => t('告警群机器人（飞书卡片）；恢复时再发一张绿色卡片', 'Alert group bot (Feishu card); a green card on recovery') },
+    { title: t('怎么处理', 'What to do'), key: 'f', render: (_, r) => (lang === 'zh' ? r.fixZh : r.fixEn) },
+  ];
+  return (
+    <Page title={t('告警说明', 'Alert guide')} desc={t('7 类告警什么时候报、怎么处理', 'When each of the 7 alerts fires and what to do')}
+      loading={data.loading && !data.data} error={data.error} onRetry={data.reload}>
+      {data.data && (<>
+        <Card data-testid="alerts-table"><Table size="middle" rowKey="type" dataSource={ROWS} columns={cols} pagination={false} scroll={{ x: 900 }} /></Card>
+        <Card title={t('三个阈值', 'Three thresholds')} style={{ marginTop: 16 }} data-testid="alerts-thresholds">
+          {!isAdmin && <Alert type="info" showIcon style={{ marginBottom: 12 }} message={t('只有管理员能改阈值', 'Only admins can change thresholds')} />}
+          {edit && (
+            <Space wrap size="large" align="end">
+              <span>{t('可借号少于', 'Lendable below')} <InputNumber min={0} precision={0} value={edit.low} disabled={!isAdmin} onChange={(v) => setEdit({ ...edit, low: v })} data-testid="alert-low" /> {t('个', '')}</span>
+              <span>{t('设备没续租超过', 'No renewal for')} <InputNumber min={1} precision={0} value={edit.mins} disabled={!isAdmin} onChange={(v) => setEdit({ ...edit, mins: v })} data-testid="alert-offline" /> {t('分钟', 'min')}</span>
+              <span>{t('对账差额超过', 'Gap over')} <InputNumber min={1} max={100} precision={0} value={edit.pct} disabled={!isAdmin} onChange={(v) => setEdit({ ...edit, pct: v })} data-testid="alert-recon" /> %</span>
+              {isAdmin && <Button type="primary" loading={busy} disabled={!ok(edit.low) || !ok(edit.mins) || !ok(edit.pct)} onClick={save} data-testid="alert-save">{t('保存', 'Save')}</Button>}
+            </Space>
+          )}
+          <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('改动会记进审计。', 'Changes are written to the audit log.')}</Typography.Text></div>
+        </Card>
+      </>)}
+    </Page>
+  );
+}
