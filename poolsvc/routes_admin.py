@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, servers_db
+from . import audit, auth, config, db, jobs_device_cleanup, servers_db
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -23,7 +23,7 @@ RENEW_INTERVAL_SECS = 600   # shortcut: 与 routes_lease.DEFAULT_RENEW_INTERVAL_
 # 可改的配置项和各自的类型、下限（下限为开区间外：值必须大于 low，pool_max_users 例外按 >=1）
 # pool_max_users：一个号同时在用设备数上限（键名沿用，含义从人数改为设备数）
 WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "alert_pool_low_threshold",
-            "alert_recon_ratio", "alert_offline_secs")
+            "alert_recon_ratio", "alert_offline_secs", "revoked_device_keep_days")
 READONLY = ("lease_ttl_secs", "grace_secs", "idle_review_days")
 _ROLE_OUT = {"admin": "admin", "viewer": "viewer", "user": "member"}
 
@@ -32,6 +32,7 @@ def register(app):
     app.route("GET", "/api/v1/admin/devices", devices, auth.VIEWER)
     app.route("GET", "/api/v1/admin/people", people, auth.VIEWER)
     app.route("POST", "/api/v1/admin/devices/{device_id}/revoke", revoke_device, auth.ADMIN)
+    app.route("POST", "/api/v1/admin/devices/{device_id}/delete", delete_device, auth.ADMIN)
     app.route("POST", "/api/v1/admin/people/{person_id}/revoke", revoke_person, auth.ADMIN)
     app.route("GET", "/api/v1/admin/audit", audit_list, auth.VIEWER)
     app.route("GET", "/api/v1/admin/config", config_get, auth.VIEWER)
@@ -96,7 +97,7 @@ def ensure_min_admins(conn, removing) -> None:
 
 def devices(req):
     conn, limit = req.conn, _limit(req)
-    where, args = [], []
+    where, args = ["d.deleted_at IS NULL"], []
     if req.query.get("person_id"):
         where.append("d.person_id = ?"); args.append(req.query["person_id"])
     if req.query.get("include_revoked", "false").lower() != "true":
@@ -104,7 +105,7 @@ def devices(req):
     if req.query.get("cursor"):
         where.append("d.id > ?"); args.append(req.query["cursor"])
     sql = ("SELECT d.id, d.name, d.os, d.person_id, p.name, d.revoked, d.last_renew_at, "
-           "(SELECT MAX(period_end) FROM usage u WHERE u.device_id = d.id) "
+           "(SELECT MAX(period_end) FROM usage u WHERE u.device_id = d.id), d.revoked_at, d.revoked_by "
            "FROM devices d JOIN people p ON p.id = d.person_id")
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -112,6 +113,7 @@ def devices(req):
     rows = conn.execute(sql, args + [limit + 1]).fetchall()
     rows, nxt = _page(rows, limit, lambda r: r[0])
     items = []
+    fails = db.install_fail_fields(conn, [r[0] for r in rows], req.now)
     for r in rows:
         lease = conn.execute(
             "SELECT l.id, l.account_id, a.alias FROM leases l "
@@ -119,8 +121,10 @@ def devices(req):
             "AND l.expires_at > ? ORDER BY l.id DESC LIMIT 1", (r[0], req.now)).fetchone()
         items.append({"device_id": r[0], "name": r[1], "os": r[2], "person_id": r[3], "person_name": r[4],
                       "revoked": bool(r[5]), "last_renew_at": _iso(r[6]), "last_report_at": _iso(r[7]),
+                      "revoked_at": _iso(r[8]), "revoked_by": r[9],
                       "lease_id": str(lease[0]) if lease else None,
-                      "account_id": lease[1] if lease else None, "alias": lease[2] if lease else None})
+                      "account_id": lease[1] if lease else None, "alias": lease[2] if lease else None,
+                      **fails.get(r[0], {})})
     return {"items": items, "next_cursor": nxt}
 
 
@@ -184,7 +188,7 @@ def revoke_device(req):
     conn, who, now = req.conn, req.identity, req.now
     device_id = req.params["device_id"]
     with db.tx(conn):
-        row = conn.execute("SELECT revoked FROM devices WHERE id=?", (device_id,)).fetchone()
+        row = conn.execute("SELECT revoked FROM devices WHERE id=? AND deleted_at IS NULL", (device_id,)).fetchone()
         if row is None:
             raise ApiError(404, "not_found", "没有这台设备")
         lease_ids = [r[0] for r in conn.execute(
@@ -196,12 +200,20 @@ def revoke_device(req):
                 audit.write(conn, who.person_id, "lease_revoke", str(lid),
                             {"revoked": False}, {"revoked": True, "by": "device_revoke"}, now=now)
         if not row[0]:
-            conn.execute("UPDATE devices SET revoked=1 WHERE id=?", (device_id,))
+            db.mark_device_revoked(conn, device_id, who.person_id, now=now)
             audit.write(conn, who.person_id, "device_revoke", device_id,
                         {"revoked": False}, {"revoked": True, "revoked_leases": revoked}, now=now)
     # 设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录
     return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
             "notice": "号池不再给这台设备发令牌，设备手里的令牌最晚 60 分钟后失效。号不用重新登录。"}
+
+
+def delete_device(req):
+    """删除一台已吊销设备的记录（软删除）。正在用的设备 409；审计和用量保留。"""
+    device_id, who = req.params["device_id"], req.identity
+    jobs_device_cleanup.delete_device(req.conn, device_id, who.person_id, now=req.now, how="manual")
+    return {"device_id": device_id, "deleted": True,
+            "notice": "已删除这台设备的记录。列表里不再显示，审计和用量记录保留。"}
 
 
 def revoke_person(req):
@@ -217,7 +229,7 @@ def revoke_person(req):
     if pid == servers_db.POOL_PERSON:       # 所有服务器设备挂在它名下，吊销了页面上没有办法恢复；单台服务器用「吊销」
         raise ApiError(409, "invalid_request", "这是服务器专用的人，不能整个吊销；要停某台服务器请吊销那台设备")
     ensure_min_admins(conn, pid)
-    res = jobs_feishu_sync.revoke_person(conn, pid, now=now)
+    res = jobs_feishu_sync.revoke_person(conn, pid, now=now, by=who.person_id)
     audit.write(conn, who.person_id, "person_revoke", pid, before={"status": row[0]},
                 after={"status": "disabled", "devices_revoked": res["devices"], "leases_revoked": res["leases"],
                        "accounts_marked_relogin": res["accounts"]}, now=now)
@@ -247,9 +259,9 @@ def _invalid(msg):
 def _check_value(key, value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _invalid("%s 必须是数字" % key)
-    if key == "pool_max_users":
+    if key in ("pool_max_users", "revoked_device_keep_days"):
         if value != int(value) or value < 1:
-            raise _invalid("pool_max_users 必须是不小于 1 的整数")
+            raise _invalid("%s 必须是不小于 1 的整数" % key)
         return int(value)
     if key == "alert_pool_low_threshold":
         if value != int(value) or value < 0:

@@ -54,7 +54,11 @@ CREATE TABLE IF NOT EXISTS devices (
   token_hash TEXT NOT NULL UNIQUE,        -- 设备令牌只存哈希
   revoked INTEGER NOT NULL DEFAULT 0,
   last_renew_at REAL,
-  created_at REAL NOT NULL
+  created_at REAL NOT NULL,
+  revoked_at REAL,                        -- 吊销时间；老数据没记过，为空
+  revoked_by TEXT,                        -- 吊销人（人员 id，或 system:xxx）
+  deleted_at REAL,                        -- 软删除：只在已吊销设备上设；列表不再显示，行和用量、租约引用都留着
+  deleted_by TEXT
 );
 CREATE TABLE IF NOT EXISTS leases (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -237,6 +241,8 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "leases", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "usage", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "leases", "device_id", "TEXT")
+    for col, ddl in (("revoked_at", "REAL"), ("revoked_by", "TEXT"), ("deleted_at", "REAL"), ("deleted_by", "TEXT")):
+        _add_col(conn, "devices", col, ddl)
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
     _add_col(conn, "accounts", "overage_set_at", "REAL")
     _add_col(conn, "account_slots", "read_source", "TEXT")
@@ -522,3 +528,30 @@ def revoke_leases_of_device(conn, device_id: str, *, now: float) -> int:
     """收回某台设备的全部有效租约，返回条数。"""
     return conn.execute("UPDATE leases SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
                         (now, device_id)).rowcount
+
+
+def mark_device_revoked(conn, device_id: str, by: str, *, now: float) -> bool:
+    """把设备标成已吊销并记下时间和吊销人。已经吊销的不动（保留第一次的时间）。返回是否真的改了。"""
+    return conn.execute("UPDATE devices SET revoked=1, revoked_at=?, revoked_by=? WHERE id=? AND revoked=0",
+                        (now, by, device_id)).rowcount > 0
+
+
+INSTALL_PAUSE_FAILS, INSTALL_PAUSE_SECS = 2, 3600     # 和 relogin_guard 的 MAX_FAILS、BLOCK_SECS 同值
+
+
+def install_fail_fields(conn, device_ids, now: float) -> dict:
+    """设备「装号失败」三列（relogin_guard 加的）：返回 {设备id: {install_fail_count, install_fail_at, install_fail_reason, install_paused}}。
+    shortcut: 那三列由另一条线的迁移加；库里还没有时返回空 dict（接口不带这些字段），两条线合并后这个判断可以删。"""
+    if "install_fail_count" not in _cols(conn, "devices"):
+        return {}
+    from .http_app import rfc3339       # 放函数里：http_app 不依赖本模块，但这里不想在导入时拉起 HTTP 层
+    out = {}
+    for did in device_ids:
+        r = conn.execute("SELECT install_fail_count, install_fail_at, install_fail_reason FROM devices WHERE id=?",
+                         (did,)).fetchone()
+        if r is None:
+            continue
+        out[did] = {"install_fail_count": r[0], "install_fail_at": rfc3339(r[1]) if r[1] is not None else None, "install_fail_reason": r[2],
+                    "install_paused": bool(r[0] >= INSTALL_PAUSE_FAILS and r[1] is not None
+                                           and now - r[1] < INSTALL_PAUSE_SECS)}
+    return out

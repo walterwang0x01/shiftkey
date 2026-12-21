@@ -112,6 +112,12 @@ class UpgradeTest(unittest.TestCase):
         names = {r[1] for r in self.q("PRAGMA index_list(leases)")}
         self.assertIn("idx_leases_slot", names)
 
+    def test_devices_get_revoke_and_delete_columns_with_old_rows_untouched(self):
+        cols = {r[1] for r in self.q("PRAGMA table_info(devices)")}
+        self.assertTrue({"revoked_at", "revoked_by", "deleted_at", "deleted_by"} <= cols)
+        self.assertEqual(self.q("SELECT COUNT(*) FROM devices WHERE deleted_at IS NOT NULL"), [(0,)])
+        self.assertEqual(self.q("SELECT COUNT(*) FROM devices"), [(3,)])
+
 
 if __name__ == "__main__":
     unittest.main()

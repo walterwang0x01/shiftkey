@@ -43,9 +43,11 @@ export function Stat({ title, value, sub, tone, icon, testid }) {
   );
 }
 
-// 后端还没有接口的功能：位置留着，按钮灰掉，旁边写「待后端」，鼠标放上去说明缺什么。
+// 后端还没有接口的功能。现在整个藏起来（不渲染）：SHOW_PENDING 改成 true 就恢复成灰按钮加「待后端」标签，鼠标放上去说明缺什么。
+export const SHOW_PENDING = false;
 export function Pending({ children, icon, need, size, type }) {
   const { t } = useApp();
+  if (!SHOW_PENDING) return null;
   return (
     <Tooltip title={t('待后端：', 'Needs backend: ') + need}>
       <span data-testid="pending-backend">

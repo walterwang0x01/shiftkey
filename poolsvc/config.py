@@ -39,6 +39,7 @@ class Config:
     alert_recon_ratio: float = 0.3      # 近 7 天对账差额占已用增量超过这个比例告警
     alert_offline_secs: int = 7200      # 持有租约的设备这么久没续租告警
     idle_review_days: int = 30          # 多少天没人借进复核名单
+    revoked_device_keep_days: int = 90  # 设备吊销满这么多天，每天一次的清理任务自动删记录（软删除，用量保留）
     quota_read_secs: int = 3600         # 号池自己读每个号额度的间隔（jobs_quota 读，启动时读一次）
     # ---- 外部服务（T04 T05 T10 T11 读；密钥类放环境变量）----
     public_url: str = ""
@@ -71,7 +72,7 @@ class Config:
 
 TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "lease_ttl_secs", "grace_secs",
            "alert_pool_low_threshold", "alert_recon_ratio", "alert_offline_secs",
-           "idle_review_days")
+           "idle_review_days", "revoked_device_keep_days")
 
 _FIELDS = {f.name: f for f in dataclasses.fields(Config) if f.name != "extra"}
 _DEFAULTS = Config()
