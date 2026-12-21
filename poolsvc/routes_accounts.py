@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import audit, auth, crypto, db, scheduler, short_token, skex
+from . import audit, auth, crypto, db, jobs_quota, scheduler, short_token, skex
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -27,6 +27,7 @@ def register(app):
     app.route("PUT", base + "/{account_id}/labels", labels, auth.ADMIN)
     app.route("POST", base + "/{account_id}/keep", keep, auth.ADMIN)
     app.route("POST", base + "/{account_id}/overage", overage, auth.ADMIN)
+    app.route("POST", base + "/read-quota", read_quota, auth.ADMIN)
 
 
 def _bad(msg):
@@ -206,3 +207,16 @@ def keep(req):
         audit.write(conn, req.identity.person_id, "account_keep", aid,
                     after={"review_until": rfc3339(until)}, now=req.now)
     return {"account_id": aid, "review_until": rfc3339(until)}
+
+
+def read_quota(req):
+    """管理员点「刷新」：马上去 Kiro 读额度（规则见 jobs_quota.read_now）。body 可带 account_id 只读一个。"""
+    only = req.json().get("account_id") if req.body else None
+    if only is not None and not isinstance(only, str):
+        raise _bad("account_id 必须是字符串")
+    if only is not None:
+        _must_exist(req.conn, only)
+    out = jobs_quota.read_now(req.app, req.now, only)
+    counts = {k: len(v) for k, v in out.items()}
+    audit.write(req.conn, req.identity.person_id, "account_read_quota", only or "", after=counts, now=req.now)
+    return {**out, "counts": counts}

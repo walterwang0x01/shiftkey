@@ -12,15 +12,22 @@ shortcut: 重试时刻只存在内存里，进程重启后失败的号会立刻�
 """
 from __future__ import annotations
 
+import concurrent.futures as cf
 import json
 import logging
+import threading
 
 from . import db, kiro_login, scheduler, short_token
+from .jobs_runner import JobContext
 
 log = logging.getLogger("poolsvc")
 MAX_PER_RUN = 5
 RETRY_SECS = 300
 SOURCE = "job"
+COOLDOWN_SECS = 60       # 管理员点「刷新」：同一个号 60 秒内只读一次
+MAX_PARALLEL = 3         # 管理员点「刷新」：最多同时读 3 个号
+WAIT_SECS = 20           # 管理员点「刷新」：整次最多等 20 秒，没读完的留给后台
+_guard = threading.Lock()
 
 
 def register(runner):
@@ -39,13 +46,88 @@ def read_due(ctx) -> dict:
             due.append((last is not None, last or 0, aid))
     out = {"read": [], "failed": [], "skipped": []}
     for _, _, aid in sorted(due)[:MAX_PER_RUN]:
+        if not _claim(ctx.app, aid):      # 管理员正在读这个号
+            out["skipped"].append(aid)
+            continue
         try:
-            ok = _read_one(ctx, aid)
-        except Exception as e:      # 一个号失败不影响别的号；日志不带令牌和邮箱
-            log.warning("quota_read: failed account=%s type=%s", aid, type(e).__name__)
-            ok = False
-        nxt[aid] = now + (every if ok else RETRY_SECS)
+            ok = _try_read(ctx, aid, every)
+        finally:
+            _release(ctx.app, aid)
         out["read" if ok else "failed"].append(aid)
+    return out
+
+
+def _claim(app, aid: str) -> bool:
+    """同一个号同一时刻只有一边在读（定时任务或管理员刷新）。"""
+    with _guard:
+        busy = app.services.setdefault("quota_busy", set())
+        if aid in busy:
+            return False
+        busy.add(aid)
+        return True
+
+
+def _release(app, aid: str) -> None:
+    with _guard:
+        app.services.setdefault("quota_busy", set()).discard(aid)
+
+
+def _try_read(ctx, aid: str, every: float) -> bool:
+    """读一个号并写「下次可读时刻」（定时任务和管理员刷新共用）。"""
+    try:
+        ok = _read_one(ctx, aid)
+    except Exception as e:      # 一个号失败不影响别的号；日志不带令牌和邮箱
+        log.warning("quota_read: failed account=%s type=%s", aid, type(e).__name__)
+        ok = False
+    ctx.app.services.setdefault("quota_next_at", {})[aid] = ctx.now + (every if ok else RETRY_SECS)
+    return ok
+
+
+def read_now(app, now: float, only: str | None = None) -> dict:
+    """管理员点「刷新」：马上读一批号。规则：只读可借且有令牌的号；每号 COOLDOWN_SECS 内只读一次；
+    最多 MAX_PARALLEL 个一起读；整次最多等 WAIT_SECS，没读完的返回 pending（线程继续读完，结果照写）。
+    不刷新令牌（_read_one 令牌太短就跳过）。每个线程自己开连接。
+    shortcut: 冷却用内存里的尝试时刻，进程重启后清零；号很多时一次只读前 MAX_PARALLEL*N 个靠 20 秒截止。"""
+    conn = app.open_conn()
+    try:
+        sql = "SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0"
+        ids = [r[0] for r in conn.execute(sql + (" AND id=?" if only else "") + " ORDER BY id", (only,) if only else ())]
+        last = {aid: max([s["read_at"] for s in db.slots_of(conn, aid) if s["read_at"] is not None] or [0]) for aid in ids}
+    finally:
+        conn.close()
+    tried = app.services.setdefault("quota_try_at", {})
+    out = {"read": [], "failed": [], "cooling": [], "pending": []}
+    todo = []
+    for aid in ids:
+        if now - max(last[aid], tried.get(aid, 0)) < COOLDOWN_SECS:
+            out["cooling"].append(aid)
+        elif _claim(app, aid):
+            tried[aid] = now
+            todo.append(aid)
+        else:
+            out["pending"].append(aid)      # 定时任务正在读它
+
+    def work(aid):
+        c = app.open_conn()
+        try:
+            return _try_read(JobContext(app, c, now), aid, app.cfg.quota_read_secs)
+        finally:
+            c.close()
+            _release(app, aid)
+
+    pool = cf.ThreadPoolExecutor(max_workers=MAX_PARALLEL)
+    futs = {pool.submit(work, aid): aid for aid in todo}
+    done, _ = cf.wait(futs, timeout=WAIT_SECS)
+    pool.shutdown(wait=False, cancel_futures=True)
+    for f, aid in futs.items():
+        if f in done:
+            out["read" if f.result() else "failed"].append(aid)
+        elif f.cancelled():
+            _release(app, aid)
+            tried.pop(aid, None)
+            out["pending"].append(aid)
+        else:
+            out["pending"].append(aid)
     return out
 
 
