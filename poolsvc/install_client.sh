@@ -11,6 +11,9 @@
 # 机器上已有账号（2 个以上）或已有 shiftkey-watch 在跑时：先检查，什么都不装不写就退出，并给出隔离目录的完整命令。
 # 隔离目录（--home <目录>）：借来的号、kiro-cli 登录、客户端、常驻服务（名字带目录编号，和原有服务不冲突）都放在这个目录里，
 #   不碰原有账号。卸载：sh <目录>/.shiftkey-pool-client/poolsvc/install_client.sh --home <目录> --uninstall
+# --replace：本机只用号池。先检查，再列出要清掉的号和要停的旧服务，输入 yes 确认（--yes 跳过；读不到终端又没加 --yes 就退出，什么都不改），
+#   然后备份 ~/.shiftkey 和 kiro-cli 登录到 ~/.shiftkey-backup-<时间>，停掉并取消自启旧的 shiftkey-watch，清掉自己的号，再照常接入。
+#   撤回：sh <客户端目录>/poolsvc/install_client.sh --restore <备份目录>。--replace 不能和 --home 一起用。
 # 退出码：0 成功，1 失败，2 参数不对，3 已有 shiftkey-watch 在跑，4 本机已有 2 个以上账号。
 set -eu
 
@@ -26,6 +29,11 @@ UNINSTALL=0
 JOINED=0
 BEFORE=""
 SYNC_ON=0
+REPLACE=0
+ASSUME_YES=0
+RESTORE_DIR=""
+BK=""
+CHANGED=0
 
 say() { printf '%s\n' "$*"; }
 
@@ -33,6 +41,11 @@ say() { printf '%s\n' "$*"; }
 finish() {
     rc=$?
     [ -z "$TMP_UNIT" ] || rm -f "$TMP_UNIT"
+    if [ "$rc" != 0 ] && [ "$CHANGED" = 1 ]; then
+        printf '%s\n' "中途失败了。你原来的号和 kiro-cli 登录都备份在 $BK 。放回原样：" \
+            "  curl -fsSL $POOL_URL/install-client.sh | sh -s -- --restore $BK" >&2
+        if [ -f "$DIR/poolsvc/install_client.sh" ]; then printf '%s\n' "  或：sh $DIR/poolsvc/install_client.sh --restore $BK" >&2; fi
+    fi
     if [ "$rc" != 0 ] && [ "$JOINED" = 1 ]; then
         printf '%s\n' "已加入号池，但常驻服务没装上。不用重新加入，也不用重新要码：" \
             "先手动运行  ${ISO_HOME:+HOME=$ISO_HOME }$PY $DIR/backend/cli.py watch  （即 sk watch）让它在前台跑起来，再请管理员或自己处理服务安装。" >&2
@@ -51,17 +64,24 @@ parse_args() {
     POOL_URL=""; CODE=${SHIFTKEY_JOIN_CODE:-}; BRANCH="$DEFAULT_BRANCH"
     while [ $# -gt 0 ]; do
         [ "$1" != --uninstall ] || { UNINSTALL=1; shift; continue; }
+        [ "$1" != --replace ] || { REPLACE=1; shift; continue; }
+        [ "$1" != --yes ] || { ASSUME_YES=1; shift; continue; }
         [ $# -ge 2 ] || die 2 "参数 $1 缺少值"
         case "$1" in
             --url) POOL_URL=$2 ;;
             --code) CODE=$2 ;;
             --branch) BRANCH=$2 ;;
             --home) ISO_HOME=${2%/} ;;
+            --restore) RESTORE_DIR=${2%/} ;;
             *) die 2 "不认识的参数 $1" ;;
         esac
         shift 2
     done
-    [ "$UNINSTALL" = 1 ] || [ -n "$POOL_URL" ] || die 2 "要带 --url"
+    [ "$REPLACE" = 0 ] || [ -z "$ISO_HOME" ] || true || die 2 "--replace 和 --home 不能一起用（--replace 是清掉自己的号，--home 是不碰自己的号）"
+    [ -z "$RESTORE_DIR" ] || { [ "$REPLACE" = 0 ] && [ -z "$ISO_HOME" ] && [ "$UNINSTALL" = 0 ]; } || die 2 "--restore 不能和 --replace、--home、--uninstall 一起用"
+    [ "$ASSUME_YES" = 0 ] || [ "$REPLACE" = 1 ] || die 2 "--yes 只能和 --replace 一起用"
+    [ "$UNINSTALL" = 1 ] || [ -n "$RESTORE_DIR" ] || [ -n "$POOL_URL" ] || die 2 "要带 --url"
+    [ -z "$RESTORE_DIR" ] || valid "--restore" '^/[A-Za-z0-9._/-]{2,200}$' "$RESTORE_DIR"
     [ "$UNINSTALL" = 0 ] || [ -n "$ISO_HOME" ] || die 2 "--uninstall 要和 --home <目录> 一起用"
     [ -z "$ISO_HOME" ] || valid "--home" '^/[A-Za-z0-9._/-]{2,200}$' "$ISO_HOME"
     POOL_URL=${POOL_URL%/}
@@ -98,11 +118,19 @@ precheck() {
     say "  1. 换一台没有自己账号的机器接入。"
     say "  2. 用隔离目录，借来的号放在单独目录里，不碰你的 $n 个账号。重新运行："
     say "     $(iso_cmd)"
+    say "  3. 本机以后只用号池：你的 $n 个账号和 kiro-cli 登录先备份，再清掉，一条命令做完，也能一条命令放回。重新运行："
+    say "     $(replace_cmd)"
     exit 4
 }
 
 iso_cmd() {
     c="curl -fsSL $POOL_URL/install-client.sh | ${CODE:+SHIFTKEY_JOIN_CODE=<新的一次性码> }sh -s -- --url $POOL_URL --home $REAL_HOME/shiftkey-pool-iso"
+    [ -z "$CODE" ] || c="$c    （服务器的一次性码要在页面重新生成）"
+    printf '%s' "$c"
+}
+
+replace_cmd() {
+    c="curl -fsSL $POOL_URL/install-client.sh | ${CODE:+SHIFTKEY_JOIN_CODE=<新的一次性码> }sh -s -- --url $POOL_URL --replace"
     [ -z "$CODE" ] || c="$c    （服务器的一次性码要在页面重新生成）"
     printf '%s' "$c"
 }
@@ -152,6 +180,8 @@ check_old_watch() {
         say "  1. 先停掉它（systemctl stop shiftkey-watch；Mac 或手动启动的，用你启动它的方式停掉），再重新运行这条安装命令。"
         say "  2. 用隔离目录，不碰它和你的账号。重新运行："
         say "     $(iso_cmd)"
+        say "  3. 本机以后只用号池：先备份你的账号和 kiro-cli 登录，再停掉旧的 shiftkey-watch 并取消开机自启、清掉自己的号，也能一条命令放回。重新运行："
+        say "     $(replace_cmd)"
         exit 3
     fi
 }
@@ -262,9 +292,8 @@ EOF
     launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || die 1 "启动 launchd 服务失败"
 }
 
-# 卸载隔离目录：停掉并删掉它的常驻服务，再删目录。只删带标记文件的目录（标记是安装时建的）
-uninstall_iso() {
-    [ -f "$ISO_HOME/.shiftkey-pool-iso" ] || die 1 "$ISO_HOME 不是这个脚本建的隔离目录，什么都没删"
+# 停掉并删掉当前 SERVICE（号池常驻服务）：隔离目录卸载和 --restore 共用
+remove_service() {
     case "$OS" in
         Linux)
             command -v systemctl >/dev/null 2>&1 || true
@@ -285,8 +314,174 @@ uninstall_iso() {
             launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
             rm -f "${SHIFTKEY_LAUNCH_DIR:-$REAL_HOME/Library/LaunchAgents}/$LABEL.plist" ;;
     esac
+}
+
+# 卸载隔离目录：停掉并删掉它的常驻服务，再删目录。只删带标记文件的目录（标记是安装时建的）
+uninstall_iso() {
+    [ -f "$ISO_HOME/.shiftkey-pool-iso" ] || die 1 "$ISO_HOME 不是这个脚本建的隔离目录，什么都没删"
+    remove_service
     rm -rf "$ISO_HOME"
     say "已卸载：服务 $SERVICE 和目录 $ISO_HOME 都已删除，你原有的账号没有动。页面「设备」里这台设备的记录要在页面上自己移除。"
+}
+
+# ---- --replace：本机只用号池 ----
+kiro_db() {   # kiro-cli 当前登录用的库文件
+    if [ "$OS" = Darwin ]; then
+        printf '%s' "$HOME/Library/Application Support/kiro-cli/data.sqlite3"
+    else
+        case "${XDG_DATA_HOME:-}" in
+            /*) printf '%s' "$XDG_DATA_HOME/kiro-cli/data.sqlite3" ;;
+            *) printf '%s' "$HOME/.local/share/kiro-cli/data.sqlite3" ;;
+        esac
+    fi
+}
+
+# 找出要停的旧 shiftkey-watch，一行一个："system|user <服务名>" 或 "launchd <标签>"；停不了的直接退出 3，什么都没改
+find_old_services() {
+    OLD=""
+    case "$OS" in
+        Linux)
+            if command -v systemctl >/dev/null 2>&1; then
+                if systemctl is-active --quiet shiftkey-watch.service 2>/dev/null; then
+                    get_priv
+                    [ "$priv" != none ] || { say "旧的系统服务 shiftkey-watch 在运行，但你不是 root，也没有免密 sudo，停不了它。没有改动任何东西。请用有权限的账号运行。"; exit 3; }
+                    OLD="system shiftkey-watch.service"
+                fi
+                if systemctl --user is-active --quiet shiftkey-watch.service 2>/dev/null; then
+                    OLD="${OLD:+$OLD
+}user shiftkey-watch.service"
+                fi
+            fi ;;
+        Darwin)
+            labels=$(launchctl list 2>/dev/null | grep -i 'shiftkey' | grep -i 'watch' | grep -v "$LABEL" | awk '{print $NF}' || true)
+            for l in $labels; do
+                [ -f "${SHIFTKEY_LAUNCH_DIR:-$REAL_HOME/Library/LaunchAgents}/$l.plist" ] || { say "launchd 里的 $l 找不到启动文件，停掉后没法保证能放回。没有改动任何东西。"; exit 3; }
+                OLD="${OLD:+$OLD
+}launchd $l"
+            done ;;
+    esac
+    if [ -z "$OLD" ] && command -v pgrep >/dev/null 2>&1; then
+        if pgrep -fl 'cli.py watch' 2>/dev/null | grep -v -F "$DIR/backend/cli.py" | grep -q .; then
+            say "有手动启动的 cli.py watch 在运行，脚本不知道怎么停它。请先自己停掉，再重新运行。没有改动任何东西。"
+            exit 3
+        fi
+    fi
+}
+
+confirm_replace() {
+    say "即将把这台机器改成只用号池。会做这些事："
+    say "  要清掉的账号（${NACC} 个）：${ACC_NAMES:-无}"
+    if [ -n "$OLD" ]; then
+        say "  要停掉并取消开机自启的旧服务："
+        printf '%s\n' "$OLD" | while read -r kind name; do say "    $kind $name"; done
+    else
+        say "  没有要停的旧服务。"
+    fi
+    say "  先备份到 $BK （~/.shiftkey 整个目录和 kiro-cli 当前登录），之后可以用 --restore 放回。"
+    [ "$ASSUME_YES" = 0 ] || return 0
+    tty=${SHIFTKEY_TTY:-/dev/tty}
+    if ! ( : < "$tty" ) 2>/dev/null; then
+        say "读不到终端，没法让你确认，也没有加 --yes。没有改动任何东西。"
+        exit 1
+    fi
+    printf '确认请输入 yes 再回车：'
+    ans=""
+    read -r ans < "$tty" || ans=""
+    [ "$ans" = yes ] || { say "没有输入 yes，已取消。没有改动任何东西。"; exit 1; }
+}
+
+copy_db_files() {   # copy_db_files <来源库路径> <目标目录> ：库文件和它的 -wal -shm
+    for suf in "" -wal -shm; do
+        [ ! -f "$1$suf" ] || cp -p "$1$suf" "$2/$(basename "$1")$suf" || return 1
+    done
+}
+
+backup_all() {
+    umask 077
+    [ ! -e "$BK" ] || die 1 "$BK 已经存在，请过一秒再运行"
+    mkdir "$BK" || die 1 "建不了备份目录 $BK ，没有改动任何东西"
+    chmod 700 "$BK"
+    CHANGED=1
+    : > "$BK/.shiftkey-replace-backup"
+    if [ -d "$HOME/.shiftkey" ]; then
+        cp -Rp "$HOME/.shiftkey" "$BK/shiftkey" || { rm -rf "$BK"; CHANGED=0; die 1 "备份 ~/.shiftkey 失败，没有改动任何东西"; }
+        nb=$(find "$BK/shiftkey/accounts" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+        [ "$nb" = "$NACC" ] || { rm -rf "$BK"; CHANGED=0; die 1 "备份里的账号数（$nb）和本机（$NACC）对不上，没有改动任何东西"; }
+    fi
+    db=$(kiro_db)
+    printf '%s\n' "$db" > "$BK/kiro-db-path"
+    mkdir "$BK/kiro-cli"
+    copy_db_files "$db" "$BK/kiro-cli" || { rm -rf "$BK"; CHANGED=0; die 1 "备份 kiro-cli 登录失败，没有改动任何东西"; }
+    printf '%s\n' "$OLD" > "$BK/services"
+}
+
+stop_old_services() {
+    [ -n "$OLD" ] || return 0
+    uid=$(id -u)
+    while read -r kind name; do
+        case "$kind" in
+            system) $priv systemctl disable --now "$name" || die 1 "停不掉 $name" ;;
+            user) systemctl --user disable --now "$name" || die 1 "停不掉用户服务 $name" ;;
+            launchd)
+                launchctl bootout "gui/$uid/$name" >/dev/null 2>&1 || true
+                launchctl disable "gui/$uid/$name" || die 1 "取消 $name 的自启失败" ;;
+        esac
+    done < "$BK/services"
+}
+
+replace_prepare() {
+    find_old_services
+    NACC=$(find "$HOME/.shiftkey/accounts" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+    ACC_NAMES=$(find "$HOME/.shiftkey/accounts" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null | tr '\n' ' ' || true)
+    BK="$HOME/.shiftkey-backup-$(date +%Y%m%d-%H%M%S)"
+    valid "备份目录" '^/[A-Za-z0-9._/-]{2,200}$' "$BK"
+    check_tools
+    check_kiro
+    git ls-remote --exit-code "$REPO" "$BRANCH" >/dev/null 2>&1 || die 1 "连不上客户端仓库或没有分支 $BRANCH，没有改动任何东西"
+    confirm_replace
+    backup_all
+    [ -z "$OLD" ] || get_priv
+    stop_old_services
+    find "$HOME/.shiftkey/accounts" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    say "已备份到 $BK ，旧服务已停，自己的 $NACC 个账号已清掉。接着接入号池……"
+}
+
+# ---- --restore：放回 --replace 之前的样子 ----
+restore_backup() {
+    BK=$RESTORE_DIR
+    [ -f "$BK/.shiftkey-replace-backup" ] || die 1 "$BK 不是 --replace 建的备份目录，什么都没改"
+    stamp=$(date +%Y%m%d-%H%M%S)
+    remove_service
+    aside="$HOME/.shiftkey-pool-after-$stamp"
+    [ ! -e "$aside" ] || die 1 "$aside 已存在，请过一秒再运行"
+    if [ -e "$HOME/.shiftkey" ]; then mv "$HOME/.shiftkey" "$aside" || die 1 "挪不开现在的 ~/.shiftkey"; fi
+    if [ -d "$BK/shiftkey" ]; then cp -Rp "$BK/shiftkey" "$HOME/.shiftkey" || die 1 "放回 ~/.shiftkey 失败，备份还在 $BK"; fi
+    db=$(cat "$BK/kiro-db-path" 2>/dev/null || true)
+    if [ -n "$db" ]; then
+        mkdir -p "$(dirname "$db")"
+        for suf in "" -wal -shm; do
+            [ ! -e "$db$suf" ] || mv "$db$suf" "$db$suf.pool-after-$stamp" || die 1 "挪不开现在的 kiro-cli 登录文件"
+            [ ! -f "$BK/kiro-cli/$(basename "$db")$suf" ] || cp -p "$BK/kiro-cli/$(basename "$db")$suf" "$db$suf" || die 1 "放回 kiro-cli 登录失败，备份还在 $BK"
+        done
+    fi
+    bad=0
+    if [ -s "$BK/services" ]; then
+        uid=$(id -u)
+        get_priv
+        while read -r kind name; do
+            case "$kind" in
+                system) if [ "${priv:-none}" = none ]; then bad=1; say "没有权限开回系统服务 $name，请用有权限的账号运行：systemctl enable --now $name"; else $priv systemctl enable --now "$name" || bad=1; fi ;;
+                user) systemctl --user enable --now "$name" || bad=1 ;;
+                launchd)
+                    launchctl enable "gui/$uid/$name" || bad=1
+                    plist="${SHIFTKEY_LAUNCH_DIR:-$REAL_HOME/Library/LaunchAgents}/$name.plist"
+                    launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || bad=1 ;;
+            esac
+        done < "$BK/services"
+    fi
+    say "已放回：~/.shiftkey 和 kiro-cli 登录回到备份时的样子，号池服务已卸掉。"
+    say "号池期间的 ~/.shiftkey 挪到了 $aside （里面有这台设备的号池凭证；确认不用了可以自己删）。页面「设备」里这台设备的记录要在页面上自己移除。"
+    [ "$bad" = 0 ] || die 1 "旧服务没有全部开回来，请按上面的提示处理"
 }
 
 prepare_iso() {   # 隔离目录：新建（权限 700）并放标记；已存在但不是我们建的非空目录不用
@@ -299,7 +494,8 @@ main() {
     parse_args "$@"
     setup_paths
     if [ "$UNINSTALL" = 1 ]; then uninstall_iso; exit 0; fi
-    precheck
+    if [ -n "$RESTORE_DIR" ]; then restore_backup; exit 0; fi
+    if [ "$REPLACE" = 1 ]; then replace_prepare; else precheck; fi
     prepare_iso
     check_tools
     check_kiro
@@ -313,6 +509,7 @@ main() {
     esac
     report_borrowed
     iso_tail
+    replace_tail
 }
 
 # 服务一启动就会借号；最多等 $SHIFTKEY_WAIT 秒（默认 60）看借到了哪个号
@@ -336,6 +533,12 @@ report_borrowed() {
 
 iso_tail() {
     [ -z "$ISO_HOME" ] || say "这是隔离目录安装，号和登录都在 $ISO_HOME。看状态：HOME=$ISO_HOME $PY $DIR/backend/cli.py settings    卸载：sh $DIR/poolsvc/install_client.sh --home $ISO_HOME --uninstall"
+}
+
+replace_tail() {
+    [ "$REPLACE" = 1 ] || return 0
+    say "你原来的号、~/.shiftkey 和 kiro-cli 登录备份在 $BK 。想放回原样（卸掉号池服务，旧服务开回来）："
+    say "  sh $DIR/poolsvc/install_client.sh --restore $BK"
 }
 
 if [ -z "${SHIFTKEY_INSTALL_NO_MAIN:-}" ]; then
