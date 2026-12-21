@@ -77,7 +77,7 @@ def _needs_relogin(conn, aid: str, now: float, why: str) -> None:
 
 def recover_relogin(ctx) -> dict:
     """自动恢复被误标成「需重新登录」的号：验证通过（relogin_guard.verify_account 返回 ok）才恢复，其余不动。
-    联网在事务外；一轮最多验 RECOVER_MAX_PER_RUN 个，验过仍失效的号 RECOVER_RETRY_SECS 内不再验。"""
+    联网在事务外；一轮最多验 RECOVER_MAX_PER_RUN 个，确认失效（dead）的号 RECOVER_RETRY_SECS 内不再验，没结论（unknown）的号 RECOVER_RETRY_UNKNOWN_SECS 后再验。"""
     conn, now = ctx.conn, ctx.now
     nxt = ctx.app.services.setdefault("relogin_recover_next_at", {})      # 号 -> 最早下次验证时刻（内存）
     out = {"recovered": [], "still_bad": [], "unknown": []}
@@ -85,11 +85,12 @@ def recover_relogin(ctx) -> dict:
                                       "ORDER BY id")]
     for aid in [a for a in ids if nxt.get(a, 0) <= now][:relogin_guard.RECOVER_MAX_PER_RUN]:
         verdict, why = relogin_guard.verify_account(ctx.app, conn, aid, now)
-        nxt[aid] = now + relogin_guard.RECOVER_RETRY_SECS
+        nxt[aid] = now + (relogin_guard.RECOVER_RETRY_SECS if verdict == "dead"
+                          else relogin_guard.RECOVER_RETRY_UNKNOWN_SECS)
         if verdict != "ok":
             out["still_bad" if verdict == "dead" else "unknown"].append(aid)
             log.warning("relogin_recover: not recovered account=%s verdict=%s why=%s", aid, verdict, why)
-            with db.tx(conn):       # 留下为什么没恢复；每个号隔 RECOVER_RETRY_SECS 才验一次，所以 1 小时最多一条
+            with db.tx(conn):       # 留下为什么没恢复；dead 的号 1 小时最多一条，unknown 的号 10 分钟最多一条
                 audit.write(conn, ACTOR_RECOVER, "account_recover_failed", aid,
                             after={"verdict": verdict, "why": why}, now=now)
             continue

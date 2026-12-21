@@ -345,6 +345,14 @@ class RecoverJobTests(GuardCase):
         self.assertEqual(self.failed_rows(), [])
         self.assertEqual(self.count_audit("account_recovered"), 1)
 
+    def test_unknown_verdict_is_retried_after_10_minutes_not_1_hour(self):
+        self.mark("a1")
+        self.kiro_ok = False
+        self.assertEqual(self.run_job()["unknown"], ["a1"])
+        self.assertEqual(self.run_job(relogin_guard.RECOVER_RETRY_UNKNOWN_SECS - 1), {"recovered": [], "still_bad": [], "unknown": []})
+        self.kiro_ok = True
+        self.assertEqual(self.run_job(1)["recovered"], ["a1"])      # 刚好 10 分钟：再验，Kiro 回来了就恢复
+
     def test_unproven_account_is_not_recovered(self):
         self.mark("a1")
         self.kiro_ok = False
