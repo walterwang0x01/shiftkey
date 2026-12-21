@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hmac
 import html
+import math
 import secrets
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 
 from . import audit, auth, config, crypto, db, roles
 from .auth import ApiError
@@ -77,11 +79,90 @@ def _new_request(conn, *, name: str, os_name: str, now: float, confirm_code: str
     return poll_code, state
 
 
-def _page(status: int, title: str, text: str, code: str = "") -> Response:
-    tail = "<p>%s</p>" % html.escape(code) if code else ""
-    body = ("<!doctype html><meta charset=\"utf-8\"><title>%s</title><h1>%s</h1><p>%s</p>%s"
-            % (html.escape(title), html.escape(title), html.escape(text), tail))
-    return html_response(body, status)
+# ---------- 确认页和结果页的外观（只管显示）----------
+# CSP 不放行行内样式和脚本，所以样式、脚本都带每次请求不同的 nonce。语言看浏览器的 Accept-Language：
+# 飞书回调的地址是固定的，带不了 ?lang；提交确认码时同一个浏览器发同样的头，不用往表单里加字段。
+_BEIJING = timezone(timedelta(hours=8))
+_T = {
+    "zh": {"h1": "确认这是你自己的设备", "sub": "你刚在一台设备上运行了接入命令，输入那台设备终端里显示的 6 位码，确认是你本人。",
+           "name": "设备名", "os": "系统", "at": "发起时间", "exp": "有效期", "tz": "（北京时间）", "left": "还剩 %d 分钟过期",
+           "codelbl": "6 位确认码", "go": "确认", "hint": "不是你发起的？直接关掉本页，设备不会加入。",
+           "next": "接下来会自动进行：", "steps": ("这台设备加入号池", "从号池借一个可用的号")},
+    "en": {"h1": "Confirm this is your own device", "sub": "You just ran the join command on a device. Enter the 6-digit code shown in that device's terminal to confirm it is you.",
+           "name": "Device", "os": "System", "at": "Started", "exp": "Valid for", "tz": "(Beijing time)", "left": "%d min left before it expires",
+           "codelbl": "6-digit code", "go": "Confirm", "hint": "Not you? Just close this page. The device will not join.",
+           "next": "What happens next:", "steps": ("This device joins the pool", "It borrows an account from the pool")},
+}
+_RERUN = ("请回到那台设备，重新运行 pool join。", "Go back to that device and run pool join again.")
+# 结果页文字：(标题, 哪里错了, 该怎么做)
+_MSG = {
+    "ok": {"zh": ("授权完成", "已确认，回到终端，它会自动继续。", ""),
+           "en": ("Authorized", "Confirmed. Go back to the terminal; it will continue by itself.", "")},
+    "cb_invalid": {"zh": ("登录失败", "登录链接无效或已过期，请回到设备重新申请。", _RERUN[0]),
+                   "en": ("Sign-in failed", "The sign-in link is invalid or has expired.", _RERUN[1])},
+    "cb_denied": {"zh": ("已拒绝", "你没有同意授权。", "想接入的话，" + _RERUN[0]),
+                  "en": ("Declined", "You did not approve the authorization.", "To join, " + _RERUN[1][0].lower() + _RERUN[1][1:])},
+    "cb_disabled": {"zh": ("不能登录", "这个账号已停用。", "请联系号池管理员。"),
+                    "en": ("Cannot sign in", "This account is disabled.", "Please contact the pool admin.")},
+    "c_invalid": {"zh": ("确认失败", "确认链接无效或已过期，请回到设备重新申请。", _RERUN[0]),
+                  "en": ("Confirmation failed", "The confirmation link is invalid or has expired.", _RERUN[1])},
+    "c_expired": {"zh": ("确认失败", "这次申请已过期（10 分钟内有效）。", _RERUN[0]),
+                  "en": ("Confirmation failed", "This request has expired (valid for 10 minutes).", _RERUN[1])},
+    "c_used": {"zh": ("确认失败", "这次申请已经确认过，不能再用一次。", "回到终端看它是否已继续；要再接入一台，" + _RERUN[0]),
+               "en": ("Confirmation failed", "This request was already confirmed and cannot be used twice.",
+                      "Check the terminal. To add another device, " + _RERUN[1][0].lower() + _RERUN[1][1:])},
+    "c_voided": {"zh": ("已作废", "确认码错误次数过多，这次申请已作废，请回到设备重新申请。", _RERUN[0]),
+                 "en": ("Voided", "Too many wrong codes. This request is void.", _RERUN[1])},
+}
+_CSS = """*{box-sizing:border-box}:root{--bg:linear-gradient(160deg,#e6f0ff 0%,#f5f5f5 60%);--card:#fff;--text:rgba(0,0,0,.88);--mut:rgba(0,0,0,.45);--line:#d9d9d9;--pri:#1668dc;--pri2:#4096ff;--ebg:#fff2f0;--eln:#ffccc7;--etx:#cf1322;--gd:#52c41a}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#141414;--text:rgba(255,255,255,.85);--mut:rgba(255,255,255,.45);--line:#424242;--pri2:#3c89e8;--ebg:#2a1215;--eln:#58181c;--etx:#ff7875;--gd:#73d13d}}
+html{background:var(--bg);min-height:100%}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--bg);color:var(--text);font:14px/1.57 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Helvetica Neue",Arial,sans-serif}
+main{width:100%;max-width:400px;background:var(--card);border-radius:8px;padding:32px;box-shadow:0 1px 2px rgba(0,0,0,.03),0 1px 6px -1px rgba(0,0,0,.02),0 2px 4px rgba(0,0,0,.02);text-align:center}
+.logo,.icon{width:48px;height:48px;margin:0 auto 4px;border-radius:12px;color:#fff;font-weight:700;font-size:24px;display:flex;align-items:center;justify-content:center;background:var(--pri)}
+.icon.good{background:var(--gd);border-radius:50%}.icon.bad{background:var(--etx);border-radius:50%}
+h1{margin:12px 0 0;font-size:20px;font-weight:600;line-height:1.4}p{margin:8px 0}.mut{color:var(--mut)}
+.banner{margin:16px 0 0;padding:8px 12px;border:1px solid var(--eln);border-radius:6px;background:var(--ebg);color:var(--etx);text-align:left}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:20px 0;padding:12px 16px;border:1px solid var(--line);border-radius:6px;text-align:left}
+dt{color:var(--mut)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+form{text-align:left}label{display:block;margin-bottom:8px}
+input[name=code]{display:block;width:100%;height:56px;padding:0 11px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--text);font:600 28px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.35em;text-align:center}
+input[name=code]:focus{outline:0;border-color:var(--pri);box-shadow:0 0 0 2px rgba(22,104,220,.2)}
+button{display:block;width:100%;height:40px;margin-top:20px;border:1px solid var(--pri);border-radius:6px;background:var(--pri);color:#fff;font:inherit;letter-spacing:2px;cursor:pointer}button:hover{background:var(--pri2);border-color:var(--pri2)}
+.hint,.code{color:var(--mut);font-size:12px;margin-top:20px}.code{font-family:ui-monospace,Menlo,monospace}.todo{font-weight:600}ol{display:inline-block;text-align:left;margin:4px 0;padding-left:20px}
+@media(max-width:360px){main{padding:24px 16px}input[name=code]{font-size:24px;letter-spacing:.2em}}"""
+# 输入时只留数字、最多 6 位；粘贴带空格的也行。关掉脚本也能提交：服务端的校验没有改。
+_JS = "var c=document.getElementById('code');if(c){c.addEventListener('input',function(){var v=c.value.replace(/\\D/g,'').slice(0,6);if(v!==c.value)c.value=v})}"
+
+
+def _lang(req) -> str:
+    first = (req.header("Accept-Language") or "").split(",")[0].strip().lower()
+    return "en" if first.startswith("en") else "zh"
+
+
+def _shell(status: int, lang: str, title: str, inner: str) -> Response:
+    nonce = secrets.token_urlsafe(18)
+    body = ('<!doctype html><html lang="%s"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title>'
+            '<style nonce="%s">%s</style></head><body><main>%s</main><script nonce="%s">%s</script></body></html>'
+            % ("en" if lang == "en" else "zh-CN", html.escape(title), nonce, _CSS, inner, nonce, _JS))
+    csp = "default-src 'self'; frame-ancestors 'none'; style-src 'nonce-%s'; script-src 'nonce-%s'" % (nonce, nonce)
+    return html_response(body, status, headers={"Content-Security-Policy": csp, "X-Frame-Options": "DENY",
+                                                "Referrer-Policy": "no-referrer"})
+
+
+def _page(status: int, key: str, code: str = "", lang: str = "zh") -> Response:
+    """结果页（成功或失败）。文字见 _MSG；code 是给人看的错误代号，和接口返回的 code 一致。"""
+    ok = key == "ok"
+    m = _MSG[key][lang]
+    todo = "<p class=\"todo\">%s</p>" % html.escape(m[2]) if m[2] else ""
+    tail = "<p class=\"code\">%s</p>" % html.escape(code) if code else ""
+    nxt = ""
+    if ok:
+        nxt = "<p class=\"mut\">%s</p><ol>%s</ol>" % (_T[lang]["next"], "".join(
+            "<li>%s</li>" % html.escape(x) for x in _T[lang]["steps"]))
+    inner = ('<div class="icon %s" aria-hidden="true">%s</div><h1>%s</h1><p>%s</p>%s%s%s'
+             % ("good" if ok else "bad", "&#10003;" if ok else "!", html.escape(m[0]), html.escape(m[1]), todo, nxt, tail))
+    return _shell(status, lang, m[0], inner)
 
 
 # ---------- 设备授权 ----------
@@ -179,12 +260,12 @@ def feishu_callback(req):
     row = conn.execute("SELECT device_code_hash, device_os, expires_at FROM device_auth "
                        "WHERE user_code=? AND status='pending'", (state,)).fetchone() if state else None
     if row is None or row[2] <= now:
-        return _page(400, "登录失败", "登录链接无效或已过期，请回到设备重新申请。", "invalid_state")
+        return _page(400, "cb_invalid", "invalid_state", _lang(req))
     key, is_web = row[0], row[1] == WEB
     if err or not code:
         conn.execute("UPDATE device_auth SET status='denied' WHERE device_code_hash=? AND status='pending'",
                      (key,))
-        return _page(403, "已拒绝", "你没有同意授权。", "access_denied")
+        return _page(403, "cb_denied", "access_denied", _lang(req))
     try:
         identity = _feishu(req).login_with_code(code)
         role = _feishu_facts(req, identity)
@@ -205,32 +286,53 @@ def feishu_callback(req):
         raise ApiError(502, "feishu_unavailable", "飞书暂时不可用，请稍后重试")
     except ApiError as e:
         if e.code == "invalid_state":
-            return _page(400, "登录失败", "登录链接无效或已过期，请回到设备重新申请。", "invalid_state")
+            return _page(400, "cb_invalid", "invalid_state", _lang(req))
         if e.code == "person_disabled":
-            return _page(403, "不能登录", "这个账号已停用。", "person_disabled")
+            return _page(403, "cb_disabled", "person_disabled", _lang(req))
         raise
     if is_web:
         return redirect("/", headers={"Set-Cookie": cookie_header(token, req.app.cfg.web_session_secs)})
-    page = _confirm_page(conn, state)
+    page = _confirm_page(conn, state, now=now, lang=_lang(req))
     # 只有走完飞书登录的这个浏览器拿得到这个 Cookie；发起人没有它，提交确认码也不通过
     page.headers["Set-Cookie"] = "%s=%s; Path=%s; Max-Age=%d; Secure; HttpOnly; SameSite=Strict" % (
         CONFIRM_COOKIE, confirm_cookie, CONFIRM_PATH, max(1, int(row[2] - now)))
     return page
 
 
-def _confirm_page(conn, state: str, status: int = 200, note: str = "") -> Response:
-    """确认页：写出设备名和系统，要求输入设备上显示的 6 位短码。"""
-    row = conn.execute("SELECT device_name, device_os FROM device_auth WHERE user_code=?", (state,)).fetchone()
-    name, os_name = (row[0], row[1]) if row else ("", "")
-    tail = "<p>%s</p>" % html.escape(note) if note else ""
-    body = ("<!doctype html><meta charset=\"utf-8\"><title>确认设备</title><h1>确认这是你自己的设备</h1>"
-            "<p>设备名：%s</p><p>系统：%s</p><p>请输入这台设备上显示的 6 位确认码。不是你自己发起的请求，请直接关闭本页。</p>%s"
-            "<form method=\"post\" action=\"/auth/device/confirm\">"
-            "<input type=\"hidden\" name=\"state\" value=\"%s\">"
-            "<input name=\"code\" inputmode=\"numeric\" pattern=\"[0-9]{6}\" maxlength=\"6\" required autocomplete=\"off\">"
-            "<button type=\"submit\">确认</button></form>"
-            % (html.escape(name), html.escape(os_name), tail, html.escape(state)))
-    return html_response(body, status)
+def _confirm_page(conn, state: str, status: int = 200, note: str = "", now: float = 0.0,
+                  lang: str = "zh") -> Response:
+    """确认页：写出设备名、系统、发起时间和剩余时间，要求输入设备上显示的 6 位短码。只管显示，不改状态。"""
+    row = conn.execute("SELECT device_name, device_os, created_at, expires_at FROM device_auth WHERE user_code=?",
+                       (state,)).fetchone()
+    name, os_name, created, expires = row if row else ("", "", 0.0, 0.0)
+    t = _T[lang]
+    started = datetime.fromtimestamp(created, _BEIJING).strftime("%Y-%m-%d %H:%M") + " " + t["tz"] if row else ""
+    left = t["left"] % max(1, math.ceil((expires - now) / 60)) if row and now else ""
+    err = "<div class=\"banner\" role=\"alert\">%s</div>" % html.escape(note) if note else ""
+    inner = (
+        '<div class="logo" aria-hidden="true">S</div><h1>%s</h1><p class="mut">%s</p>%s'
+        '<dl><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>'
+        '<form method="post" action="/auth/device/confirm">'
+        '<input type="hidden" name="state" value="%s">'
+        '<label for="code">%s</label>'
+        '<input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required '
+        'autocomplete="off" autofocus placeholder="000000">'
+        '<button type="submit">%s</button></form><p class="hint">%s</p>'
+        % (t["h1"], t["sub"], err, t["name"], html.escape(name), t["os"], html.escape(os_name), t["at"],
+           html.escape(started), t["exp"], html.escape(left), html.escape(state), t["codelbl"], t["go"], t["hint"]))
+    return _shell(status, lang, t["h1"], inner)
+
+
+def _bad_reason(conn, state: str, now: float) -> str:
+    """确认被拒时只读一下这条申请，决定页面写哪种原因。不改库，不影响是否通过。"""
+    row = conn.execute("SELECT status, expires_at FROM device_auth WHERE user_code=?", (state,)).fetchone()
+    if row is None:
+        return "c_invalid"
+    if row[0] in ("approved", "used"):
+        return "c_used"
+    if row[0] == "denied":
+        return "c_voided"
+    return "c_expired" if row[1] <= now else "c_invalid"
 
 
 def device_confirm(req):
@@ -241,15 +343,15 @@ def device_confirm(req):
         form = {}
     state, code = (form.get("state") or [""])[0], (form.get("code") or [""])[0]
     conn, now = req.conn, req.now
-    bad = _page(400, "确认失败", "确认链接无效或已过期，请回到设备重新申请。", "invalid_state")
+    lang = _lang(req)
     if not state:
-        return bad
+        return _page(400, "c_invalid", "invalid_state", lang)
     with db.tx(conn):
         row = conn.execute("SELECT device_code_hash, confirm_hash, confirm_tries, expires_at, confirm_cookie_hash "
                            "FROM device_auth WHERE user_code=? AND status='confirming' AND device_os<>?",
                            (state, WEB)).fetchone()
         if row is None or row[3] <= now or not row[1] or not row[4]:
-            return bad
+            return _page(400, _bad_reason(conn, state, now), "invalid_state", lang)
         key, want, tries = row[0], row[1], row[2]
         cookie_ok = hmac.compare_digest(crypto.hash_token(req.cookies.get(CONFIRM_COOKIE, "")), row[4])
         code_ok = hmac.compare_digest(crypto.hash_token(code), want)
@@ -262,10 +364,14 @@ def device_confirm(req):
                          (tries, "denied" if tries >= CONFIRM_MAX_TRIES else "confirming", key))
             ok = False
     if ok:
-        return _page(200, "授权完成", "可以回到设备了。")
+        return _page(200, "ok", "", lang)
     if tries >= CONFIRM_MAX_TRIES:
-        return _page(403, "已作废", "确认码错误次数过多，这次申请已作废，请回到设备重新申请。", "access_denied")
-    return _confirm_page(conn, state, 400, "确认码不对，还能再试 %d 次。" % (CONFIRM_MAX_TRIES - tries))
+        return _page(403, "c_voided", "access_denied", lang)
+    left = CONFIRM_MAX_TRIES - tries
+    note = ("确认码不对，还能再试 %d 次。如果码没输错，请确认你在完成飞书登录的同一个浏览器里打开本页。" % left if lang == "zh" else
+            "Wrong code. You can try %d more time(s). If the code is right, make sure you opened this page in the same "
+            "browser where you signed in with Feishu." % left)
+    return _confirm_page(conn, state, 400, note, now, lang)
 
 
 # ---------- 网页登录、退出 ----------
