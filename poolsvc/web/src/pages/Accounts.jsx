@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Table, Tag, Button, Input, Select, Space, Progress, Dropdown, Modal, Alert, Typography, Card, Row, Col, Empty, App as AntApp } from 'antd';
-import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, DollarOutlined, UserOutlined, RollbackOutlined } from '@ant-design/icons';
+import { Table, Tag, Button, Input, Select, Space, Progress, Dropdown, Modal, Alert, Typography, Card, Row, Col, Empty, Tooltip, App as AntApp } from 'antd';
+import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, SyncOutlined, DollarOutlined, UserOutlined, RollbackOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
@@ -43,9 +43,14 @@ export default function Accounts() {
   const [removeFor, setRemoveFor] = useState(null);
   const [confirmText, setConfirmText] = useState('');
   const [deleteFor, setDeleteFor] = useState(null);
+  const [reading, setReading] = useState(false);
 
-  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已停用', 'Disabled'), 'default'], removed: [t('已移出', 'Removed'), 'default'] };
-  const stOf = (a) => (a.removed ? 'removed' : a.status);
+  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已停用', 'Disabled'), 'default'], partial: [t('部分停借', 'Partly stopped'), 'warning'], removed: [t('已移出', 'Removed'), 'default'] };
+  // 借号按区域停：每个已开的区域各算各的（后端 lend_state 按「号 + 区域」的槽判断）。全停才算整行停借，停了一部分算「部分停借」
+  const openSlots = (a) => a.slots.filter((s) => s.region || s.reading_at);
+  const stoppedSlots = (a) => openSlots(a).filter((s) => s.block_reason === 'stop_line');
+  const partlyStopped = (a) => a.status === 'available' && stoppedSlots(a).length > 0 && stoppedSlots(a).length < openSlots(a).length;
+  const stOf = (a) => (a.removed ? 'removed' : partlyStopped(a) ? 'partial' : a.status);
   const allLabels = [...new Set(items.flatMap((a) => a.labels))];
   // 区域为空的旧数据：有读数才占一列；没读数的在账号名下写「额度未读到」
   const regions = useMemo(() => [...new Set(items.flatMap((a) => a.slots.filter((s) => s.region || s.reading_at).map((s) => s.region)))]
@@ -64,6 +69,19 @@ export default function Accounts() {
   // 改动：成功就刷新列表，失败把服务端的话原样弹出来
   const act = async (fn, okText) => {
     try { await fn(); message.success(okText); list.reload(); return true; } catch (e) { message.error(e.message); return false; }
+  };
+  // 刷新：先让号池马上去 Kiro 读额度（管理员），再重画列表；非管理员只重画
+  const refresh = async (aid) => {
+    if (!isAdmin) { list.reload(); return; }
+    setReading(true);
+    try {
+      const r = await api(BASE + 'read-quota', { method: 'POST', body: aid ? { account_id: aid } : {} });
+      const c = r.counts;
+      message.info(t(`读了 ${c.read} 个，${c.failed} 个失败，${c.cooling} 个刚读过` + (c.pending ? `，${c.pending} 个还在读` : ''),
+        `Read ${c.read}, ${c.failed} failed, ${c.cooling} just read` + (c.pending ? `, ${c.pending} still reading` : '')));
+    } catch (e) { message.error(e.message); }
+    setReading(false);
+    list.reload();
   };
   const setOverage = (a, allow) => act(() => api(BASE + encodeURIComponent(a.account_id) + '/overage', { method: 'POST', body: { allow } }), allow ? t('已允许超额', 'Overage allowed') : t('已关闭超额', 'Overage turned off'));
   const askOverage = (a) => {
@@ -94,9 +112,10 @@ export default function Accounts() {
           {a.in_review && <Tag color="warning" bordered={false}>{t('闲置复核', 'Idle review')}</Tag>}
           {!a.removed && a.slots.some((s) => !s.region && !s.reading_at) && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('额度未读到', 'Quota not read yet')}</Typography.Text>}
         </div></div>) },
-    { title: t('状态', 'Status'), dataIndex: 'status', width: 120, sorter: (a, b) => a.status.localeCompare(b.status), render: (v, a) => {
+    { title: t('状态', 'Status'), dataIndex: 'status', width: 120, sorter: (a, b) => stOf(a).localeCompare(stOf(b)), render: (v, a) => {
       if (a.removed) return <Tag>{STATUS.removed[0]}</Tag>;
-      const stopped = v === 'available' && a.slots.some((s) => s.block_reason === 'stop_line');
+      if (partlyStopped(a)) return <Tooltip title={t('停借的区域：', 'Stopped regions: ') + stoppedSlots(a).map((s) => regionName(s.region, lang)).join('、')}><Tag color="orange" data-testid={'accounts-partial-' + a.account_id}>{STATUS.partial[0]}</Tag></Tooltip>;
+      const stopped = v === 'available' && stoppedSlots(a).length > 0;
       const st = STATUS[v] || [v, 'default'];
       return stopped ? <Tag color="error">{t('停借', 'Stopped')}</Tag> : <Tag color={st[1]}>{st[0]}</Tag>; } },
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
@@ -110,12 +129,14 @@ export default function Accounts() {
       ] : [
         { key: 'labels', icon: <TagOutlined />, label: t('改标签', 'Edit labels') },
         a.status === 'needs_relogin' && { key: 'relogin', icon: <ReloadOutlined />, label: t('重新登录', 'Re-login') },
+        a.status === 'available' && { key: 'read', icon: <SyncOutlined />, label: t('读一次额度', 'Read quota once') },
         { key: 'overage', icon: <DollarOutlined />, label: a.allow_overage ? t('关闭超额', 'Turn off overage') : t('允许超额', 'Allow overage') },
         { type: 'divider' },
         { key: 'remove', icon: <DeleteOutlined />, danger: true, label: t('移出号池', 'Remove from pool') },
       ].filter(Boolean), onClick: ({ key }) => {
         if (key === 'labels') { setLabelsFor(a); setLabelsVal(a.labels); }
         if (key === 'relogin') setRelogin(a);
+        if (key === 'read') refresh(a.account_id);
         if (key === 'overage') askOverage(a);
         if (key === 'remove') setRemoveFor(a);
         if (key === 'delete') setDeleteFor(a);
@@ -175,7 +196,7 @@ export default function Accounts() {
           <Select value={status} onChange={setStatus} style={{ width: 150 }} options={[{ value: 'all', label: t('全部状态', 'All statuses') }, ...Object.entries(STATUS).map(([v, s]) => ({ value: v, label: s[0] }))]} />
           <Select value={label} onChange={setLabel} style={{ width: 140 }} options={[{ value: 'all', label: t('全部标签', 'All labels') }, ...allLabels.map((l) => ({ value: l, label: l }))]} />
           <Pending need={t('批量操作的接口（现在一次只能改一个号）', 'bulk-action endpoints (today one account at a time)')}>{t('批量操作', 'Bulk actions')}</Pending>
-          <Button icon={<ReloadOutlined />} onClick={list.reload} data-testid="accounts-refresh">{t('刷新', 'Refresh')}</Button>
+          <Button icon={<ReloadOutlined />} loading={reading} onClick={() => refresh()} data-testid="accounts-refresh">{t('刷新', 'Refresh')}</Button>
         </Space>
         <Table rowKey="account_id" size="middle" dataSource={rows} columns={columns} scroll={{ x: 900 }} data-testid="accounts-table"
           expandable={{ expandedRowRender: expanded }} loading={list.loading}
