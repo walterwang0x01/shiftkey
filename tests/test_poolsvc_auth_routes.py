@@ -508,3 +508,125 @@ class MeTest(AuthCase):
         self.assertEqual(lease["grace_until"], http_app.rfc3339(now + 7200 + 1800))
         self.assertNotIn(b"SECRET-ACCOUNT-TOKEN", raw)
         self.assertNotIn("credential", me)
+
+
+class ConfirmPageViewTest(AuthCase):
+    """确认页和结果页只改了外观：表单、校验、转义不变。"""
+
+    def page(self, state, headers=None):
+        """飞书回调后的确认页：返回 (状态码, 响应, 正文)。"""
+        q = "state=%s&code=code-a" % urllib.parse.quote(state)
+        st, _js, r, raw = self.call("GET", "/auth/feishu/callback?" + q, headers=headers)
+        sc = r.getheader("Set-Cookie")
+        if st == 200 and sc:
+            self.browser[state] = sc.split(";")[0].split("=", 1)[1]
+        return st, r, raw.decode("utf-8")
+
+    def post(self, state, code, headers=None, cookie=None):
+        h = {"Content-Type": "application/x-www-form-urlencoded"}
+        h.update(headers or {})
+        ck = self.browser.get(state) if cookie is None else cookie
+        if ck and ck is not self.NO_COOKIE:
+            h["Cookie"] = "pool_confirm=" + ck
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("POST", "/auth/device/confirm", body=urllib.parse.urlencode({"state": state, "code": code}).encode(),
+                  headers=h)
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, r, raw.decode("utf-8")
+
+    def test_form_contract_is_unchanged(self):
+        _pc, state = self.start("lab-1", "linux")
+        st, r, page = self.page(state)
+        self.assertEqual(st, 200)
+        self.assertIn('<form method="post" action="/auth/device/confirm">', page)
+        self.assertIn('<input type="hidden" name="state" value="%s">' % state, page)
+        self.assertIn('name="code"', page)
+        self.assertEqual(page.count("<input"), 2)                    # 只有 state 和 code 两个字段
+        self.assertIn('maxlength="6"', page)
+        self.assertIn('pattern="[0-9]{6}"', page)
+        self.assertIn("viewport", page)
+        for want in ("lab-1", "linux", "北京时间", "还剩 10 分钟过期", "不是你发起的？直接关掉本页，设备不会加入"):
+            self.assertIn(want, page)
+
+    def test_page_has_nonce_csp_and_no_external_resource(self):
+        _pc, state = self.start()
+        _st, r, page = self.page(state)
+        csp = r.getheader("Content-Security-Policy")
+        self.assertNotIn("unsafe-inline", csp)
+        nonce = csp.split("style-src 'nonce-")[1].split("'")[0]
+        self.assertIn('<style nonce="%s">' % nonce, page)
+        self.assertNotIn("http://", page.replace("http://www.w3.org", ""))
+        self.assertNotIn("https://", page)
+        self.assertNotEqual(nonce, self.page(self.start()[1])[1].getheader("Content-Security-Policy").split("'nonce-")[1][:24])
+
+    def test_device_name_is_escaped_so_script_cannot_run(self):
+        _pc, state = self.start("<script>alert(1)</script><img src=x>", "linux")
+        _st, _r, page = self.page(state)
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertNotIn("<img src=x>", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x&gt;", page)
+        self.assertEqual(page.count("<script"), 1)                   # 只剩页面自己那一个（带 nonce）
+
+    def test_wrong_code_still_rejected_with_form_and_hint(self):
+        pc, state = self.start()
+        self.page(state)
+        bad = "000000" if self.codes[state] != "000000" else "111111"
+        st, _r, page = self.post(state, bad)
+        self.assertEqual(st, 400)
+        self.assertIn("还能再试 2 次", page)
+        self.assertIn('action="/auth/device/confirm"', page)
+        self.assertEqual(self.poll(pc), (200, {"status": "pending"}))
+        self.assertEqual(self.post(state, "514 447")[0], 400)        # 带空格的服务端仍不收，去空格只在浏览器里做
+
+    def test_success_page_tells_what_happens_next(self):
+        _pc, state = self.start()
+        self.page(state)
+        st, _r, page = self.post(state, self.codes[state])
+        self.assertEqual(st, 200)
+        self.assertIn("已确认，回到终端，它会自动继续", page)
+        self.assertIn("加入号池", page)
+        self.assertIn("借一个可用的号", page)
+
+    def test_failure_pages_say_what_and_how_to_fix(self):
+        _pc, state = self.start()
+        self.page(state)
+        self.clock.advance(601)
+        st, _r, page = self.post(state, self.codes[state])
+        self.assertEqual(st, 400)
+        self.assertIn("已过期", page)
+        self.assertIn("pool join", page)
+        _pc, state = self.start()                                     # 已用过
+        self.page(state)
+        self.assertEqual(self.post(state, self.codes[state])[0], 200)
+        st, _r, page = self.post(state, self.codes[state])
+        self.assertEqual(st, 400)
+        self.assertIn("已经确认过", page)
+        _pc, state = self.start()                                     # 次数用完
+        self.page(state)
+        for _ in range(2):
+            self.post(state, "x")
+        st, _r, page = self.post(state, "x")
+        self.assertEqual(st, 403)
+        self.assertIn("已作废", page)
+        self.assertIn("pool join", page)
+        st, _r, page = self.post("nope", "123456")                   # 不认识的申请
+        self.assertEqual(st, 400)
+        self.assertIn("确认链接无效", page)
+        _pc, state = self.start()                                     # 没有本人的 Cookie
+        self.page(state)
+        st, _r, page = self.post(state, self.codes[state], cookie=self.NO_COOKIE)
+        self.assertEqual(st, 400)
+        self.assertIn("同一个浏览器", page)
+
+    def test_english_follows_accept_language(self):
+        _pc, state = self.start()
+        _st, _r, page = self.page(state, {"Accept-Language": "en-US,en;q=0.9"})
+        self.assertIn('lang="en"', page)
+        self.assertIn("Confirm this is your own device", page)
+        st, _r, page = self.post(state, self.codes[state], {"Accept-Language": "en"})
+        self.assertEqual(st, 200)
+        self.assertIn("Go back to the terminal", page)
+        st, _r, page = self.post("nope", "1", {"Accept-Language": "en"})
+        self.assertIn("run pool join again", page)
