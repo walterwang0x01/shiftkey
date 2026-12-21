@@ -194,9 +194,10 @@ class LoginTest(LoginCase):
     def test_lock_after_five_wrong_then_unlock_after_timeout(self):
         for _ in range(L.MAX_FAILS):
             r = self.login(password="wrong-password")
-        self.assertIn("已锁定", r.body.decode())
-        self.assertEqual(len(self.audits("password_locked")), 1)
-        self.assertEqual(self.login().status, 401)            # 锁着时密码对也不行
+        self.assertEqual(r.status, 429)
+        self.assertIn("尝试太多", r.body.decode())
+        self.assertEqual(len(self.audits("login_locked")), 1)
+        self.assertEqual(self.login().status, 429)            # 锁着时密码对也不行
         self.clock.advance(L.LOCK_SECS + 1)
         self.session_of(self.login())
 
