@@ -1,7 +1,7 @@
 import { t } from "./i18n.mjs";
 import {
   React, h, useState, useEffect, useRef,
-  api, Btn, Modal, Field,
+  api, Btn, Modal, Field, modalTitle,
 } from "./core.mjs";
 
 // ---------- 登录新账号 ----------
@@ -265,7 +265,7 @@ function LoginModal(props) {
   }
 
   return h(Modal, { onClose: cancel },
-    h("h3", null, isRelogin ? t("xl07", { name: targetName }) : t("xl08")),
+    modalTitle(isRelogin ? "lock" : "user", "accent", isRelogin ? t("xl07", { name: targetName }) : t("xl08")),
     body);
 }
 

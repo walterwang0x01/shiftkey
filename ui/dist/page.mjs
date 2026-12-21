@@ -1,7 +1,7 @@
 import { t, applyLanguage } from "./i18n.mjs";
 import {
   React, h, useState, useEffect, useCallback, useRef,
-  CSS, RESTART_NOTICE, api, Btn, fmtSeen,
+  CSS, RESTART_NOTICE, api, Btn, Ico, fmtSeen,
 } from "./core.mjs";
 import { LoginModal } from "./login.mjs";
 import {
@@ -21,6 +21,7 @@ import { ToolBar, PinPanel, pinnedOf } from "./tools.mjs"; import { ManualSwitch
 function Page() {
   const [data, setData] = useState({ accounts: [], current_email: "", current_region: "" });
   const [listed, setListed] = useState(false);
+  const [listError, setListError] = useState(false);   // /list 没回账号：只影响显示，下一轮 8 秒会自己再试
   const [running, setRunning] = useState({ busy: true, checking: true, reason: t("p001"), sessions: [] });
   const [today, setToday] = useState(null);
   const [credits, setCredits] = useState(null);
@@ -52,7 +53,7 @@ function Page() {
   }, []);
 
   const refresh = useCallback(() => {
-    api("/list").then((d) => { if (d && d.accounts) setData(d); setListed(true); });
+    api("/list").then((d) => { if (d && d.accounts) setData(d); setListError(!(d && d.accounts)); setListed(true); });
     api("/running").then((r) => { if (r && typeof r.busy === "boolean") setRunning(r); });
     api("/usage").then((r) => setToday(r ? r.today : null));
   }, []);
@@ -177,6 +178,8 @@ function Page() {
     sendSwitch(asked.path, Object.assign({}, asked.payload, { force: true }));
   };
 
+  const saveCurrent = () => act("/save", {});
+  const openLogin = () => setModal({ type: "login", region: regionList.current || data.current_region || "" });
   const openRegions = () => { setMenu(null); setModal({ type: "region" }); };
   const onAction = (type, account) => {
     setMenu(null);
@@ -263,18 +266,18 @@ function Page() {
     setMoreOpen(!moreOpen);
   };
   const toolButtons = {
-    save: h(Btn, { key: "save", onClick: () => act("/save", {}) }, t("p039")),
-    import: h(Btn, { key: "import", quiet: true, onClick: () => setModal({ type: "import" }) }, t("p041")),
-    export: h(Btn, { key: "export", quiet: true, onClick: () => setModal({ type: "export" }) }, t("p042")),
-    regions: h(Btn, { key: "regions", quiet: true, disabled: !data.current_email, onClick: openRegions }, t("p040")),
-    "usage-export": h(Btn, { key: "usage-export", quiet: true, onClick: () => setModal({ type: "usage-export" }),
+    save: h(Btn, { key: "save", i: "save", onClick: saveCurrent }, t("p039")),
+    import: h(Btn, { key: "import", quiet: true, i: "upload", onClick: () => setModal({ type: "import" }) }, t("p041")),
+    export: h(Btn, { key: "export", quiet: true, i: "download", onClick: () => setModal({ type: "export" }) }, t("p042")),
+    regions: h(Btn, { key: "regions", quiet: true, i: "globe", disabled: !data.current_email, onClick: openRegions }, t("p040")),
+    "usage-export": h(Btn, { key: "usage-export", quiet: true, i: "chart", onClick: () => setModal({ type: "usage-export" }),
       "data-testid": "usage-export-open" }, t("usage_export.open")),
-    diagnose: h(Btn, { key: "diagnose", quiet: true, onClick: () => setModal({ type: "diagnose" }),
+    diagnose: h(Btn, { key: "diagnose", quiet: true, i: "pulse", onClick: () => setModal({ type: "diagnose" }),
       "data-testid": "diagnose-open" }, t("p043")),
-    auto: h(Btn, { key: "auto", quiet: true, onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-toggle",
+    auto: h(Btn, { key: "auto", quiet: true, i: "swap", onClick: () => setAutoOpen(!autoOpen), "data-testid": "auto-toggle",
       "aria-expanded": autoOpen }, t("xp05", { state: poolView && poolView.enabled ? t("xp14") : t("xp15") })
       + (autoOpen ? t("xp16") : t("xp17"))),
-    alerts: h(Btn, { key: "alerts", quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
+    alerts: h(Btn, { key: "alerts", quiet: true, i: "bell", onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
       "aria-expanded": alertsOpen }, t("xp06") + (alertsOpen ? t("xp16") : t("xp17"))),
   };
   const hasUpdate = !!(updateInfo && updateInfo.newer && updateInfo.latest);
@@ -321,17 +324,17 @@ function Page() {
               t("xp02", { name: (last.name || "") })) : null,
             drift ? h("span", { className: "kf-pill bad" }, h("span", { className: "kf-dot" }),
               t("p033")) : null) : null),
-        h(Btn, { solid: true, "data-testid": "login-new",
-          onClick: () => setModal({ type: "login", region: regionList.current || data.current_region || "" }) },
-          t("p034"))),
+        h(Btn, { solid: true, "data-testid": "login-new", onClick: openLogin }, t("p034"))),
       h(ReminderLines, { accounts, slots, poolView, running, drift, auto: poolView,
         onRelogin: (a) => onAction("relogin", a), onAttention: () => setFilter("attention") }),
       hasUpdate
-        ? h("div", { className: "kf-updateline", "data-testid": "update-line" },
-            h(Btn, { quiet: true, onClick: () => setUpdateOpen(!updateOpen),
-              "data-testid": "update-details", "aria-expanded": updateOpen },
-              t("xp03", { latest: updateInfo.latest, current: updateInfo.current })
-              + (updateOpen ? " ▾" : t("p035"))))
+        ? h("div", { className: "kf-reminder info", "data-testid": "update-line" },
+            h(Ico, { n: "download" }),
+            h("div", { className: "kf-reminder-body" },
+              h(Btn, { quiet: true, onClick: () => setUpdateOpen(!updateOpen),
+                "data-testid": "update-details", "aria-expanded": updateOpen },
+                t("xp03", { latest: updateInfo.latest, current: updateInfo.current })
+                + (updateOpen ? " ▾" : t("p035")))))
         : null,
       hasUpdate && updateOpen
         ? h("section", { className: "kf-card kf-update", "data-testid": "update-card" },
@@ -347,7 +350,8 @@ function Page() {
               "https://github.com/walterwang0x01/shiftkey/tree/" + updateInfo.latest))
         : null,
       h("div", { className: "kf-cards kf-overview" },
-        h(CurrentCard, { data, credits, currentSlot, crew: crewSameSlot ? crew : null }),
+        h(CurrentCard, { data, credits, currentSlot, crew: crewSameSlot ? crew : null, loading: !listed,
+          onLogin: openLogin, onSave: saveCurrent }),
         h(NextCard, { next: poolView && poolView.next, enabled: !!(poolView && poolView.enabled),
           threshold: poolView && poolView.threshold, busy: switching, onSwitch: requestSwitch })),
       crewSameSlot ? null : h(CrewLine, { crew }),
@@ -355,7 +359,8 @@ function Page() {
         onClick: () => setMenu(null) }) : null,
       h(AccountTable, { accounts, listed, slots, busy: switching, onSwitch: requestSwitch,
         menu, setMenu, onAction, filter, setFilter, hidden: (cfg && cfg.hidden) || [],
-        poolView, today, poolBusy, onRefresh: refreshPool }),
+        poolView, today, poolBusy, onRefresh: refreshPool, error: listError, onRetry: refresh,
+        onLogin: openLogin, onSave: saveCurrent, onImport: () => setModal({ type: "import" }) }),
       h(ToolBar, { pinned, tools: toolButtons, moreOpen, onMore: toggleMore,
         extra: h(Btn, { quiet: true, onClick: () => setPinOpen(!pinOpen), "data-testid": "pin-open" },
           t("tools.customize")) }),
@@ -439,7 +444,8 @@ function Page() {
         updateInfo && updateInfo.current
           ? h("div", { "data-testid": "app-version" }, t("xp18", { current: updateInfo.current })) : null)),
 
-    toast ? h("div", { className: "kf-toast" }, toast.text) : null,
+    toast ? h("div", { className: "kf-toast " + (toast.ok ? "ok" : "bad"), role: "status" },
+      h(Ico, { n: toast.ok ? "check" : "alert" }), h("span", null, toast.text)) : null,
     modal && modal.type === "login"
       ? h(LoginModal, { regions: regionList.regions || [], region: modal.region,
           mode: modal.mode || "add", name: modal.name || "",
@@ -461,10 +467,11 @@ function Page() {
           onSubmit: (v) => api("/rename", { name: modal.name, new_name: v }).then((r) => { if (r.ok) refresh(); return r; }) }) : null,
     modal && modal.type === "remove"
       ? h(ConfirmModal, { title: t("xp11"), text: t("xp12", { name: modal.name }),
-          confirm: t("p073"), onClose: () => setModal(null),
+          icon: "trash", tone: "bad", danger: true, confirm: t("p073"), onClose: () => setModal(null),
           onConfirm: () => { setModal(null); act("/remove", { name: modal.name }, t("xp13", { name: modal.name })); } }) : null,
     modal && modal.type === "switch"
       ? h(ConfirmModal, { title: t("p074"), text: modal.text, notice: modal.confirmNotice,
+          icon: "swap", tone: "accent", hint: t("ui2.switch_hint"),
           confirm: t("p075"), onClose: () => setModal(null), onConfirm: confirmSwitch }) : null,
     modal && modal.type === "diagnose" ? h(DiagnoseModal, { onClose: () => setModal(null) }) : null,
     modal && modal.type === "crew"

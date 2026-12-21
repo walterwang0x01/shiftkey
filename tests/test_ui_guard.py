@@ -31,7 +31,8 @@ STATIC_TEST_IDS = {
     "diagnose-item", "diagnose-open", "drift-reminder", "expired-more", "expired-reminder",
     "feishu-block", "feishu-clear", "feishu-form", "feishu-save", "feishu-secret",
     "feishu-state", "feishu-test", "feishu-webhook", "hidden-attention", "hidden-tag", "hide-mi", "language-row",
-    "language-select",
+    "language-select", "list-error", "list-retry",
+    "current-empty", "current-empty-login", "current-empty-save", "empty-login", "empty-save", "empty-import",
     "login-company-link-clear", "login-company-link-input", "login-expired", "login-new",
     "manual-switch-gate", "more-tools", "more-toggle",
     "next-bar", "next-card", "next-empty", "next-meta", "next-remaining", "next-switch",
@@ -178,7 +179,10 @@ class CardsTest(unittest.TestCase):
         """「现在」卡上一个按钮都没有。"""
         body = body_after(read("cards.mjs"), "function CurrentCard", "function NextCard")
         self.assertTrue(body, "CurrentCard 找得到")
-        self.assertNotIn("Btn", body)
+        # 没登录时的空状态是例外：顶卡里放「登录新账号」「备份当前」两个按钮（在最后一个分支里）。
+        normal = body.split(": !data.current_email")[0]
+        self.assertNotIn("Btn", normal)
+        self.assertIn("Btn", body.split(": !data.current_email")[1])
         self.assertNotIn('"button"', body)
 
     def test_next_card_switch_still_asks_first(self):

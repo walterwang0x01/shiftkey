@@ -119,7 +119,7 @@ test("英文页的错误路径：自检出错、搜不到账号时显示英文�
     "GET /list": { accounts: [], current_email: "", current_region: "" },
   });
   try {
-    assert.match(txt(q(app, "accounts-table")), /No accounts yet\./);
+    assert.match(txt(q(app, "accounts-table")), /No accounts yet/);
     await openMore(app);
     await click(q(app, "diagnose-open"));
     assert.equal(txt(app.container.querySelector(".kf-modal h3")), "Self-check");

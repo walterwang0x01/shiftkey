@@ -415,4 +415,13 @@ export const ZH = {
   "hidden.show": "显示隐藏的 ({count})",
   "hidden.tag": "已隐藏",
   "hidden.attention": "其中 {count} 个要处理",
+  // ---- 侧边栏 v2：新增的几句 ----
+  "ui2.err_title": "读不到账号",
+  "ui2.err_text": "后台没有回应。稍等几秒会自动再试，也可以点重试。",
+  "ui2.retry": "重试",
+  "ui2.empty_title": "还没有账号",
+  "ui2.nologin_title": "kiro-cli 现在没有登录",
+  "ui2.nologin_text": "或者还没选 Kiro 区域。登录一个账号，或把现在的登录备份下来。",
+  "ui2.empty_text": "点「登录新账号」，或点「备份当前」把现在的登录存下来。",
+  "ui2.switch_hint": "切换改的是 kiro-cli 的登录，开着的终端聊天要重新打开。",
 };

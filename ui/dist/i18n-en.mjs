@@ -413,4 +413,13 @@ export const EN = {
   "hidden.show": "Show hidden ({count})",
   "hidden.tag": "Hidden",
   "hidden.attention": "{count} need attention",
+  // ---- Sidebar v2: new strings ----
+  "ui2.err_title": "Could not read accounts",
+  "ui2.err_text": "The service did not answer. It retries every few seconds, or tap Retry.",
+  "ui2.retry": "Retry",
+  "ui2.empty_title": "No accounts yet",
+  "ui2.nologin_title": "kiro-cli is not logged in right now",
+  "ui2.nologin_text": "Or no Kiro region is chosen yet. Log in an account, or back up the login you have now.",
+  "ui2.empty_text": "Tap \"Log in a new account\", or \"Back up current\" to save the login you have now.",
+  "ui2.switch_hint": "Switching changes the kiro-cli login. Chats already open in a terminal need to be reopened.",
 };
