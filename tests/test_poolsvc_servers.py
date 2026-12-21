@@ -51,8 +51,10 @@ class ServersCase(S.PoolCase):
         c.close()
         return r.status, json.loads(raw) if raw else None
 
-    def new_code(self, owner="pu", name="srv-1"):
-        st, js = self.call("POST", "/api/v1/admin/servers/codes", {"name": name, "owner_person_id": owner}, who="pa")
+    def new_code(self, owner="pu", name="srv-1", needs=True):
+        """默认勾选「还要批准」：这个文件里的流程测试都走待批准；默认已批准见 test_poolsvc_servers_preapproved.py。"""
+        st, js = self.call("POST", "/api/v1/admin/servers/codes",
+                           {"name": name, "owner_person_id": owner, "needs_approval": needs}, who="pa")
         self.assertEqual(st, 201, js)
         return js["code"]
 

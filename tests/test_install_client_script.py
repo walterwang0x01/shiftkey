@@ -41,13 +41,15 @@ class ScriptCase(unittest.TestCase):
         with open(self.stub, "w") as f:
             f.write("import os, sys\nopen(os.environ['LOG'], 'a').write('sk ' + ' '.join(sys.argv[1:]) + '\\n')\n"
                     "sys.exit(1 if (os.environ.get('FAIL_JOIN') and sys.argv[1:3] == ['pool', 'join']) "
-                    "or (os.environ.get('FAIL_FILEKEY') and sys.argv[1] == 'file-key') else 0)\n")
+                    "or (os.environ.get('FAIL_FILEKEY') and sys.argv[1] == 'file-key') "
+                    "or (os.environ.get('FAIL_SYNC') and sys.argv[1:4] == ['set', 'pool-sync', 'on']) else 0)\n")
         self.fake("git", 'echo "git $*" >> "$LOG"\n'
                          'if [ "$1" = clone ]; then for a; do d=$a; done; mkdir -p "$d/backend" "$d/.git"; '
                          'cp "%s" "$d/backend/cli.py"; fi\n' % self.stub)
         self.fake("systemctl", 'echo "systemctl $*" >> "$LOG"\ncase "$*" in *is-active*) exit "${ACTIVE:-1}";; esac\n')
         self.fake("launchctl", 'echo "launchctl $*" >> "$LOG"\nif [ "$1" = list ]; then echo "${LAUNCH_LIST:-}"; fi\n')
         self.fake("sudo", 'echo "sudo $*" >> "$LOG"\nif [ "$1" = -n ]; then shift; fi\nexec "$@"\n')
+        self.fake("kiro-cli", 'echo "kiro-cli $*" >> "$LOG"\n')
         self.fake("pgrep", 'echo "${PGREP_OUT:-}"\n[ -n "${PGREP_OUT:-}" ]\n')
         self.fake("uname", 'echo "${FAKE_OS:-Linux}"\n')
         self.fake("id", 'case "$1" in -u) echo 1000;; -un) echo tester;; esac\n')
@@ -64,7 +66,7 @@ class ScriptCase(unittest.TestCase):
         e = {"PATH": self.bin + ":/usr/bin:/bin", "HOME": self.home, "LOG": self.log, "SHIFTKEY_DIR": self.dir,
              "SHIFTKEY_PYTHON": sys.executable, "SHIFTKEY_UNIT_DIR": self.unit_dir,
              "SHIFTKEY_USER_UNIT_DIR": os.path.join(self.tmp, "uunits"),
-             "SHIFTKEY_LAUNCH_DIR": os.path.join(self.tmp, "agents")}
+             "SHIFTKEY_LAUNCH_DIR": os.path.join(self.tmp, "agents"), "SHIFTKEY_WAIT": "0"}
         e.update(env)
         return subprocess.run(["sh", SCRIPT, *args], capture_output=True, text=True, env=e, timeout=60)
 
@@ -85,10 +87,10 @@ class StepsTests(ScriptCase):
     def test_linux_runs_every_step_in_order_and_installs_system_service(self):
         r = self.good()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(r.stdout.strip().endswith("已加入并在后台运行"))
+        self.assertIn("已加入并在后台运行", r.stdout)
         sk = [c for c in self.calls() if c.startswith("sk ")]
-        self.assertEqual(sk, ["sk file-key enable", "sk set pool-url " + URL, "sk pool join --code " + CODE,
-                              "sk set pool-sync on"])
+        self.assertEqual(sk, ["sk file-key enable", "sk set pool-url " + URL, "sk set pool-sync on",
+                              "sk pool join --code " + CODE])
         self.assertIn("git clone --quiet --depth 1 --branch feat/x https://github.com/walterwang0x01/shiftkey.git "
                       + self.dir, self.calls())
         unit = self.read(os.path.join(self.unit_dir, "shiftkey-pool-watch.service"))
@@ -96,6 +98,7 @@ class StepsTests(ScriptCase):
         self.assertIn("User=tester", unit)
         self.assertIn("WantedBy=multi-user.target", unit)
         self.assertIn("systemctl enable --now shiftkey-pool-watch.service", self.calls())
+        self.assertIn("systemctl restart shiftkey-pool-watch.service", self.calls())
         self.assertNotIn("shiftkey-watch", "".join(c for c in self.calls() if "stop" in c or "disable" in c))
         self.assertEqual(os.listdir(self.home), [])             # 不动 HOME（~/.shiftkey 由客户端自己管）
         self.assertNotIn(CODE, r.stdout + r.stderr)             # 码不回显
@@ -137,7 +140,7 @@ class FileKeyAndCleanupTests(ScriptCase):
         sk = [c for c in self.calls() if c.startswith("sk ")]
         self.assertEqual(sk[0], "sk file-key enable")
         self.assertIn("sk pool join --code " + CODE, sk)
-        self.assertTrue(r.stdout.strip().endswith("已加入并在后台运行"))
+        self.assertIn("已加入并在后台运行", r.stdout)
 
     def test_rerun_with_the_real_cli_in_the_same_home_succeeds_twice(self):
         """用真 backend/cli.py（不是替身）：同一个 HOME 连跑两次这一步，脚本都不退出。
@@ -201,7 +204,7 @@ class RefusalTests(ScriptCase):
         self.assert_nothing_installed()
 
     def test_bad_arguments_exit_2_without_side_effects(self):
-        for args in ([], ["--url", URL], ["--code", CODE], ["--url", "http://pool.example.test", "--code", CODE],
+        for args in ([], ["--code", CODE], ["--url", "http://pool.example.test", "--code", CODE],
                      ["--url", URL + "; rm -rf /", "--code", CODE], ["--url", URL, "--code", "bad code"],
                      ["--url", URL, "--code", CODE, "--branch", "a b"], ["--url", URL, "--code", CODE, "--oops", "1"],
                      ["--url", URL, "--code"]):
@@ -209,10 +212,10 @@ class RefusalTests(ScriptCase):
             self.assertEqual(r.returncode, 2, args)
         self.assert_nothing_installed()
 
-    def test_join_failure_stops_before_sync_and_service(self):
+    def test_join_failure_stops_before_service_and_turns_sync_back_off(self):
         r = self.good(FAIL_JOIN="1")
         self.assertEqual(r.returncode, 1)
-        self.assertNotIn("sk set pool-sync on", self.calls())
+        self.assertEqual([c for c in self.calls() if "pool-sync" in c], ["sk set pool-sync on", "sk set pool-sync off"])
         self.assertEqual(os.listdir(self.unit_dir), [])
         self.assertNotIn("已加入并在后台运行", r.stdout)
 

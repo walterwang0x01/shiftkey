@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS join_codes (
   created_by TEXT NOT NULL,
   created_at REAL NOT NULL,
   expires_at REAL NOT NULL,
-  used INTEGER NOT NULL DEFAULT 0
+  used INTEGER NOT NULL DEFAULT 0,
+  needs_approval INTEGER NOT NULL DEFAULT 0   -- 0：管理员生成码即批准；1：粘贴后还要在页面批准
 );
 CREATE TABLE IF NOT EXISTS server_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,6 +51,9 @@ CREATE TABLE IF NOT EXISTS server_meta (
 def init(conn) -> None:
     """建表（CREATE IF NOT EXISTS）。不能在事务里调用（executescript 会先提交）。"""
     conn.executescript(_SCHEMA)
+    if "needs_approval" not in [r[1] for r in conn.execute("PRAGMA table_info(join_codes)")]:   # 旧库补列
+        conn.execute("ALTER TABLE join_codes ADD COLUMN needs_approval INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
 
 
 def init_for_app(app) -> None:

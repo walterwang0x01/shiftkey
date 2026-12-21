@@ -57,6 +57,11 @@ def _fail(out, result):
 
 def run(args, out=print):
     """join 的入口，返回退出码（0 成功、1 失败、2 用法不对）。"""
+    if args == ["--if-new"]:            # 安装脚本重跑用：这台设备已经有令牌就不再走飞书
+        if pool_client.has_token():
+            out(i18n.t("pool.join_already"))
+            return 0
+        args = []
     opts = _parse_args(args)
     if opts is None:
         out(i18n.t("pool.join_usage"))

@@ -77,9 +77,9 @@ export default function People() {
         <Table rowKey="device_id" size="middle" dataSource={rows} columns={columns} scroll={{ x: 760 }} data-testid="people-table"
           onRow={(d) => ({ 'data-testid': 'people-row-' + d.device_id, style: d.revoked ? { opacity: 0.55 } : undefined })}
           pagination={{ pageSize: 8, showSizeChanger: true, showTotal: (n) => t(`共 ${n} 台`, `${n} total`), size: mobile ? 'small' : 'default' }}
-          locale={{ emptyText: <Empty description={all.length === 0 ? t('还没有人带设备进来。成员在自己电脑上运行 sk pool join；服务器用「服务器」页的一次性命令。', 'Nobody has joined yet. Members run sk pool join; servers use the one-time command on the Servers page.') : t('没有符合条件的设备', 'No matching devices')} /> }} />
+          locale={{ emptyText: <Empty description={all.length === 0 ? t('还没有人带设备进来。成员到「接入」页复制一条命令；服务器用「服务器」页的一次性命令。', 'Nobody has joined yet. Members copy the command on the Connect page; servers use the one-time command on the Servers page.') : t('没有符合条件的设备', 'No matching devices')} /> }} />
         {noDevice.length > 0 && <Alert style={{ marginTop: 12 }} type="info" showIcon data-testid="people-no-device"
-          message={t(`${noDevice.map((p) => p.name).join('、')} 还没有设备。让 TA 在自己电脑上运行 sk pool join。`, `${noDevice.map((p) => p.name).join(', ')} have no device yet. Ask them to run sk pool join.`)} />}
+          message={t(`${noDevice.map((p) => p.name).join('、')} 还没有设备。让 TA 打开「接入」页，复制那条命令运行。`, `${noDevice.map((p) => p.name).join(', ')} have no device yet. Ask them to open the Connect page and run its command.`)} />}
       </Card>
       <DeviceDrawer dev={drawer} onClose={() => setDrawer(null)} onSaved={list.reload} />
       <Modal open={!!revokeDev} title={t('吊销设备 ', 'Revoke device ') + (revokeDev ? revokeDev.name : '')} onCancel={() => { setRevokeDev(null); setTyped(''); }} okText={t('确认吊销', 'Revoke')} cancelText={t('取消', 'Cancel')}

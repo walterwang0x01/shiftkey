@@ -7,7 +7,7 @@ import 'dayjs/locale/zh-cn';
 import {
   DashboardOutlined, TeamOutlined, DesktopOutlined, CloudServerOutlined, ThunderboltOutlined, BarChartOutlined,
   AuditOutlined, SafetyCertificateOutlined, MenuFoldOutlined, MenuUnfoldOutlined, BellOutlined, UserOutlined,
-  GlobalOutlined, LockOutlined, LogoutOutlined, SunOutlined, MoonOutlined, KeyOutlined,
+  GlobalOutlined, LockOutlined, LogoutOutlined, SunOutlined, MoonOutlined, KeyOutlined, LinkOutlined,
 } from '@ant-design/icons';
 import { api, setCsrf } from './api.js';
 import { useLoad } from './useLoad.js';
@@ -21,6 +21,7 @@ const ROUTES = [
   { key: 'overview', icon: <DashboardOutlined />, zh: '总览', en: 'Overview', C: page(() => import('./pages/Overview.jsx')) },
   { key: 'accounts', icon: <TeamOutlined />, zh: '账号', en: 'Accounts', C: page(() => import('./pages/Accounts.jsx')) },
   { key: 'people', icon: <DesktopOutlined />, zh: '人员和设备', en: 'People & devices', C: page(() => import('./pages/People.jsx')) },
+  { key: 'connect', icon: <LinkOutlined />, zh: '接入', en: 'Connect', C: page(() => import('./pages/Connect.jsx')) },
   { key: 'servers', icon: <CloudServerOutlined />, zh: '服务器', en: 'Servers', C: page(() => import('./pages/Servers.jsx')) },
   { key: 'device-settings', icon: <ThunderboltOutlined />, zh: '自动切换设置', en: 'Auto-switch', C: page(() => import('./pages/DeviceSettings.jsx')) },
   { key: 'reports', icon: <BarChartOutlined />, zh: '报告', en: 'Reports', C: page(() => import('./pages/Reports.jsx')) },
