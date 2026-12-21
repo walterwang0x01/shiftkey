@@ -5,6 +5,7 @@
 import datetime
 import json
 import os
+from unittest import mock
 
 import _support  # noqa: F401  整进程防护
 import test_pool_e2e_harness as H
@@ -15,7 +16,7 @@ import pool_agent
 import pool_client
 import pool_cmd_admin
 import pool_usage
-from poolsvc import recon
+from poolsvc import recon, relogin_guard
 
 
 def _fmt(v):
@@ -304,6 +305,7 @@ class Stage5(E2ECase):
 class Stage6(E2ECase):
     """阶段 6：防浪费和告警。"""
 
+    @mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)   # 令牌没快过期也要走刷新这条路
     def test_s6_1_five_alert_types_each_fire_once_into_the_alert_group(self):
         a = self.pool_account("a", used=100)
         self.pool_account("b", used=10500)                    # 已用到停借线
