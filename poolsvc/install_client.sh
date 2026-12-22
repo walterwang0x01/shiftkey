@@ -475,7 +475,19 @@ upgrade_install() {
     [ ! -f "$HOME/.shiftkey/pool-device-token" ] || : > "$HOME/.shiftkey/pool-upgrade-pending"
     if [ "$CHOICE" = pool ]; then
         say "正在把本机的号放进号池……"
-        sk pool contribute || die 1 "放进号池没有全部成功。本机的号一个都没清、旧服务没停；已放进去的号还在号池里。可以重新运行同一条命令"
+        CONTRIB_RC=0
+        CONTRIB_OUT=$(sk pool contribute 2>&1) || CONTRIB_RC=$?
+        printf '%s\n' "$CONTRIB_OUT"
+        if [ "$CONTRIB_RC" != 0 ]; then
+            if printf '%s' "$CONTRIB_OUT" | grep -q removed_in_pool; then
+                say "有号已在号池里被移出，不会再放回去，所以重新运行同一条命令还是会失败。两条路："
+                say "  1. 不要这个号了：重新运行并选「只备份」，号留在备份里，本机以后只用号池的号："
+                say "     $(rerun_cmd '--accounts=backup --yes')"
+                say "  2. 还要这个号：先在号池网页「账号」页把它重新加回来，再重新运行同一条命令。"
+                die 1 "放进号池没有全部成功。本机的号一个都没清、旧服务没停；已放进去的号还在号池里"
+            fi
+            die 1 "放进号池没有全部成功。本机的号一个都没清、旧服务没停；已放进去的号还在号池里。可以重新运行同一条命令"
+        fi
         : > "$BK/contributed"
     fi
     JOINED=1

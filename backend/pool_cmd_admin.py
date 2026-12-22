@@ -296,6 +296,9 @@ def _contribute_items(store):
     return items, skipped
 
 
+_CONTRIBUTE_WHY = ("removed_in_pool", "no_refresh_token", "contribute_limit", "invalid_request")
+
+
 def _contribute(args, out):
     """把本机的号放进号池（设备令牌就够，不要管理员）。只要有一个没成功就返回 1，调用方据此什么都不清。"""
     if _parse(args, valued=()) is None:
@@ -327,7 +330,8 @@ def _contribute(args, out):
                 failed.append((name, r.get("error_code") or "-"))
     out(i18n.t("pool.contribute_done", total=len(items), **counts))
     for account_id, code in failed:
-        out(i18n.t("pool.contribute_failed_item", name=account_id, code=code))
+        why = i18n.t("pool.contribute_why_" + code) if code in _CONTRIBUTE_WHY else ""
+        out(i18n.t("pool.contribute_failed_item", name=account_id, code=code, why=why))
     if stale:
         out(i18n.t("pool.contribute_stale"))
     return 1 if failed else 0

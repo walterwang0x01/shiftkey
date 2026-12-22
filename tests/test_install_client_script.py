@@ -46,6 +46,7 @@ class ScriptCase(unittest.TestCase):
                     "        os.makedirs(os.environ['HOME'] + '/.shiftkey', exist_ok=True)\n"
                     "        open(os.environ['HOME'] + '/.shiftkey/pool-device-token', 'w').write('dev-token')\n"
                     "if sys.argv[1:2] == ['settings'] and os.environ.get('PREV_SYNC'):\n    print('pool sync: on')\n"
+                    "if sys.argv[1:3] == ['pool', 'contribute'] and os.environ.get('CONTRIBUTE_OUT'):\n    print(os.environ['CONTRIBUTE_OUT'])\n"
                     "sys.exit(1 if (os.environ.get('FAIL_JOIN') and sys.argv[1:3] == ['pool', 'join']) "
                     "or (os.environ.get('FAIL_CONTRIBUTE') and sys.argv[1:3] == ['pool', 'contribute']) "
                     "or (os.environ.get('FAIL_LEAVE') and sys.argv[1:3] == ['pool', 'leave']) "

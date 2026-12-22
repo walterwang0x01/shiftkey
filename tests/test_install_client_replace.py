@@ -151,6 +151,24 @@ class UpgradeFlowTests(UpgradeCase):
         self.assertNotIn("sk watch", r.stderr)
         self.assertEqual(len(self.backups()), 1)
 
+    def test_removed_in_pool_gives_two_ways_out_and_still_clears_nothing(self):
+        self.make_machine(3)
+        self.old_unit()
+        out = ("放进号池：本机共 3 个号，新放入 0 个，号池里已有 1 个，失败 1 个\n"
+               "  失败：demo-user（removed_in_pool）：这个号已在号池里被移出，不会再放回去。")
+        r = self.go("pool", ACTIVE="0", FAIL_CONTRIBUTE="1", CONTRIBUTE_OUT=out)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.snapshot(), self.snap)
+        calls = self.calls()
+        self.assertFalse(any("disable" in c or " stop " in c for c in calls))
+        self.assertNotIn("sk set pool-sync on", calls)
+        both = r.stdout + r.stderr
+        self.assertIn("已在号池里被移出", both)
+        self.assertIn("--accounts=backup --yes", both)
+        self.assertIn("「账号」页", both)
+        self.assertIn("一个都没清", r.stderr)
+        self.assertNotIn("可以重新运行同一条命令", both)
+
     def test_rerun_after_failed_contribute_stays_in_the_upgrade_flow_and_skips_join(self):
         self.make_machine(3)
         self.old_unit()

@@ -374,6 +374,7 @@ class ContributeTests(AdminCase):
         failed = [l for l in self.lines if "失败：" in l and "removed_in_pool" in l]
         self.assertEqual(len(failed), 1)
         self.assertNotIn("acc_", failed[0])
+        self.assertIn("已在号池里被移出", failed[0])
 
     def test_server_refusal_unreachable_and_short_reply_all_fail(self):
         self.save_two()
