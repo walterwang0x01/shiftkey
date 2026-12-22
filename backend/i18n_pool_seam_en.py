@@ -1,7 +1,7 @@
 """Pool seam texts (English): owned by T01, every key starts with pool."""
 EN = {
     "pool.usage": "pool: python3 cli.py pool join | push | import | list | devices | log | revoke | contribute; settings: set pool-sync on|off, set pool-url <https address>",
-    "pool.cmd_usage": "usage: python3 cli.py pool join | push | import | list | devices | log | revoke | contribute",
+    "pool.cmd_usage": "usage: python3 cli.py pool join | push | import | list | devices | log | revoke | contribute | leave",
     "pool.not_implemented": "this pool command is not implemented yet",
     "pool.set_sync": "pool sync: {v}",
     "pool.set_url": "pool address: {v}",

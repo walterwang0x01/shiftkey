@@ -287,8 +287,19 @@ remove_service() {
 }
 
 # 卸载隔离目录：停掉并删掉它的常驻服务，再删目录。只删带标记文件的目录（标记是安装时建的）
+# 卸载前用这台设备自己的凭据告诉号池「我走了」：号池吊销设备、收回租约。连不上也照常卸载，只提示手动吊销，不影响退出码
+tell_pool_leave() {
+    lpy=$PY
+    [ -z "$lpy" ] || "$lpy" -c 'import cryptography' >/dev/null 2>&1 || lpy="$VENV/bin/python"
+    if [ -n "$lpy" ] && [ -f "$DIR/backend/cli.py" ] && "$lpy" "$DIR/backend/cli.py" pool leave; then
+        return 0
+    fi
+    say "号池没收到，请到人员和设备页手动吊销这台设备。"
+}
+
 uninstall_iso() {
     [ -f "$ISO_HOME/.shiftkey-pool-iso" ] || die 1 "$ISO_HOME 不是这个脚本建的隔离目录，什么都没删"
+    tell_pool_leave
     remove_service
     rm -rf "$ISO_HOME"
     say "已卸载：服务 $SERVICE 和目录 $ISO_HOME 都已删除，你原有的账号没有动。页面「设备」里这台设备的记录要在页面上自己移除。"

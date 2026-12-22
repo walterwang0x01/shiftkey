@@ -279,6 +279,37 @@ class PushTests(AdminCase):
         self.assertEqual(self.pool.requests, [])
 
 
+class LeaveTests(AdminCase):
+    """sk pool leave：卸载前用设备令牌告诉号池「我走了」。送达或本来就已吊销返回 0，没送达返回 1，没加入过返回 0 且不发请求。"""
+    PATH = ("POST", "/api/v1/device/leave")
+
+    def test_sends_the_leave_call_with_the_device_token(self):
+        self.pool.responses[self.PATH] = (200, {"device_id": "d", "revoked_leases": 1}, {})
+        self.assertEqual(self.run_cmd("leave"), 0)
+        self.assertEqual(self.last()["path"], "/api/v1/device/leave")
+        self.assertEqual(self.last()["headers"]["Authorization"], "Bearer " + DEVICE_TOKEN)
+        self.assertIn("已吊销", self.text)
+        self.assert_no_secret_in_output()
+
+    def test_already_revoked_counts_as_done(self):
+        self.pool.responses[self.PATH] = err(401, "device_revoked")
+        self.assertEqual(self.run_cmd("leave"), 0)
+
+    def test_unreachable_and_rejected_return_1(self):
+        for resp in (err(503, "service_unavailable"), err(500, "internal")):
+            self.pool.responses[self.PATH] = resp
+            self.assertEqual(self.run_cmd("leave"), 1)
+
+    def test_not_joined_sends_nothing_and_returns_0(self):
+        os.remove(pool_client.token_path())
+        self.assertEqual(self.run_cmd("leave"), 0)
+        self.assertEqual(self.pool.requests, [])
+
+    def test_extra_arguments_are_a_usage_error(self):
+        self.assertEqual(self.run_cmd("leave", "x"), 2)
+        self.assertEqual(self.pool.requests, [])
+
+
 class ContributeTests(AdminCase):
     """sk pool contribute：本机的号放进号池，设备令牌就够；有一个没成功就返回 1（安装脚本据此什么都不清）。"""
     PATH = ("POST", "/api/v1/device/accounts/contribute")

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip } from './devices.js';
+import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText } from './devices.js';
 
 const person = { name: '张三', person_id: 'p1' };
 const live = { device_id: 'a', name: 'ip-1', revoked: false, lease: { alias: 'x' }, person };
@@ -58,4 +58,11 @@ test('装号失败暂停：带原因；没暂停或没有字段时不显示', ()
   assert.equal(installPausedText({ install_paused: true, install_fail_reason: '' }, 'en'), 'Paused (install failed)');
   assert.equal(installPausedText({ install_paused: false, install_fail_count: 1 }, 'zh'), null);
   assert.equal(installPausedText({}, 'zh'), null);
+});
+
+test('接入时间按本地时区显示成 月-日 时:分，没有就是横线', () => {
+  const d = new Date(2026, 11, 21, 15, 53);
+  assert.equal(joinedText(d.toISOString()), '12-21 15:53');
+  assert.equal(joinedText(null), '—');
+  assert.equal(joinedText('坏的'), '—');
 });

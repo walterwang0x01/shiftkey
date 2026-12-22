@@ -17,6 +17,14 @@ export const filterDevices = (all, view, q) => {
 };
 
 // 「删除记录」只给管理员、只给已吊销的、不给服务器设备（服务器在「服务器」页管）
+// 接入时间：设备第一次加入号池的时刻，按浏览器时区显示成 12-21 15:53；没有就返回 —
+export function joinedText(iso) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return '—';
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
 export const canDelete = (d, isAdmin) => !!isAdmin && !!d.revoked && d.person.person_id !== 'server-pool';
 
 // 报告页的设备名：已删除的写「已删除设备（原名 xxx）」

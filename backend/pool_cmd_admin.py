@@ -333,6 +333,23 @@ def _contribute(args, out):
     return 1 if failed else 0
 
 
+def _leave(args, out):
+    """卸载前告诉号池「我走了」：设备用自己的令牌吊销自己。成功或本来就已吊销返回 0；没加入过也返回 0；没送达返回 1。"""
+    if _parse(args, valued=()) is None:
+        out(i18n.t("pool.admin_usage"))
+        return 2
+    if not pool_client.has_token():
+        out(i18n.t("pool.leave_not_joined"))
+        return 0
+    res = _call(out, pool_client.device_leave, timeout=8)
+    if res is None:
+        return 1
+    if res.ok or (res.kind == pool_client.NOT_YOURS and res.code == "device_revoked"):
+        out(i18n.t("pool.leave_done"))
+        return 0
+    return _fail(out, _explain(res))
+
+
 # —— 读列表 ——
 
 def _pages(out, fetch, limit):
@@ -449,7 +466,7 @@ def _revoke(args, out):
     return 0
 
 
-_SUBS = {"contribute": _contribute, "push": _push, "import": _import, "list": _list, "devices": _devices, "log": _log, "revoke": _revoke}
+_SUBS = {"leave": _leave, "contribute": _contribute, "push": _push, "import": _import, "list": _list, "devices": _devices, "log": _log, "revoke": _revoke}
 
 
 def run(sub, args, out=print):

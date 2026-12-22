@@ -48,6 +48,7 @@ class ScriptCase(unittest.TestCase):
                     "if sys.argv[1:2] == ['settings'] and os.environ.get('PREV_SYNC'):\n    print('pool sync: on')\n"
                     "sys.exit(1 if (os.environ.get('FAIL_JOIN') and sys.argv[1:3] == ['pool', 'join']) "
                     "or (os.environ.get('FAIL_CONTRIBUTE') and sys.argv[1:3] == ['pool', 'contribute']) "
+                    "or (os.environ.get('FAIL_LEAVE') and sys.argv[1:3] == ['pool', 'leave']) "
                     "or (os.environ.get('FAIL_FILEKEY') and sys.argv[1] == 'file-key') "
                     "or (os.environ.get('FAIL_SYNC') and sys.argv[1:4] == ['set', 'pool-sync', 'on']) else 0)\n")
         self.fake("git", 'echo "git $*" >> "$LOG"\n'

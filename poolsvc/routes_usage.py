@@ -18,7 +18,7 @@ import math
 import re
 from datetime import datetime, timezone
 
-from . import auth
+from . import auth, db, routes_device_self
 from .auth import ApiError
 
 _REPORT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")   # 不许含 # 和 |，行主键靠它们分段
@@ -117,7 +117,10 @@ def accept_usage_report(conn, person_id: str, device_id: str, report) -> dict:
 
 def _report(req):
     ident = req.identity
-    return accept_usage_report(req.conn, ident.person_id, ident.device_id, req.json())
+    result = accept_usage_report(req.conn, ident.person_id, ident.device_id, req.json())
+    with db.tx(req.conn):       # 设备自报的主机名变了就改显示名（上报被拒时不到这里）
+        routes_device_self.sync_hostname(req)
+    return result
 
 
 def register(app):

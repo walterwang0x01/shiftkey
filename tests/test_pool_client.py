@@ -203,6 +203,18 @@ class TokenPlacementTests(PoolClientCase):
             if name != "Authorization":
                 self.assertNotIn(TOKEN, value)
 
+    def test_authenticated_calls_send_the_hostname_percent_encoded_and_login_calls_do_not(self):
+        with mock.patch("pool_client.hostname", return_value="张三 的/电脑"):
+            self.call(pool_client.me)
+            self.call(pool_client.health)
+        self.assertEqual(self.pool.requests[0]["headers"]["X-Device-Hostname"], "%E5%BC%A0%E4%B8%89%20%E7%9A%84%2F%E7%94%B5%E8%84%91")
+        self.assertNotIn("X-Device-Hostname", self.pool.requests[1]["headers"])
+
+    def test_no_hostname_means_no_header(self):
+        with mock.patch("pool_client.hostname", return_value=""):
+            self.call(pool_client.me)
+        self.assertNotIn("X-Device-Hostname", self.last()["headers"])
+
     def test_every_authenticated_call_keeps_token_out_of_the_address(self):
         calls = [
             lambda: pool_client.me(context=self.ctx),

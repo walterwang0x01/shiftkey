@@ -8,7 +8,8 @@ EN = {
         "  pool devices [--person ID] [--all]           show devices\n"
         "  pool log [--actor ID] [--action NAME] [--target ID] [--from TIME] [--to TIME] [--limit N]\n"
         "  pool revoke <device id>                      revoke a device\n"
-        "  pool contribute                              put the local accounts into the pool (create only; a device token is enough)"),
+        "  pool contribute                              put the local accounts into the pool (create only; a device token is enough)\n"
+        "  pool leave                                   tell the pool this device is being uninstalled (it revokes the device and ends its leases)"),
     "pool.admin_bad_alias": "Bad alias: at most 64 characters, and not an email address",
     "pool.admin_bad_label": "Bad label: at most 20 labels, each up to 32 characters of letters, digits, _ or -",
     "pool.admin_bad_limit": "--limit must be an integer from 1 to 500",
@@ -45,5 +46,7 @@ EN = {
     "pool.contribute_failed_item": "  failed: {name} ({code})",
     "pool.contribute_stale": "This account in the pool is no longer valid. Log in again on the page. Your local account was not touched.",
     "pool.contribute_unknown": "{count} accounts have no readable identity and cannot be put into the pool",
+    "pool.leave_not_joined": "This machine has not joined the pool, nothing to tell it",
+    "pool.leave_done": "The pool got it: this device is revoked and its leases are ended",
     "pool.contribute_mismatch": "the pool reply does not match the number of accounts sent",
 }

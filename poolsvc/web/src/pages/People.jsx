@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Table, Tag, Button, Input, Space, Card, Modal, Alert, Typography, Empty, Dropdown, Segmented, Tooltip, App as AntApp } from 'antd';
-import { SearchOutlined, MoreOutlined, SettingOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined } from '@ant-design/icons';
+import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending, SHOW_PENDING } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer } from '../components/DeviceSettings.jsx';
 import { fmt, regionName, ago } from '../lib/format.js';
-import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText } from '../lib/devices.js';
+import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText } from '../lib/devices.js';
 
 export default function People() {
   const { t, lang, mobile, isAdmin } = useApp();
@@ -20,6 +20,8 @@ export default function People() {
   const [revokeDev, setRevokeDev] = useState(null);
   const [deleteDev, setDeleteDev] = useState(null);
   const [revokeP, setRevokeP] = useState(null);
+  const [renameDev, setRenameDev] = useState(null);
+  const [newName, setNewName] = useState('');
   const [typed, setTyped] = useState('');
 
   // 一行一台设备；没有设备的人单独列在下面
@@ -44,6 +46,7 @@ export default function People() {
         {installPausedText(d, lang) && <Tooltip title={installPausedText(d, lang)}><Tag color="error" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-paused-' + d.device_id}>{installPausedText(d, lang)}</Tag></Tooltip>}
         {d.replaced_revoked && <Tooltip title={replacedTip(d, lang)}><Tag color="processing" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-replaced-' + d.device_id}>{t('替换了已吊销的旧设备', 'Replaced a revoked device')}</Tag></Tooltip>}</span>) },
     ...(view === 'revoked' ? [{ title: t('吊销时间和吊销人', 'Revoked at / by'), key: 'rv', sorter: (a, b) => Date.parse(a.revoked_at || 0) - Date.parse(b.revoked_at || 0), render: (_, d) => <span data-testid={'people-revoked-' + d.device_id}>{revokedText(d, lang)}</span> }] : []),
+    { title: t('接入时间', 'Joined at'), dataIndex: 'joined_at', key: 'joined', sorter: (a, b) => Date.parse(a.joined_at || 0) - Date.parse(b.joined_at || 0), render: (v) => <span data-testid="people-joined">{joinedText(v)}</span> },
     { title: t('现在借的号（区域）', 'Borrowing (region)'), key: 'l', render: (_, d) => {
       if (d.revoked) return null;
       if (!d.lease) return <Typography.Text type="secondary">{t('没借号', 'No lease')}</Typography.Text>;
@@ -54,12 +57,14 @@ export default function People() {
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, render: (_, d) => (!d.revoked ? (
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
+        { key: 'ren', icon: <EditOutlined />, label: t('改名', 'Rename') },
         SHOW_PENDING && { key: 'rec', icon: <RollbackOutlined />, disabled: true, label: t('强制收回借的号（待后端）', 'Force reclaim lease (needs backend)') },
         { type: 'divider' },
         { key: 'rev', icon: <StopOutlined />, danger: true, label: t('吊销设备', 'Revoke device') },
         d.person.person_id !== 'server-pool' && d.person.status === 'active' && { key: 'revp', danger: true, icon: <StopOutlined />, label: t('吊销此人', 'Revoke person') },
       ].filter(Boolean), onClick: ({ key }) => {
         if (key === 'set') setDrawer(d);
+        if (key === 'ren') { setRenameDev(d); setNewName(d.name); }
         if (key === 'rev') setRevokeDev(d);
         if (key === 'revp') setRevokeP(d.person);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'people-menu-' + d.device_id} /></Dropdown>) : (canDelete(d, isAdmin) && (
@@ -84,6 +89,17 @@ export default function People() {
           message={t(`${noDevice.map((p) => p.name).join('、')} 还没有设备。让 TA 打开「接入」页，复制那条命令运行。`, `${noDevice.map((p) => p.name).join(', ')} have no device yet. Ask them to open the Connect page and run its command.`)} />}
       </Card>
       <DeviceDrawer dev={drawer} onClose={() => setDrawer(null)} onSaved={list.reload} />
+      <Modal open={!!renameDev} title={t('改设备名 ', 'Rename device ') + (renameDev ? renameDev.name : '')} onCancel={() => setRenameDev(null)} okText={t('保存', 'Save')} cancelText={t('取消', 'Cancel')}
+        okButtonProps={{ disabled: !newName.trim() || newName.trim().length > 64, 'data-testid': 'people-rename-confirm' }}
+        onOk={async () => {
+          try {
+            await api('/api/v1/admin/devices/' + encodeURIComponent(renameDev.device_id) + '/rename', { method: 'POST', body: { name: newName.trim() } });
+            message.success(t('已改名', 'Renamed')); setRenameDev(null); list.reload();
+          } catch (e) { message.error(e.message); }
+        }}>
+        <Alert type="info" showIcon style={{ marginBottom: 12 }} message={t('手动改名后，设备名不再跟着主机名变。', 'After a manual rename the device name no longer follows the hostname.')} />
+        <Input value={newName} maxLength={64} onChange={(e) => setNewName(e.target.value)} data-testid="people-rename-input" />
+      </Modal>
       <Modal open={!!revokeDev} title={t('吊销设备 ', 'Revoke device ') + (revokeDev ? revokeDev.name : '')} onCancel={() => { setRevokeDev(null); setTyped(''); }} okText={t('确认吊销', 'Revoke')} cancelText={t('取消', 'Cancel')}
         okButtonProps={{ danger: true, disabled: !revokeDev || typed !== revokeDev.name, 'data-testid': 'people-revoke-confirm' }}
         onOk={() => revoke('/api/v1/admin/devices/' + encodeURIComponent(revokeDev.device_id) + '/revoke', t(`已吊销 ${revokeDev.name}`, `Revoked ${revokeDev.name}`), () => setRevokeDev(null))}>

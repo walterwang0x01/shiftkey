@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, device_settings, relogin_guard, scheduler, short_token
+from . import audit, auth, config, db, device_settings, relogin_guard, routes_device_self, scheduler, short_token
 from .auth import ApiError
 from .http_app import log, rfc3339
 
@@ -273,6 +273,7 @@ def acquire(req):
     failed = ""
     with db.tx(conn):
         _require_active(conn, who)
+        routes_device_self.sync_hostname(req)
         _refuse_if_blocked(conn, who, req.now)
         _hand_usage(req, who, report)
         try:
@@ -311,6 +312,7 @@ def renew(req):
     verdict = _verify_before_marking(req, lease_id, who) if login_dead else None     # 联网，在事务外
     with db.tx(conn):
         _require_active(conn, who)
+        routes_device_self.sync_hostname(req)
         row = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         account_id = row["account_id"]
         _apply_quota(req, who, row, quota, cfg)
@@ -369,6 +371,7 @@ def switch(req):
     blocked_now = False
     with db.tx(conn):
         _require_active(conn, who)
+        routes_device_self.sync_hostname(req)
         old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         _refuse_if_blocked(conn, who, req.now)
         if install_error is not None and install_error.get("kind") == "install_failed":

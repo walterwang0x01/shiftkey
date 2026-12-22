@@ -56,14 +56,14 @@ def people(req):
         fails = db.install_fail_fields(conn, [r[0] for r in conn.execute(
             "SELECT id FROM devices WHERE person_id=? AND deleted_at IS NULL", (pid,))], now)
         devices = [{"device_id": did, "name": dname, "os": dos, "revoked": bool(revoked),
-                    "last_report_at": _ts(last), "revoked_at": _ts(rat), "revoked_by": rby_name or rby,
+                    "last_report_at": _ts(last), "joined_at": _ts(joined), "revoked_at": _ts(rat), "revoked_by": rby_name or rby,
                     "replaced_revoked": old_at is not None or old_n > 0,
                     "replaced_revoked_at": _ts(old_at),
                     **device_settings.device_view(conn, did, now), **fails.get(did, {})}
-                   for did, dname, dos, revoked, last, rat, rby, rby_name, old_n, old_at in conn.execute(
+                   for did, dname, dos, revoked, last, joined, rat, rby, rby_name, old_n, old_at in conn.execute(
                        "SELECT d.id, d.name, d.os, d.revoked, "
                        "(SELECT MAX(u.period_end) FROM usage u WHERE u.device_id = d.id), "
-                       "d.revoked_at, d.revoked_by, (SELECT name FROM people WHERE id = d.revoked_by), "
+                       "d.created_at, d.revoked_at, d.revoked_by, (SELECT name FROM people WHERE id = d.revoked_by), "
                        # 同一个人、同名的、更早接入且已吊销（没删）的设备：新设备是它的替换
                        "(SELECT COUNT(*) FROM devices o WHERE d.revoked=0 AND o.person_id=d.person_id AND o.name=d.name "
                        "AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at), "

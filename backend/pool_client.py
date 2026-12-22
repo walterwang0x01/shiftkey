@@ -13,6 +13,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import ssl
 import urllib.parse
 
@@ -129,6 +130,14 @@ def delete_token(root=None):
 
 # —— 请求 ——
 
+def hostname():
+    """本机主机名（最多 64 个字）；读不到返回空串。"""
+    try:
+        return (socket.gethostname() or "")[:64]
+    except OSError:
+        return ""
+
+
 def base_url(root=None):
     """读 pool_url。空或不是 https 开头就拒绝。"""
     url = settings.pool_load(root).get("pool_url", "")
@@ -171,6 +180,9 @@ def request(method, path, body=None, query=None, auth=True, root=None, context=N
         if token is None:
             raise PoolClientError("pool.client_no_token")
         headers["Authorization"] = "Bearer " + token
+        host = hostname()
+        if host:
+            headers["X-Device-Hostname"] = urllib.parse.quote(host, safe="")     # 号池据此更新设备显示名；百分号编码，中文主机名也安全
     payload = None
     if body is not None:
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -289,6 +301,11 @@ def lease_release(lease_id, usage_report=None, **kw):
     """4.5 POST /api/v1/leases/{lease_id}/release。"""
     body = {"usage_report": usage_report} if usage_report is not None else None
     return request("POST", f"/api/v1/leases/{_seg(lease_id)}/release", body, **kw)
+
+
+def device_leave(**kw):
+    """POST /api/v1/device/leave：卸载前告诉号池「我走了」，号池吊销这台设备并收回租约。"""
+    return request("POST", "/api/v1/device/leave", **kw)
 
 
 def usage_report(report, **kw):

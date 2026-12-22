@@ -8,7 +8,8 @@ ZH = {
         "  pool devices [--person 人员号] [--all]       看设备\n"
         "  pool log [--actor 人员号] [--action 动作] [--target 对象] [--from 时间] [--to 时间] [--limit N]\n"
         "  pool revoke <设备号>                         吊销设备\n"
-        "  pool contribute                              把本机的号放进号池（只新建，设备令牌就行）"),
+        "  pool contribute                              把本机的号放进号池（只新建，设备令牌就行）\n"
+        "  pool leave                                   告诉号池这台设备要卸载了（号池吊销它并收回租约）"),
     "pool.admin_bad_alias": "别名不合格：不超过 64 个字符，不能是邮箱",
     "pool.admin_bad_label": "标签不合格：最多 20 个，每个不超过 32 个字符，只能是字母、数字、下划线、连字符",
     "pool.admin_bad_limit": "--limit 要是 1 到 500 的整数",
@@ -45,5 +46,7 @@ ZH = {
     "pool.contribute_failed_item": "  失败：{name}（{code}）",
     "pool.contribute_stale": "池里这个号已失效，请在页面重新登录。本机的号没有动。",
     "pool.contribute_unknown": "有 {count} 个号认不出身份，没法放进号池",
+    "pool.leave_not_joined": "这台机器没有加入号池，不用告诉号池",
+    "pool.leave_done": "号池已收到：这台设备已吊销，租约已收回",
     "pool.contribute_mismatch": "号池的回复和发出的号数对不上",
 }

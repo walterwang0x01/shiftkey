@@ -105,6 +105,32 @@ class IsolatedHomeTests(PrecheckCase):
         self.assertTrue(any("disable --now shiftkey-pool-watch-iso-" in c for c in self.calls()))
         self.assertEqual(len(os.listdir(os.path.join(self.home, ".shiftkey", "accounts"))), 2)
 
+    def test_uninstall_tells_the_pool_before_removing_the_service_and_files(self):
+        self.assertEqual(self.run_iso().returncode, 0)
+        r = self.run_script("--home", self.iso, "--uninstall")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.calls()
+        leave = [i for i, c in enumerate(calls) if c == "sk pool leave"]
+        stop = [i for i, c in enumerate(calls) if "disable --now shiftkey-pool-watch-iso-" in c]
+        self.assertEqual(len(leave), 1, calls)
+        self.assertTrue(stop and leave[0] < stop[0], calls)
+        self.assertNotIn("号池没收到", r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(self.iso))
+
+    def test_uninstall_still_succeeds_and_prints_a_hint_when_the_pool_did_not_get_it(self):
+        self.assertEqual(self.run_iso().returncode, 0)
+        r = self.run_script("--home", self.iso, "--uninstall", FAIL_LEAVE="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("号池没收到，请到人员和设备页手动吊销", r.stdout)
+        self.assertFalse(os.path.exists(self.iso))
+        self.assertEqual(os.listdir(self.unit_dir), [])
+
+    def test_uninstall_refusal_does_not_tell_the_pool(self):
+        os.makedirs(self.iso)
+        open(os.path.join(self.iso, "mine.txt"), "w").close()
+        self.run_script("--home", self.iso, "--uninstall")
+        self.assertNotIn("sk pool leave", self.calls())
+
     def test_uninstall_refuses_a_directory_without_the_marker(self):
         os.makedirs(self.iso)
         open(os.path.join(self.iso, "mine.txt"), "w").close()
