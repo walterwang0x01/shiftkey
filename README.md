@@ -144,7 +144,7 @@ These were not all measured on a real Windows install of Kiro Crew yet:
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.1
 kirocrew app enable shiftkey
 ```
 
@@ -160,7 +160,7 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.1
 kirocrew app enable shiftkey
 ```
 
@@ -509,7 +509,7 @@ Chrome，要点「好」。Windows 上没有自动化授权弹窗：ShiftKey 用
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.1
 kirocrew app enable shiftkey
 ```
 
@@ -523,7 +523,7 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.0
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.10.1
 kirocrew app enable shiftkey
 ```
 
