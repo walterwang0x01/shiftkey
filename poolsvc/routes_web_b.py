@@ -20,6 +20,7 @@ _MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 def register(app):
     app.route("GET", "/api/v1/web/people", people, auth.VIEWER)
     app.route("GET", "/api/v1/web/audit", audit_list, auth.VIEWER)
+    app.route("GET", "/api/v1/web/audit/options", audit_options, auth.VIEWER)
     app.route("GET", "/api/v1/web/reports", reports, auth.VIEWER)
     app.route("GET", "/api/v1/web/reports/trend", reports_trend, auth.VIEWER)
 
@@ -118,14 +119,61 @@ def _obj(raw):
         return None
 
 
+AUDIT_Q_MAX = 100       # 搜索词最长字数
+AUDIT_TARGET_MAX = 200
+# 对象名：账号（别名）、设备、人员、租约（借的那个号）；都只用主键连接，没有就留空
+_AUDIT_FROM = ("FROM audit a LEFT JOIN people p ON p.id = a.actor "
+               "LEFT JOIN accounts ac ON ac.id = a.target "
+               "LEFT JOIN devices dv ON dv.id = a.target "
+               "LEFT JOIN people tp ON tp.id = a.target "
+               "LEFT JOIN leases ls ON a.action = 'lease_revoke' AND CAST(ls.id AS TEXT) = a.target "
+               "LEFT JOIN accounts la ON la.id = ls.account_id")
+_AUDIT_NAME = "COALESCE(ac.alias, dv.name, tp.name, la.alias)"
+
+
+def _like(raw: str) -> str:
+    return "%" + raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _audit_text(req, name: str, limit: int) -> str:
+    raw = req.query.get(name, "")
+    if len(raw) > limit or any(ord(c) < 32 for c in raw):
+        raise ApiError(400, "invalid_request", "%s 太长或含控制字符（最多 %d 个字）" % (name, limit))
+    return raw.strip()
+
+
+def audit_options(req):
+    """「谁」和「动作」下拉的选项：只列审计里真有的，名字取自人员表。"""
+    conn = req.conn
+    actors = [{"actor": a, "name": n} for a, n in conn.execute(
+        "SELECT x.actor, p.name FROM (SELECT DISTINCT actor FROM audit) x "
+        "LEFT JOIN people p ON p.id = x.actor ORDER BY x.actor")]
+    actions = [r[0] for r in conn.execute("SELECT DISTINCT action FROM audit ORDER BY action")]
+    return json_response({"actors": actors, "actions": actions})
+
+
 def audit_list(req):
     conn = req.conn
     limit = _paging(req)
     where, args = [], []
-    for param, col in (("actor", "a.actor"), ("action", "a.action"), ("target", "a.target")):
-        if req.query.get(param):
-            where.append(col + " = ?")
-            args.append(req.query[param])
+    # 「谁」「动作」只认审计里出现过的值（白名单），其余 400；对象精确匹配
+    for param, col in (("actor", "actor"), ("action", "action")):
+        v = _audit_text(req, param, AUDIT_TARGET_MAX)
+        if v:
+            if conn.execute("SELECT 1 FROM audit WHERE %s = ? LIMIT 1" % col, (v,)).fetchone() is None:
+                raise ApiError(400, "invalid_request", "%s 不在可选范围内" % param)
+            where.append("a.%s = ?" % col)
+            args.append(v)
+    target = _audit_text(req, "target", AUDIT_TARGET_MAX)
+    if target:
+        where.append("a.target = ?")
+        args.append(target)
+    q = _audit_text(req, "q", AUDIT_Q_MAX)
+    if q:
+        lk = _like(q)
+        where.append("(" + " OR ".join(c + " LIKE ? ESCAPE '\\'" for c in (
+            "a.target", "a.action", "p.name", "ac.alias", "dv.name", "tp.name", "la.alias")) + ")")
+        args += [lk] * 7
     since, until = _parse_time(req, "from"), _parse_time(req, "to")
     if since is not None:
         where.append("a.ts >= ?")
@@ -133,27 +181,27 @@ def audit_list(req):
     if until is not None:
         where.append("a.ts <= ?")
         args.append(until)
+    filt = (" WHERE " + " AND ".join(where)) if where else ""
+    total = conn.execute("SELECT COUNT(*) " + _AUDIT_FROM + filt, args).fetchone()[0]
     cur = _parse_cursor(req.query.get("cursor", ""))
     if cur is not None:
-        where.append("(a.ts < ? OR (a.ts = ? AND a.id < ?))")
+        filt += (" AND " if where else " WHERE ") + "(a.ts < ? OR (a.ts = ? AND a.id < ?))"
         args += [cur[0], cur[0], cur[1]]
-    sql = ("SELECT a.id, a.ts, a.actor, p.name, a.action, a.target, a.before, a.after FROM audit a "
-           "LEFT JOIN people p ON p.id = a.actor")
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY a.ts DESC, a.id DESC LIMIT ?"
+    sql = ("SELECT a.id, a.ts, a.actor, p.name, a.action, a.target, a.before, a.after, " + _AUDIT_NAME + " "
+           + _AUDIT_FROM + filt + " ORDER BY a.ts DESC, a.id DESC LIMIT ?")
     rows = conn.execute(sql, args + [limit + 1]).fetchall()
     more = len(rows) > limit
     items = []
-    for rid, ts, actor, actor_name, action, target, before, after in rows[:limit]:
+    for rid, ts, actor, actor_name, action, target, before, after, tname in rows[:limit]:
         items.append({"audit_id": rid, "ts": rfc3339(ts), "actor": audit._clean(actor),
                       "actor_name": actor_name, "action": action, "target": audit._clean(target),
+                      "target_name": audit._clean(tname) if tname else None,
                       "before": _obj(before), "after": _obj(after)})
     nxt = None
     if more:
         last = rows[limit - 1]
         nxt = "%r|%d" % (last[1], last[0])
-    return json_response({"items": items, "next_cursor": nxt})
+    return json_response({"items": items, "next_cursor": nxt, "total": total})
 
 
 # ---------- 报告 ----------

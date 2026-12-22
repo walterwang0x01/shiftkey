@@ -67,7 +67,8 @@ class AuditActionTextTest(unittest.TestCase):
         self.assertIn("actionText(v, lang)", s)
         self.assertIn("actionTip(v, lang)", s)
         self.assertIn("dataIndex: 'action'", s)
-        self.assertIn("p.set('action', action.trim())", s)      # 筛选仍按原名
+        self.assertIn("p.set('action', action)", s)      # 下拉的值是原名，筛选按原名
+        self.assertIn("{ value: a, label: actionText(a, lang) }", s)   # 下拉里显示中文名
 
 
 if __name__ == "__main__":
