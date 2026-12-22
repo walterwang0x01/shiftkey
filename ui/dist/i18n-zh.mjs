@@ -409,6 +409,13 @@ export const ZH = {
   "amount_line.bad": "固定用量线要是 1 到 1000000 的整数；留空表示关闭",
   "amount_line.note": "填了以后，自动切换和手动门禁改看「已用量」是否到这个数，不再看百分比。留空 = 关闭，照旧按百分比。",
   "manual_gate.saved": "已保存",
+  // 切换线按实际生效的那条写
+  "line.amount_on": "自动切换开着，用到 {amount} 会切到这里",
+  "line.amount_off": "自动切换关着，用到 {amount} 也不会自己切",
+  "line.gap": "还差 {gap}",
+  "line.gap_pct": "还差 {gap}%",
+  "line.reached": "已到线",
+  "line.near_total": "这条线接近或等于总额，每 10 分钟才查一次，可能来不及切就用完",
   // 隐藏账号
   "hidden.hide": "隐藏这个账号",
   "hidden.unhide": "取消隐藏",

@@ -407,6 +407,13 @@ export const EN = {
   "amount_line.saved": "Fixed amount line saved",
   "amount_line.bad": "The fixed amount line must be an integer from 1 to 1000000; leave it empty to turn it off",
   "amount_line.note": "When set, auto switch and the manual gate look at the used amount instead of the percentage. Empty = off, the percentage line applies as before.",
+  // The switch line is worded by the line that actually applies
+  "line.amount_on": "Automatic switching is on; at {amount} used it switches here",
+  "line.amount_off": "Automatic switching is off; at {amount} used it does not switch by itself",
+  "line.gap": "{gap} to go",
+  "line.gap_pct": "{gap}% to go",
+  "line.reached": "At the line",
+  "line.near_total": "This line is at or near the total, and usage is only checked every 10 minutes, so the quota may run out before it switches",
   "manual_gate.saved": "Saved",
   "hidden.hide": "Hide this account",
   "hidden.unhide": "Unhide",

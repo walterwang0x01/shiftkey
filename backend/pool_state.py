@@ -683,6 +683,8 @@ class PoolState:
                 "pool_refreshed": data["pool_refreshed"],
                 # switch_at 是「当前格」的线：自动切换要等它到多少才切走
                 "next": dict(nxt, switch_at=lines.get(cur, threshold)) if nxt else None,
+                # 只给页面显示用：当前格实际生效的是固定用量线时的数（和 reached() 同一个先后顺序）
+                "switch_amount": cfg.get("threshold_amount") if cur not in lines else None,
                 "slots": slots, "log": list(reversed(data["log"][-10:]))}
 
 

@@ -19,7 +19,7 @@ DIST = os.path.join(os.path.dirname(HERE), "ui", "dist")
 STATIC_TEST_IDS = {
     "account-details", "account-expand", "account-filters", "account-menu",
     "account-name", "account-note", "account-row", "account-search", "accounts-table",
-    "alerts-card", "alerts-log", "alerts-toggle", "amount-line-error", "amount-line-input", "amount-line-save",
+    "alerts-card", "alerts-log", "alerts-toggle", "amount-line-error", "amount-line-input", "amount-line-near-total", "amount-line-save",
     "app-version", "auto-card",
     "auto-check",
     "auto-reminder", "auto-result", "auto-slot", "auto-slot-error", "auto-switch-toggle",
@@ -35,7 +35,7 @@ STATIC_TEST_IDS = {
     "current-empty", "current-empty-login", "current-empty-save", "empty-login", "empty-save", "empty-import",
     "login-company-link-clear", "login-company-link-input", "login-expired", "login-new",
     "manual-switch-gate", "more-tools", "more-toggle",
-    "next-bar", "next-card", "next-empty", "next-meta", "next-remaining", "next-switch",
+    "line-near-total", "next-bar", "next-card", "next-empty", "next-gap", "next-line", "next-meta", "next-remaining", "next-switch",
     "note-cancel", "note-clear", "note-input", "note-mi", "note-save", "order-drag-hint",
     "order-full-hint", "order-list", "order-next", "order-now", "order-reset",
     "order-ring-hint", "overage-reminder", "pick-mode", "pick-most", "pick-order",

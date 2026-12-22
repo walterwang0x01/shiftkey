@@ -10,6 +10,29 @@ function shortDate(value) {
   return match ? match[1] + "-" + match[2] : String(value || "");
 }
 
+// 固定用量线 >= 月额度的 95% 就算接近总额（只用来提示，不参与切换）。
+function nearTotal(amount, limit) {
+  const a = Number(amount), l = Number(limit);
+  return Number.isFinite(a) && a > 0 && Number.isFinite(l) && l > 0 && a >= l * 0.95;
+}
+
+// 当前号还差多少到线；读不到数就返回 null，不编数字。
+function gapText(amount, line, reading) {
+  const rounded = (v) => Math.round(v * 100) / 100;
+  let gap = null;
+  if (amount) {
+    const used = reading && reading.used;
+    if (typeof used === "number" && Number.isFinite(used)) gap = Number(amount) - used;
+  } else if (reading && reading.percentage !== undefined && reading.percentage !== null) {
+    const pct = Number(reading.percentage);
+    if (Number.isFinite(pct)) gap = Number(line) - pct;
+  }
+  if (gap === null) return null;
+  if (gap <= 0) return t("line.reached");
+  return amount ? t("line.gap", { gap: fmtN(rounded(gap)) })
+    : t("line.gap_pct", { gap: String(rounded(gap)) });
+}
+
 function readingSummary(reading, over) {
   if (!reading) return "";
   const parts = [];
@@ -61,7 +84,8 @@ function ReminderLines(props) {
     else if (kind === "running") text = t("xc09", { count });
     else text = running.reason || t("xc10");
     items.push(reminder("busy", "warn", "clock", { "data-testid": "running-reminder" },
-      text + (running.checking ? "" : t("cards.ask_suffix"))));
+      // 自动切换开着时，忙就是等，不会问；「先问你」只属于手动切换（点按钮时弹确认框）。
+      text + (running.checking || (auto && auto.enabled) ? "" : t("cards.ask_suffix"))));
   }
   if (drift) {
     items.push(reminder("drift", "bad", "x", { "data-testid": "drift-reminder" }, t("c079")));
@@ -141,12 +165,14 @@ function CurrentCard(props) {
 }
 
 function NextCard(props) {
-  const { next, enabled, threshold, busy, onSwitch } = props;
+  const { next, enabled, threshold, busy, onSwitch, amount, current } = props;
   const r = next && next.reading;
   const level = (next && next.level) || "";
   const percentage = Number((r && r.percentage) || 0);
   // 当前格勾了「用到 100%」时，后端把它的线放在 next.switch_at 里
   const line = String((next && next.switch_at) || threshold || 95);
+  const cur = current && current.reading;
+  const gap = gapText(amount, line, cur);
   return h("section", { className: "kf-card kf-next" + (level ? " level-" + level : ""),
       "data-testid": "next-card" },
     h("div", { className: "kf-card-label" }, t("c088")),
@@ -162,9 +188,12 @@ function NextCard(props) {
           readingSummary(r) ? h("div", { className: "kf-fine", "data-testid": "next-meta" },
             readingSummary(r)) : null)
       : h("div", { className: "kf-next-empty", "data-testid": "next-empty" }, t("c091")),
-    h("div", { className: "kf-fine" }, enabled
-      ? t("xc14", { line })
-      : t("xc15", { line })));
+    h("div", { className: "kf-fine", "data-testid": "next-line" }, amount
+      ? t(enabled ? "line.amount_on" : "line.amount_off", { amount: fmtN(amount) })
+      : (enabled ? t("xc14", { line }) : t("xc15", { line }))),
+    gap ? h("div", { className: "kf-fine", "data-testid": "next-gap" }, gap) : null,
+    amount && nearTotal(amount, cur && cur.limit)
+      ? h("div", { className: "kf-warn", "data-testid": "line-near-total" }, t("line.near_total")) : null);
 }
 function CrewLine(props) {
   const crew = props.crew;
@@ -232,4 +261,4 @@ function PoolLine(props) {
     h(Btn, { disabled: !poolView || poolBusy, onClick: onRefresh, i: "refresh", quiet: true, "data-testid": "pool-refresh" },
       poolBusy ? t("c101") : t("c102")));
 }
-export { ReminderLines, Meter, CurrentCard, NextCard, CrewLine, PoolLine, poolCounts };
+export { nearTotal, ReminderLines, Meter, CurrentCard, NextCard, CrewLine, PoolLine, poolCounts };

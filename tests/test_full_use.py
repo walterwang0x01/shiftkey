@@ -628,6 +628,19 @@ class ViewTests(Case):
         others = [s for s in view["slots"] if not s["current"]]
         self.assertEqual({s["line"] for s in others}, {95})
 
+    def test_view_says_which_amount_line_is_in_force(self):
+        """显示用：设了固定用量线才有 switch_amount；当前格勾了 100% 时那条优先，不报。"""
+        data = pool_state.load(self.root)
+        data["readings"][A_US] = reading(50.0)
+        pool_state.save(data, self.root)
+        self.assertIsNone(self.state.view()["switch_amount"])
+
+        settings.save({"threshold_amount": 10000}, self.root)
+        self.assertEqual(self.state.view()["switch_amount"], 10000)
+
+        settings.save({"full_use": [A_US]}, self.root)
+        self.assertIsNone(self.state.view()["switch_amount"])
+
 
 class UpgradeTests(Case):
     def test_after_an_upgrade_the_slot_is_low_again(self):
