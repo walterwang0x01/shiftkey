@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Row, Col, Button, Table, Tag, Space, Alert, Input, Typography, Empty, Modal, App as AntApp } from 'antd';
+import { Card, Row, Col, Button, Table, Tag, Space, Alert, Input, Typography, Empty, Modal, Tooltip, App as AntApp } from 'antd';
 import { SearchOutlined, SaveOutlined } from '@ant-design/icons';
 import { api } from '../api.js';
 import { useLoad } from '../useLoad.js';
@@ -7,6 +7,9 @@ import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { SettingsFields, SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
 import { ago } from '../lib/format.js';
+import { mismatchKeys, mismatchNames, confirmedAt } from '../lib/deviceSettings.js';
+
+const YELLOW = { background: '#fffbe6' };
 
 const pick = (s) => ({ auto_switch: !!s.auto_switch, threshold: s.threshold, amount: s.amount == null ? null : s.amount, manual_gate: !!s.manual_gate });
 
@@ -37,13 +40,25 @@ export default function DeviceSettings() {
   const state = (x) => {
     if (!x.settings) return <Typography.Text type="secondary">{t('未下发', 'Not sent')}</Typography.Text>;
     const base = x.mode === 'default' ? t('跟随默认', 'Default') : t('单独设置', 'Custom');
-    return x.pending ? <Tag color="warning" bordered={false}>{base} · {t('待设备拿到', 'waiting for device')}</Tag> : <Tag color="success" bordered={false}>{base} · {t('设备已拿到', 'applied')} {ago(x.applied_at, lang, '')}</Tag>;
+    const tag = x.pending ? <Tag color="warning" bordered={false}>{base} · {t('待设备拿到', 'waiting for device')}</Tag> : <Tag color="success" bordered={false}>{base} · {t('设备已拿到', 'applied')} {ago(x.applied_at, lang, '')}</Tag>;
+    const at = confirmedAt(x);
+    const diff = mismatchKeys(x.settings, x.reported);
+    return (
+      <Space direction="vertical" size={2}>
+        {tag}
+        <Typography.Text type="secondary" style={{ fontSize: 12 }} data-testid={'devset-confirmed-' + x.device_id}>
+          {at ? t('设备上次确认：', 'Device last confirmed: ') + ago(at, lang, '') : t('设备还没确认过', 'Device has not confirmed yet')}
+        </Typography.Text>
+        {diff.length > 0 && <Tooltip title={t('下发的和设备自己报的不一样：', 'Sent and reported differ: ') + mismatchNames(diff, lang)}><Tag color="gold" bordered={false} data-testid={'devset-diff-' + x.device_id}>{t('和设备上报不一致', 'Differs from device')}</Tag></Tooltip>}
+      </Space>);
   };
+  const differs = (x) => mismatchKeys(x.settings, x.reported).length > 0;
   const cols = [
-    { title: t('设备', 'Device'), dataIndex: 'name', sorter: (a, b) => a.name.localeCompare(b.name), render: (v, x) => <span><b>{v}</b> <Typography.Text type="secondary" style={{ fontSize: 12 }}>({x.os})</Typography.Text></span> },
-    { title: t('负责人', 'Owner'), dataIndex: 'person_name', responsive: ['md'] },
-    { title: t('下发的设置', 'Sent settings'), key: 's', render: (_, x) => <SettingsTags s={x.settings} own={x.mode === 'own'} accounts={accounts} /> },
-    { title: t('设备自己报的', 'Reported by device'), key: 'r', responsive: ['xl'], render: (_, x) => (x.reported ? <SettingsTags s={x.reported} own accounts={accounts} /> : <Typography.Text type="secondary">{t('还没报过', 'Not yet')}</Typography.Text>) },
+    { title: t('设备', 'Device'), dataIndex: 'name', width: 200, ellipsis: { showTitle: false }, sorter: (a, b) => a.name.localeCompare(b.name),
+      render: (v, x) => <Tooltip title={v + ' (' + x.os + ')'}><span data-testid={'devset-name-' + x.device_id}><b>{v}</b> <Typography.Text type="secondary" style={{ fontSize: 12 }}>({x.os})</Typography.Text></span></Tooltip> },
+    { title: t('负责人', 'Owner'), dataIndex: 'person_name', responsive: ['md'], width: 96, onCell: () => ({ style: { whiteSpace: 'nowrap', minWidth: 96 } }) },
+    { title: t('下发的设置', 'Sent settings'), key: 's', onCell: (x) => ({ style: differs(x) ? YELLOW : {} }), render: (_, x) => <SettingsTags s={x.settings} own={x.mode === 'own'} accounts={accounts} showFixed /> },
+    { title: t('设备自己报的', 'Reported by device'), key: 'r', responsive: ['xl'], onCell: (x) => ({ style: differs(x) ? YELLOW : {} }), render: (_, x) => (x.reported ? <SettingsTags s={x.reported} own accounts={accounts} showFixed /> : <Typography.Text type="secondary">{t('还没报过', 'Not yet')}</Typography.Text>) },
     { title: t('下发状态', 'Delivery'), key: 'st', render: (_, x) => state(x) },
     ...(isAdmin ? [{ title: '', key: 'op', render: (_, x) => (
       <Space><Button size="small" data-testid={'devset-edit-' + x.device_id} onClick={() => setDrawer({ device_id: x.device_id, name: x.name, os: x.os, settings: x.settings ? { mode: x.mode, ...x.settings, reported: x.reported } : null })}>{t('修改', 'Edit')}</Button>

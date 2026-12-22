@@ -13,7 +13,7 @@ export const usePoolAccounts = () => {
 };
 
 // 设置摘要：和单机版 sk settings 的四项一一对应。own=false 标「跟随默认」
-export function SettingsTags({ s, own = true, accounts }) {
+export function SettingsTags({ s, own = true, accounts, showFixed = false }) {
   const { t, lang } = useApp();
   const warn = s && s.amount ? fixedLineWarning(s.amount, accounts, lang) : null;
   if (!s) return <Typography.Text type="secondary">{t('设备用自己的', 'Device uses its own')}</Typography.Text>;
@@ -23,7 +23,8 @@ export function SettingsTags({ s, own = true, accounts }) {
       <Tag bordered={false}>{t('阈值', 'Threshold')} {s.threshold}%</Tag>
       {s.amount ? (warn
         ? <Tooltip title={warn.text}><Tag color="orange" bordered={false} data-testid="fixed-line-warn-tag">{t('固定线', 'Fixed')} {fmt(s.amount)}</Tag></Tooltip>
-        : <Tag bordered={false}>{t('固定线', 'Fixed')} {fmt(s.amount)}</Tag>) : null}
+        : <Tag bordered={false}>{t('固定线', 'Fixed')} {fmt(s.amount)}</Tag>)
+        : (showFixed ? <Tag bordered={false} data-testid="fixed-line-none">{t('固定线 无', 'Fixed: none')}</Tag> : null)}
       {s.manual_gate ? <Tag color="warning" bordered={false}>{t('手动切换要确认', 'Manual gate')}</Tag> : null}
       {!own && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('（跟随默认）', '(default)')}</Typography.Text>}
     </Space>
