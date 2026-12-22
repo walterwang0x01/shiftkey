@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS leases (
   created_at REAL NOT NULL,
   revoked_at REAL,                        -- 非空表示已撤销
   region TEXT NOT NULL DEFAULT '',        -- 设备借号时所在区域；空 = 区域未读到
-  device_id TEXT                          -- 一台设备一条租约；空 = v1 老租约（没挂设备）
+  device_id TEXT,                         -- 一台设备一条租约；空 = v1 老租约（没挂设备）
+  end_reason TEXT                         -- 怎么结束的：released/switched/revoked/install_failed/expired；老数据和没结束的为空
 );
 -- 新列上的索引在 _migrate 补列之后建（老库这时还没有这些列）
 CREATE INDEX IF NOT EXISTS idx_leases_account ON leases(account_id, revoked_at, expires_at);
@@ -249,6 +250,7 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "leases", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "usage", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "leases", "device_id", "TEXT")
+    _add_col(conn, "leases", "end_reason", "TEXT")
     for col, ddl in (("revoked_at", "REAL"), ("revoked_by", "TEXT"), ("deleted_at", "REAL"), ("deleted_by", "TEXT")):
         _add_col(conn, "devices", col, ddl)
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
@@ -525,20 +527,21 @@ def get_active_lease(conn, account_id: str, person_id: str, *, now: float) -> in
     return row[0] if row else None
 
 
-def revoke_lease(conn, lease_id: int, *, now: float) -> bool:
-    cur = conn.execute("UPDATE leases SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now, lease_id))
+def revoke_lease(conn, lease_id: int, *, now: float, reason: str | None = None) -> bool:
+    cur = conn.execute("UPDATE leases SET revoked_at=?, end_reason=? WHERE id=? AND revoked_at IS NULL",
+                       (now, reason, lease_id))
     return cur.rowcount == 1
 
 
 def revoke_leases_of_account(conn, account_id: str, *, now: float) -> int:
     """收回某号的全部有效租约，返回条数。"""
-    return conn.execute("UPDATE leases SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL",
+    return conn.execute("UPDATE leases SET revoked_at=?, end_reason='revoked' WHERE account_id=? AND revoked_at IS NULL",
                         (now, account_id)).rowcount
 
 
 def revoke_leases_of_person(conn, person_id: str, *, now: float) -> int:
     """收回某人的全部有效租约，返回条数。"""
-    return conn.execute("UPDATE leases SET revoked_at=? WHERE person_id=? AND revoked_at IS NULL",
+    return conn.execute("UPDATE leases SET revoked_at=?, end_reason='revoked' WHERE person_id=? AND revoked_at IS NULL",
                         (now, person_id)).rowcount
 
 
@@ -549,7 +552,7 @@ def link_lease_device(conn, lease_id: int, device_id: str) -> None:
 
 def revoke_leases_of_device(conn, device_id: str, *, now: float) -> int:
     """收回某台设备的全部有效租约，返回条数。"""
-    return conn.execute("UPDATE leases SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
+    return conn.execute("UPDATE leases SET revoked_at=?, end_reason='revoked' WHERE device_id=? AND revoked_at IS NULL",
                         (now, device_id)).rowcount
 
 

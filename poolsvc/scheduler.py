@@ -405,7 +405,7 @@ def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_
                             region=old["region"], device_id=dev)
         conn.execute("INSERT OR REPLACE INTO handoffs(account_id, target_account, expires_at) VALUES (?,?,?)",
                      (old["account_id"], grant.account_id, now + HANDOFF_SECS))
-    db.revoke_lease(conn, lease_id, now=now)
+    db.revoke_lease(conn, lease_id, now=now, reason="switched")
     grant.previous_lease_id = lease_id
     return grant
 
@@ -438,7 +438,7 @@ def release(conn, lease_id: int, person_id: str, cfg=None, *, now: float, device
         return False
     if row["person_id"] != person_id or (device_id is not None and row["device_id"] not in (None, device_id)):
         raise LeaseMismatch("lease not yours")
-    return db.revoke_lease(conn, lease_id, now=now)
+    return db.revoke_lease(conn, lease_id, now=now, reason="released")
 
 
 # ---------- 收回（T06 T10 T12 调用） ----------

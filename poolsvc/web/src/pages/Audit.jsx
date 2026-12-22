@@ -1,18 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Card, Table, Tag, Input, Select, DatePicker, Button, Space, Typography, Empty } from 'antd';
+import { Card, Table, Tag, Input, Select, DatePicker, Button, Space, Typography, Empty, Tooltip } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
+import { actionText, actionTip } from '../lib/auditActions.js';
 
 const kindOf = (a) => (/revoke|remove|delete|clear|reclaim|reject|locked/.test(a) ? 'error' : /settings|update|set|labels|transfer/.test(a) ? 'processing' : 'default');
 const short = (v) => (v == null ? '—' : typeof v === 'object' ? Object.entries(v).map(([k, x]) => k + ': ' + (typeof x === 'object' ? JSON.stringify(x) : x)).join('，') : String(v));
 const utc = (d) => d.utc().format('YYYY-MM-DDTHH:mm:ss') + 'Z';
 
 export default function Audit() {
-  const { t, mobile } = useApp();
+  const { t, lang, mobile } = useApp();
   const [q, setQ] = useState('');
   const [actor, setActor] = useState('');
   const [action, setAction] = useState('');
@@ -40,12 +41,12 @@ export default function Audit() {
   };
   const items = first.data ? [...first.data.items, ...extra.items] : [];
   const hasMore = first.data && (extra.next === null ? !!first.data.next_cursor : !!extra.next);
-  const rows = useMemo(() => items.filter((r) => (String(r.target) + r.action + (r.actor_name || '')).toLowerCase().includes(q.trim().toLowerCase())), [items, q]);
+  const rows = useMemo(() => items.filter((r) => (String(r.target) + r.action + actionText(r.action, lang) + (r.actor_name || '')).toLowerCase().includes(q.trim().toLowerCase())), [items, q, lang]);
 
   const cols = [
     { title: t('时间', 'Time'), dataIndex: 'ts', width: 170, sorter: (a, b) => Date.parse(a.ts) - Date.parse(b.ts), defaultSortOrder: 'descend', render: (v) => dayjs(v).format('YYYY-MM-DD HH:mm') },
     { title: t('谁', 'Who'), key: 'who', width: 130, render: (_, r) => r.actor_name || r.actor },
-    { title: t('动作', 'Action'), dataIndex: 'action', render: (v) => <Tag color={kindOf(v)} bordered={false}>{v}</Tag> },
+    { title: t('动作', 'Action'), dataIndex: 'action', render: (v) => <Tooltip title={actionTip(v, lang) || undefined}><Tag color={kindOf(v)} bordered={false}>{actionText(v, lang)}</Tag></Tooltip> },
     { title: t('对象', 'Target'), dataIndex: 'target' },
     { title: t('改前 → 改后', 'Before → after'), key: 'd', responsive: ['lg'], ellipsis: true, render: (_, r) => <Typography.Text type="secondary">{short(r.before)} → {short(r.after)}</Typography.Text> },
   ];

@@ -122,7 +122,7 @@ export default function Accounts() {
       sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
     { title: t('设备', 'Devices'), key: 'dev', width: 100, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => (
       <span data-testid={'accounts-lend-' + a.account_id}>{a.device_count} / {a.max_devices}{a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}</span>) },
-    { title: t('最后被借', 'Last borrowed'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => ago(v, lang, t('从未', 'Never')) },
+    { title: t('上次借出', 'Last lent out'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => <Tooltip title={t('上次把这个号借给设备的时间，不代表现在还在借', 'When this account was last lent to a device. It does not mean it is still lent')}><span>{ago(v, lang, t('从未', 'Never'))}</span></Tooltip> },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, fixed: mobile ? undefined : 'right', render: (_, a) => (
       <Dropdown trigger={['click']} menu={{ items: a.removed ? [
         { key: 'delete', icon: <CloseCircleOutlined />, danger: true, label: t('彻底删除', 'Delete for good') },
@@ -154,6 +154,11 @@ export default function Accounts() {
             <div key={u.person_id + u.region} style={{ padding: '6px 0' }}>
               <UserOutlined /> {u.person_name}{u.devices.length ? ' · ' + u.devices.join('、') : ''} <Tag bordered={false}>{regionName(u.region, lang)}</Tag>
             </div>))}
+          <div style={{ marginTop: 8 }} data-testid={'accounts-last-lease-' + a.account_id}>
+            <Typography.Text strong>{t('最近一次租约', 'Latest lease')}</Typography.Text>{' '}
+            {leaseEndText(a.last_lease, lang)}{a.last_lease && a.last_lease.device ? ' · ' + a.last_lease.device : ''}
+            {a.last_lease && a.last_lease.ended_at ? ' · ' + ago(a.last_lease.ended_at, lang) : ''}
+          </div>
           <div style={{ marginTop: 8 }}><Pending size="small" icon={<RollbackOutlined />} need={t('只收回单台设备租约的接口（现在只有吊销设备和移出账号）', 'an endpoint that reclaims one device lease (today only revoke-device and remove-account exist)')}>{t('强制收回', 'Force reclaim')}</Pending></div>
         </Col>
         <Col xs={24} md={12}>

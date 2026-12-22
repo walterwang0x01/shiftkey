@@ -199,6 +199,26 @@ def _device_count(conn, aid: str, region, now: float) -> int:
     return conn.execute(sql, args).fetchone()[0]
 
 
+# 最近一次租约怎么结束的。数据里没记原因（老数据）就写 unknown，不猜
+_END_STATE = {"released": "released", "switched": "switched", "revoked": "revoked",
+              "install_failed": "install_failed", "expired": "expired"}
+
+
+def _last_lease(conn, aid: str, now: float) -> dict:
+    """这个号最近一条租约：state = active / released / switched / revoked / install_failed / expired / unknown / none。"""
+    r = conn.execute("SELECT l.created_at, l.expires_at, l.revoked_at, l.end_reason, d.name FROM leases l "
+                     "LEFT JOIN devices d ON d.id = l.device_id WHERE l.account_id=? ORDER BY l.id DESC LIMIT 1",
+                     (aid,)).fetchone()
+    if r is None:
+        return {"state": "none", "ended_at": None, "device": None}
+    created, exp, revoked_at, reason, dname = r
+    if revoked_at is not None:
+        return {"state": _END_STATE.get(reason, "unknown"), "ended_at": _ts(revoked_at), "device": dname}
+    if exp > now:
+        return {"state": "active", "ended_at": None, "device": dname}
+    return {"state": "expired", "ended_at": _ts(exp), "device": dname}
+
+
 def _reading_json(sl, now: float) -> dict:
     """一份读数（一个槽）的页面字段。sl 为 None 表示还没有读数。"""
     sl = sl or {"used": 0.0, "limit": 0.0, "overage": 0.0, "reset_day": None, "read_at": None}
@@ -239,7 +259,7 @@ def accounts(req):
                 "status": _STATUS_OUT.get(status, status), "removed": db.account_removed(conn, aid)}
         item.update(_reading_json(db.slot_for(conn, aid, ""), now))   # 顶层是账号级读数（老字段，sk list 用）
         item.update({
-            "last_borrowed_at": _ts(last_lease), "user_count": len(users), "users": list(users.values()),
+            "last_borrowed_at": _ts(last_lease), "last_lease": _last_lease(conn, aid, now), "user_count": len(users), "users": list(users.values()),
             "device_count": _device_count(conn, aid, None, now), "allow_overage": acct["allow_overage"],
             "slots": slots,
             "in_review": aid in in_review,      # 规则只此一份，在 T11 的 review_list（含 T06 的「保留」）

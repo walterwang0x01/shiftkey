@@ -7,6 +7,7 @@ import { Page, Pending, SHOW_PENDING } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer } from '../components/DeviceSettings.jsx';
 import { fmt, regionName, ago } from '../lib/format.js';
+import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
 import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText } from '../lib/devices.js';
 
 export default function People() {
@@ -43,6 +44,7 @@ export default function People() {
       <Space direction="vertical" size={0}><b>{d.person.name}</b><Tag bordered={false} color={d.person.status === 'active' ? 'success' : 'error'} style={{ width: 'fit-content' }}>{d.person.status === 'active' ? t('正常', 'Active') : t('已停用', 'Disabled')}</Tag></Space>) },
     { title: t('设备', 'Device'), dataIndex: 'name', sorter: (a, b) => a.name.localeCompare(b.name), render: (v, d) => (
       <span>{v} <Typography.Text type="secondary" style={{ fontSize: 12 }}>({d.os})</Typography.Text>{d.revoked && <Tag color="error" bordered={false} style={{ marginLeft: 6 }}>{t('已吊销', 'Revoked')}</Tag>}
+        {neverConnected(d) && <Tooltip title={neverConnectedTip(lang)}><Tag color="warning" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-never-' + d.device_id}>{neverConnectedText(lang)}</Tag></Tooltip>}
         {installPausedText(d, lang) && <Tooltip title={installPausedText(d, lang)}><Tag color="error" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-paused-' + d.device_id}>{installPausedText(d, lang)}</Tag></Tooltip>}
         {d.replaced_revoked && <Tooltip title={replacedTip(d, lang)}><Tag color="processing" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-replaced-' + d.device_id}>{t('替换了已吊销的旧设备', 'Replaced a revoked device')}</Tag></Tooltip>}</span>) },
     ...(view === 'revoked' ? [{ title: t('吊销时间和吊销人', 'Revoked at / by'), key: 'rv', sorter: (a, b) => Date.parse(a.revoked_at || 0) - Date.parse(b.revoked_at || 0), render: (_, d) => <span data-testid={'people-revoked-' + d.device_id}>{revokedText(d, lang)}</span> }] : []),
@@ -51,6 +53,7 @@ export default function People() {
       if (d.revoked) return null;
       if (!d.lease) return <Typography.Text type="secondary">{t('没借号', 'No lease')}</Typography.Text>;
       return <Tag color="processing" bordered={false}>{d.lease.alias} · {regionName(d.lease.region, lang)}</Tag>; } },
+    { title: t('最后续借', 'Last renewal'), dataIndex: 'last_renew_at', sorter: (a, b) => Date.parse(a.last_renew_at || 0) - Date.parse(b.last_renew_at || 0), render: (v, d) => <span data-testid={'people-renew-' + d.device_id}>{ago(v, lang, t('从没接上', 'Never'))}</span> },
     { title: t('最后上报', 'Last report'), dataIndex: 'last_report_at', sorter: (a, b) => Date.parse(a.last_report_at || 0) - Date.parse(b.last_report_at || 0), render: (v) => ago(v, lang, t('没有上报', 'Never')) },
     { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} />) },
     { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => a.usage - b.usage, render: (_, d) => fmt(Math.round(d.usage * 100) / 100) },

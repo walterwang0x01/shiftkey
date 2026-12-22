@@ -195,7 +195,7 @@ def revoke_device(req):
             "SELECT id FROM leases WHERE device_id = ? AND revoked_at IS NULL", (device_id,)).fetchall()]
         revoked = 0
         for lid in lease_ids:
-            if db.revoke_lease(conn, lid, now=now):
+            if db.revoke_lease(conn, lid, now=now, reason="revoked"):
                 revoked += 1
                 audit.write(conn, who.person_id, "lease_revoke", str(lid),
                             {"revoked": False}, {"revoked": True, "by": "device_revoke"}, now=now)

@@ -257,6 +257,20 @@ def _touch_device(conn, lease_id: int, identity, now: float) -> None:
     conn.execute("UPDATE devices SET last_renew_at=? WHERE id=?", (now, identity.device_id))
 
 
+def _lease_audit(conn, who, action: str, before, after, now: float) -> None:
+    """借出、换号、释放各记一条审计（续租不记）。对象是设备编号，设备名放进内容，审计页按设备能查到借过什么号。
+    令牌不进审计；audit.write 还会再清洗一遍。"""
+    row = conn.execute("SELECT name FROM devices WHERE id=?", (who.device_id,)).fetchone()
+    name = row[0] if row else ""
+    audit.write(conn, who.person_id, action, who.device_id,
+                dict(before, device=name) if before else None, dict(after, device=name) if after else None, now=now)
+
+
+def _lease_info(conn, lease_id, account_id: str, region: str = "") -> dict:
+    row = conn.execute("SELECT alias FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return {"lease_id": int(lease_id), "account_id": account_id, "alias": row[0] if row else "", "region": region}
+
+
 def _hand_usage(req, identity, report) -> None:
     if report is not None:
         usage_handler(req.conn, identity, report, now=req.now)
@@ -287,6 +301,9 @@ def acquire(req):
             _touch_device(conn, lid, who, req.now)
             out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
                    "reading_stale": grant.reading_stale}
+            if not grant.reused:        # 沿用旧租约只是续租，不记审计
+                _lease_audit(conn, who, "lease_acquire", None,
+                             _lease_info(conn, lid, grant.account_id, grant.lease.get("region", "")), req.now)
     if failed:
         raise ApiError(409, "no_available_account", failed)
     return out
@@ -341,7 +358,7 @@ def renew(req):
         if device_failed:       # 本机装不上：叫它换号（旧客户端照 switch 去换，新客户端看 reason）
             out["action"], out["reason"] = "switch", "device_install_failed"
             if give_up:         # 连续失败：收回这条租约把名额放回池里，这台设备暂停借新号
-                db.revoke_lease(conn, lease_id, now=req.now)
+                db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
         if cred_version is not None:
             cred = _credential(req, account_id, strict=False)
             if cred is not None and cred_version < cred["version"]:
@@ -378,7 +395,7 @@ def switch(req):
             n = relogin_guard.record_device_failure(conn, who.device_id, who.person_id, old["account_id"], req.now,
                                                     "本机装号失败（写文件、令牌包格式或切换命令）")
             if n >= relogin_guard.MAX_FAILS:        # 连续失败：收回这条租约，这台设备暂停借新号
-                db.revoke_lease(conn, lease_id, now=req.now)
+                db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
                 blocked_now = True
         _apply_quota(req, who, old, quota, cfg)
         _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
@@ -396,6 +413,9 @@ def switch(req):
             _touch_device(conn, grant.lease["lease_id"], who, req.now)
             out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
                    "reading_stale": grant.reading_stale, "previous_lease_id": str(grant.previous_lease_id)}
+            _lease_audit(conn, who, "lease_switch", _lease_info(conn, lease_id, old["account_id"], old["region"]),
+                         dict(_lease_info(conn, grant.lease["lease_id"], grant.account_id, grant.lease.get("region", "")),
+                              why=reason), req.now)
     if blocked_now:
         raise ApiError(409, "device_install_blocked", "这台设备连续装号失败，暂时不借新号，请先在本机查原因")
     if failed:
@@ -414,7 +434,11 @@ def release(req):
     cfg = _cfg(req)
     with db.tx(conn):
         _require_active(conn, who)
+        row = scheduler._lease_row(conn, lease_id)
         released = scheduler.release(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
+        if released:
+            _lease_audit(conn, who, "lease_release", _lease_info(conn, lease_id, row["account_id"], row["region"]),
+                         None, req.now)
         _hand_usage(req, who, report)
     return {"released": bool(released)}
 
