@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Tabs, Steps, Button, Space, Alert, Typography, Upload, Input, Select, Form, App as AntApp } from 'antd';
-import { InboxOutlined } from '@ant-design/icons';
+import { InboxOutlined, CheckCircleFilled } from '@ant-design/icons';
 import { api } from '../api.js';
 import { useApp } from '../ctx.jsx';
+import LoginPanel from './LoginPanel.jsx';
+import { addressHint, failKind } from '../lib/loginCode.js';
 
 const LOGIN = '/api/v1/admin/accounts/login/';
 // 服务端对「已在池里」的号返回这句开头的错误，用户确认后带 confirm_overwrite 再发一次
@@ -28,6 +30,7 @@ export default function AddAccountModal({ open, onClose, onDone, relogin }) {
   const [phase, setPhase] = useState('idle');          // idle | waiting | ready
   const [info, setInfo] = useState(null);              // start 的返回：url、code、expires_in、interval
   const [ready, setReady] = useState(null);            // poll 返回 ready 时的账号信息
+  const [outcome, setOutcome] = useState(null);        // 轮询结束但没成功：{kind: denied|expired|error, text}
   const [alias, setAlias] = useState('');
   const [pick, setPick] = useState(BUILDER_KEY);     // 登录地址下拉：池里用过的 | 个人 Builder ID | 其他
   const [pool, setPool] = useState([]);                // 池里用过的 {start_url, region, count}
@@ -39,7 +42,7 @@ export default function AddAccountModal({ open, onClose, onDone, relogin }) {
   const timer = useRef(null);
   const stop = () => { clearInterval(timer.current); timer.current = null; };
 
-  const reset = () => { stop(); setPhase('idle'); setInfo(null); setReady(null); setErr(''); setFile(null); setPass(''); setBusy(false); };
+  const reset = () => { stop(); setPhase('idle'); setInfo(null); setReady(null); setOutcome(null); setErr(''); setFile(null); setPass(''); setBusy(false); };
   const close = () => {
     if (phase !== 'idle') api(LOGIN + 'cancel', { method: 'POST', body: {} }).catch(() => {});
     reset();
@@ -80,9 +83,16 @@ export default function AddAccountModal({ open, onClose, onDone, relogin }) {
         try {
           const p = await api(LOGIN + 'poll', { method: 'POST', body: {} });
           if (p.status === 'ready') { stop(); setReady(p); setAlias(p.alias); setPhase('ready'); }
-        } catch (e) { stop(); setErr(e.message); setPhase('idle'); }
+        } catch (e) { stop(); setOutcome({ kind: failKind(e), text: e.message }); }
       }, Math.max(2, r.interval) * 1000);
     } catch (e) { setErr(e.message); }
+  };
+  // 重新获取验证码：先作废旧的，再按同一个登录地址开新的
+  const restart = async () => {
+    stop();
+    await api(LOGIN + 'cancel', { method: 'POST', body: {} }).catch(() => {});
+    setInfo(null); setOutcome(null); setPhase('idle');
+    await start();
   };
   const confirmLogin = async (overwrite) => {
     setBusy(true);
@@ -125,6 +135,15 @@ export default function AddAccountModal({ open, onClose, onDone, relogin }) {
                     { value: BUILDER_KEY, label: t('个人 Builder ID（个人账号）', 'Personal Builder ID') },
                     { value: OTHER, label: t('其他地址（手填）', 'Other address (type it)') }]} />
                 {hint(t('这个号是从哪里登录的。公司统一登录的选上面的公司地址；自己注册的个人号选 Builder ID。', 'Where this account signs in. Pick your company address, or Builder ID for a personal account.'))}
+                {(() => {
+                  const h = addressHint(startUrl, pool);
+                  if (!h) return null;
+                  if (h === 'not-pool' && pick === BUILDER_KEY) return null;   // 选个人 Builder ID 是有意的
+                  return <Alert type="warning" showIcon style={{ marginTop: 8 }} data-testid="add-account-address-hint"
+                    message={h === 'format'
+                      ? t('这个地址看起来不是 AWS 登录门户（应是 https://xxx.awsapps.com/start）。', 'This does not look like an AWS sign-in portal (expected https://xxx.awsapps.com/start).')
+                      : t('池里的号不是从这个地址登录的。选错的话，登录后会找不到 Kiro 配置。', 'Accounts in the pool do not sign in here. If this is wrong, the account will have no Kiro profile.')} />;
+                })()}
                 {pick === OTHER && <div style={{ marginTop: 8 }}>
                   <Input value={startUrl} onChange={(e) => setStartUrl(e.target.value)} placeholder="https://xxx.awsapps.com/start" data-testid="add-account-start-url" />
                   {hint(t('管理员给你的登录网址，以 https:// 开头。', 'The sign-in URL your admin gave you, starting with https://.'))}
@@ -135,16 +154,10 @@ export default function AddAccountModal({ open, onClose, onDone, relogin }) {
                 </div>
                 <Button type="primary" onClick={start} style={{ marginTop: 16 }} disabled={!startUrl.trim() || !region.trim()} data-testid="add-account-login-start">{t('获取验证码', 'Get code')}</Button>
               </div>)}
-            {phase === 'waiting' && info && (
-              <Space direction="vertical" style={{ width: '100%' }}>
-                <Typography.Text>{t(`在浏览器打开下面的网址，输入验证码，用要加入的号登录（${Math.floor(info.expires_in / 60)} 分钟内有效）：`, `Open this address in a browser, enter the code and sign in with the account (valid ${Math.floor(info.expires_in / 60)} min):`)}</Typography.Text>
-                <a href={info.url} target="_blank" rel="noopener noreferrer" data-testid="add-account-login-url">{info.url}</a>
-                <Alert type="info" showIcon message={t('验证码', 'Code')} description={<Typography.Text copyable strong style={{ fontSize: 22, letterSpacing: 3 }} data-testid="add-account-login-code">{info.code}</Typography.Text>} />
-                <Typography.Text type="secondary">{t('登录完成后这里会自动往下走，不用刷新。', 'This moves on by itself once you finish signing in. No refresh needed.')}</Typography.Text>
-              </Space>)}
+            {phase === 'waiting' && info && <LoginPanel key={info.code} info={info} outcome={outcome} onRestart={restart} onExpire={() => { stop(); api(LOGIN + 'cancel', { method: 'POST', body: {} }).catch(() => {}); }} />}
             {phase === 'ready' && ready && (
               <Space direction="vertical" style={{ width: '100%' }}>
-                <Typography.Text>{t('登录成功：', 'Signed in: ')}{ready.email_masked}</Typography.Text>
+                <Typography.Text strong data-testid="login-success"><CheckCircleFilled style={{ color: '#52c41a', marginInlineEnd: 6 }} />{t('登录成功：', 'Signed in: ')}{ready.email_masked}</Typography.Text>
                 <ul style={{ margin: 0, paddingInlineStart: 20 }}>
                   {ready.regions.map((x) => (
                     <li key={x.region}>{x.region}{x.name ? '（' + x.name + '）' : ''}：{x.used == null ? t('读不到额度', 'no reading') : `${x.used} / ${x.limit}` + (x.overage ? t('，超额 ', ', overage ') + x.overage : '')}</li>))}
