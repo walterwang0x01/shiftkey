@@ -1,10 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Row, Col, Card, Table, Tag, Button, Alert, Progress, Empty, Space, Typography, List, theme } from 'antd';
 import { CheckCircleOutlined, PauseCircleOutlined, WarningOutlined, DesktopOutlined, LineChartOutlined } from '@ant-design/icons';
 import { api } from '../api.js';
+import { useLoad } from '../useLoad.js';
 import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, regionName, ago, alertMeta } from '../lib/format.js';
+import { beijingToday, dailyUpToToday, hasUsage, alertTargetText } from '../lib/overview.js';
+import { dailyAxes } from '../lib/trend.js';
+
+// 图表库按需下载，和报告页是同一份
+const Chart = React.lazy(() => import('../Chart.jsx'));
 
 // 第一次登录的引导：关掉后记在服务端（按人），不再弹
 const ADMIN_STEPS = [
@@ -43,16 +49,27 @@ function Tour() {
 }
 
 export default function Overview() {
-  const { t, lang, go, isAdmin, overview } = useApp();
+  const { t, lang, go, isAdmin, overview, dark } = useApp();
   const { token } = theme.useToken();
   const d = overview.data;
   const regions = d ? d.regions : [];
   const freeSlots = regions.reduce((s, r) => s + r.available_slots, 0);
   const totalSlots = regions.reduce((s, r) => s + r.total_slots, 0);
 
+  // 每日用量：和报告页同一个接口（默认本月，北京时间），今天以后的日子不画点
+  const trend = useLoad(() => api('/api/v1/web/reports/trend'), []);
+  const pts = useMemo(() => (trend.data ? dailyUpToToday(trend.data.daily, beijingToday(Date.now())) : []), [trend.data]);
+  const line = useMemo(() => {
+    if (!pts.length) return null;
+    const ax = dailyAxes(pts);
+    const grid = dark ? '#303030' : '#f0f0f0';
+    return { grid: { left: 50, right: 24, top: 12, bottom: 24 }, tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: ax.days, boundaryGap: false }, yAxis: { type: 'value', splitLine: { lineStyle: { color: grid } } },
+      series: [{ type: 'line', data: ax.values, symbol: 'circle', symbolSize: 4, itemStyle: { color: '#1668dc' }, areaStyle: { opacity: 0.08 } }] };
+  }, [pts, dark]);
+
   const cols = [
     { title: t('类型', 'Type'), dataIndex: 'type', render: (v) => { const a = alertMeta(v); return <Tag color={a[2]} bordered={false}>{lang === 'zh' ? a[0] : a[1]}</Tag>; } },
-    { title: t('对象', 'Target'), dataIndex: 'target', render: (v) => v || t('池', 'Pool') },
+    { title: t('对象', 'Target'), dataIndex: 'target', render: (_, r) => alertTargetText(r, lang) },
     { title: t('发生时间', 'When'), dataIndex: 'triggered_at', render: (v) => ago(v, lang) },
     { title: t('建议下一步', 'Next step'), key: 'n', responsive: ['md'], render: (_, r) => { const a = alertMeta(r.type); return lang === 'zh' ? a[3] : a[4]; } },
     { title: '', key: 'op', align: 'right', render: (_, r) => (
@@ -86,10 +103,15 @@ export default function Overview() {
         </Row>
         <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
           <Col xs={24} xl={16}>
-            <Card title={t('本月每日用量', 'Daily usage this month')} style={{ height: '100%' }}>
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('后端现在只有月合计，没有按天的数据', 'The backend only has the monthly total, not per-day data')}>
-                <Pending need={t('按天用量的接口', 'a per-day usage endpoint')}>{t('每日曲线', 'Daily curve')}</Pending>
-              </Empty>
+            <Card title={t('本月每日用量', 'Daily usage this month')} style={{ height: '100%' }} data-testid="overview-daily"
+              extra={<a onClick={() => go('reports')} data-testid="overview-daily-go">{t('去报告页', 'Open Reports')}</a>}>
+              {trend.error && <Typography.Text type="danger">{trend.error.message}</Typography.Text>}
+              {trend.data && !(line && hasUsage(pts)) && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span data-testid="overview-daily-empty">{t('本月还没有用量', 'No usage this month yet')}</span>} />}
+              {line && hasUsage(pts) && (
+                <div onClick={() => go('reports')} style={{ cursor: 'pointer' }} data-testid="overview-daily-chart">
+                  <React.Suspense fallback={null}><Chart option={line} dark={dark} height={200} /></React.Suspense>
+                </div>
+              )}
             </Card>
           </Col>
           <Col xs={24} xl={8}>

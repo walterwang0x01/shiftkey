@@ -107,6 +107,38 @@ class OverviewTest(WebBase):
         self.assertEqual(d["open_alerts"][0]["target"], "a2")
         self.assertRegex(d["open_alerts"][0]["triggered_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
+    def test_alert_targets_carry_names_not_secrets(self):
+        now = self.clock.now()
+        self.add_account("a2", used=10000)
+        for typ, tg in (("account_stopped", "a2"), ("token_invalid", "gone-acct-1234"), ("device_offline", "dev-pa"),
+                        ("device_install_failed", "gone-dev-9876"), ("pool_low", "")):
+            self.conn.execute("INSERT INTO alerts(type,target,created_at,handled) VALUES(?,?,?,0)", (typ, tg, now))
+        by = {a["type"]: a for a in self.get_json("/api/v1/web/overview")["open_alerts"]}
+        self.assertEqual((by["account_stopped"]["target_kind"], by["account_stopped"]["target_name"]), ("account", "别名a2"))
+        self.assertEqual((by["token_invalid"]["target_kind"], by["token_invalid"]["target_name"]), ("account", None))
+        self.assertEqual((by["device_offline"]["target_kind"], by["device_offline"]["target_name"]), ("device", "机pa"))
+        self.assertEqual((by["device_install_failed"]["target_kind"], by["device_install_failed"]["target_name"]), ("device", None))
+        self.assertNotIn("target_kind", by["pool_low"])
+        raw = json.dumps(by)
+        self.assertNotIn(ACCT_TOKEN, raw)
+        self.assertNotIn(DEV_TOKEN, raw)
+
+    def test_alert_target_alias_with_email_keeps_only_the_prefix(self):
+        self.add_account("a9")
+        self.conn.execute("UPDATE accounts SET alias='bob@example.test' WHERE id='a9'")
+        self.conn.execute("INSERT INTO alerts(type,target,created_at,handled) VALUES('account_stopped','a9',?,0)", (self.clock.now(),))
+        a = self.get_json("/api/v1/web/overview")["open_alerts"][0]
+        self.assertEqual(a["target_name"], "bob")
+        self.assertNotIn("@", json.dumps(a))
+
+    def test_overview_page_draws_daily_curve_from_the_trend_endpoint(self):
+        src = W_SRC.page("Overview")
+        self.assertIn("/api/v1/web/reports/trend", src)
+        self.assertIn("go('reports')", src)
+        self.assertIn("本月还没有用量", src)
+        self.assertNotIn("后端现在只有月合计", src)
+        self.assertNotIn("<Pending need={t('按天用量的接口'", src)
+
     def test_stop_line_follows_config_table(self):
         self.add_account("a1", used=600)
         self.assertEqual(self.get_json("/api/v1/web/overview")["available_accounts"], 1)

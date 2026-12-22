@@ -111,6 +111,25 @@ def _month_start(now: float) -> float:
     return datetime(t.year, t.month, 1, tzinfo=timezone.utc).timestamp()
 
 
+_ACCOUNT_ALERTS = (alerts_mod.ACCOUNT_STOP, alerts_mod.TOKEN_INVALID, alerts_mod.RECON_DIFF)
+_DEVICE_ALERTS = (alerts_mod.DEVICE_OFFLINE, alerts_mod.DEVICE_INSTALL_FAILED)
+
+
+def _alert_target(conn, typ: str, target: str) -> dict:
+    """告警表「对象」列要显示的名字：号用别名，设备用设备名；号或设备已删掉时 target_name 为 None。
+    只读别名和设备名，不碰邮箱和令牌。别名里万一带了邮箱，只留 @ 前面那段。"""
+    if typ in _ACCOUNT_ALERTS:
+        row = conn.execute("SELECT alias FROM accounts WHERE id=?", (target,)).fetchone()
+        kind = "account"
+    elif typ in _DEVICE_ALERTS:
+        row = conn.execute("SELECT name FROM devices WHERE id=?", (target,)).fetchone()
+        kind = "device"
+    else:
+        return {}
+    name = (row[0] or "").split("@")[0] if row else ""
+    return {"target_kind": kind, "target_name": name or None}
+
+
 def overview(req):
     conn, now, cfg = req.conn, req.now, req.app.cfg
     counts = alerts_mod.pool_counts(conn, cfg, now)       # 和调度、告警同一个口径
@@ -119,7 +138,7 @@ def overview(req):
                           (now - ONLINE_SECS,)).fetchone()[0]
     total = conn.execute("SELECT COALESCE(SUM(credit),0) FROM usage WHERE period_end >= ?",
                          (_month_start(now),)).fetchone()[0]
-    alerts = [{"type": t, "target": tg, "triggered_at": rfc3339(ts)} for t, tg, ts in conn.execute(
+    alerts = [{"type": t, "target": tg, "triggered_at": rfc3339(ts), **_alert_target(conn, t, tg)} for t, tg, ts in conn.execute(
         "SELECT type, target, created_at FROM alerts WHERE handled=0 ORDER BY created_at DESC, id DESC")]
     return {"available_accounts": available, "stopped_accounts": stopped, "needs_relogin_accounts": relogin,
             "online_devices": online, "month_usage_total": total, "open_alerts": alerts,
