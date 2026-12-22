@@ -13,5 +13,7 @@ EN = {
     "pool.agent_report_dropped": "[{time}] Pool rejected the usage report ({code}); dropped it, next cycle retries without it",
     "pool.agent_install_failed": "[{time}] Could not import or switch to the borrowed account: {why}",
     "pool.agent_bad_grant": "The lease or credential from the pool is malformed",
+    "pool.agent_no_region_profile": "The borrowed account has no Kiro profile in {region}",
+    "pool.agent_region_not_changed": "Could not switch the borrowed account to {region}",
     "pool.agent_write_failed": "Cannot write the local account backup",
 }

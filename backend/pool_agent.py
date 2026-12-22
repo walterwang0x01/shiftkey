@@ -29,7 +29,9 @@ import pool_client
 import pool_guard
 import pool_state
 import pool_usage
+import profile_picker
 import settings
+import switch_check
 
 STATE_FILE = "pool-agent.json"
 CURSOR_FILE = "pool-usage-cursor.json"
@@ -141,6 +143,32 @@ def _current_region(store):
         return ""
 
 
+def _default_picker():
+    """区域选择器和 kiro-cli 的位置（测试可换）。"""
+    import cli
+    return profile_picker, cli._cli_path()
+
+
+def _match_region(store, name, region):
+    """借来的号的 Kiro 区域要和租约区域一致：令牌包里的 profile 是入池时那个区域，租约区域是设备借号前报的区域，
+    两者不同就用区域选择器换成租约区域的那一个，并把备份跟着更新。租约没带区域、或已经一致：什么都不做。
+    返回 (ok, 原因)；那个区域没有 profile 返回 False。
+    shortcut: 没有 profile 时只靠换号躲开（装号失败），号池选号那一步还不知道它在这个区域没有 profile。"""
+    if not region or profile_picker.region_of(store.current_profile()["arn"]) == region:
+        return True, ""
+    picker, cli_path = _default_picker()
+    ok, why, items = picker.list_profiles(cli_path)
+    if not ok:
+        return False, why
+    arn = next((it["arn"] for it in items if picker.region_of(it["arn"]) == region), "")
+    if not arn:
+        return False, i18n.t("pool.agent_no_region_profile", region=region)
+    ok, why = picker.select_profile(cli_path, arn)
+    if store.current_profile()["arn"] != arn:
+        return False, why or i18n.t("pool.agent_region_not_changed", region=region)
+    return store.update_backup(name)[0], ""
+
+
 def _quota(read_quota, clock):
     """读当前号额度 -> 接口约定的 quota 对象；读不到返回 None。"""
     try:
@@ -193,6 +221,7 @@ def _install(store, state, root, grant, now_ms):
         return False, i18n.t("pool.agent_bad_grant")
     name = _local_name(store, state, lease.get("alias"), lease.get("account_id"))
     fresh = not store.exists(name)
+    snap = switch_check.take(store)
     if not export_import._write_account(store, name, files):
         return False, i18n.t("pool.agent_write_failed")
     ok, msg, _reverted = manual_switch.use_account_checked(store, name)
@@ -200,6 +229,12 @@ def _install(store, state, root, grant, now_ms):
         if fresh:
             store.remove_account(name)
         return False, str(msg)
+    ok, why = _match_region(store, name, lease.get("region"))
+    if not ok:
+        switch_check.restore(store, snap)       # 本机登录退回借号前的样子，借来的备份删掉
+        if fresh:
+            store.remove_account(name)
+        return False, why or i18n.t("pool.agent_region_not_changed", region=lease.get("region"))
     if name not in state["borrowed"]:
         state["borrowed"].append(name)
     _drop_borrowed(store, state, root, keep=name)       # 换号后旧令牌副本被删
@@ -208,6 +243,8 @@ def _install(store, state, root, grant, now_ms):
                       "expires_at": lease.get("expires_at"), "grace_until": lease.get("grace_until"),
                       "switch_at": lease.get("switch_at"), "stop_at": lease.get("stop_at"),
                       "cred_version": cred.get("version")}
+    if lease.get("region"):
+        state["lease"]["region"] = lease["region"]
     state["login_failed"] = False
     state["install_failed"] = False
     state["segments"].append([now_ms, lease.get("account_id", "")])
@@ -458,6 +495,8 @@ class _Tick:
                 # 用户中途手动切到别的号：只更新本机备份，不切回来。
                 if lost or on_borrowed:
                     written = manual_switch.use_account_checked(self.store, lease["local_name"])[0]
+                    if written:     # 新令牌包里的 profile 是入池时的区域，写回后再换成租约区域的
+                        written = _match_region(self.store, lease["local_name"], lease.get("region"))[0]
         if lost and not written:
             # 登录行没了又没写回去：kiro-cli 现在是未登录。不报续租成功，下个周期申请换号
             self.state["install_failed"] = True
