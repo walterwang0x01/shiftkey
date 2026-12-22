@@ -13,6 +13,7 @@ import { api, setCsrf } from './api.js';
 import { useLoad } from './useLoad.js';
 import { AppProvider } from './ctx.jsx';
 import { docTitle } from './lib/title.js';
+import { watchTables } from './lib/mobileTable.js';
 
 const { Sider, Header, Content } = Layout;
 
@@ -36,6 +37,7 @@ const routeOf = () => (location.hash.replace(/^#\/?/, '') || 'overview');
 
 function Shell({ dark, setDark, lang, setLang, session }) {
   const t = (zh, en) => (lang === 'zh' ? zh : en ?? zh);
+  const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
   const mobile = !screens.lg;
   const [collapsed, setCollapsed] = useState(false);
@@ -83,13 +85,14 @@ function Shell({ dark, setDark, lang, setLang, session }) {
   const alertCount = ov.data ? ov.data.open_alerts.length : 0;
   useEffect(() => { document.title = docTitle(lang === 'zh' ? cur.zh : cur.en, alertCount, lang); }, [cur, alertCount, lang]);   // 页签标题
   const line = dark ? '#303030' : '#f0f0f0';
+  useEffect(() => watchTables(), []);   // 窄屏表格变卡片要用的列名
 
   return (
     <AppProvider value={ctx}>
       <Layout style={{ minHeight: '100vh' }}>
         {!mobile && (
           <Sider theme={dark ? 'dark' : 'light'} collapsible collapsed={collapsed} onCollapse={setCollapsed} trigger={null} width={224}
-            style={{ borderInlineEnd: '1px solid ' + line, position: 'sticky', top: 0, height: '100vh' }}>
+            style={{ borderInlineEnd: '1px solid ' + line, position: 'sticky', top: 0, height: '100vh', background: token.colorBgContainer }}>
             {logo}{menu}
           </Sider>
         )}
@@ -104,7 +107,7 @@ function Shell({ dark, setDark, lang, setLang, session }) {
               <Tooltip title={t('未处理告警', 'Open alerts')}>
                 <Badge count={alertCount} size="small"><Button type="text" aria-label="alerts" data-testid="shell-alerts" icon={<BellOutlined />} onClick={() => go('overview')} /></Badge>
               </Tooltip>
-              <Button type="text" data-testid="shell-lang" icon={<GlobalOutlined />} onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{lang === 'zh' ? 'English' : '中文'}</Button>
+              <Button type="text" data-testid="shell-lang" icon={<GlobalOutlined />} onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{mobile ? (lang === 'zh' ? 'EN' : '中') : (lang === 'zh' ? 'English' : '中文')}</Button>
               <Switch checked={dark} onChange={setDark} data-testid="shell-dark" checkedChildren={<MoonOutlined />} unCheckedChildren={<SunOutlined />} aria-label="dark mode" />
               <Dropdown menu={userMenu} trigger={['click']}>
                 <Space style={{ cursor: 'pointer' }} data-testid="shell-who">
