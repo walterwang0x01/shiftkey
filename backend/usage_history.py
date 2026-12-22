@@ -142,18 +142,21 @@ def _reset_timestamp(text):
         return None
 
 
-def forecast(data, key, reading, now, line=95):
+def forecast(data, key, reading, now, line=95, amount=None):
     """从这次读数出发预测到切换线（line，默认 95）的时间，并计算同周期最近 24 小时用量。
 
     周期取这次读数的重置日，估算也从这次已用起算；速度仍用当前周期最近两小时的
     历史点，最后一次用量下降被视为新的单调区段。返回结构可直接放入 API，
     estimate_at 是 Unix 时间戳；line 和 window_hours 一并返回，页面据此说话。
+    amount 是固定用量线（只给显示用）：给了就按已用量到这个数算，并原样返回 amount。
     """
     at = _number(now)
     current = _point(dict(reading or {}, at=at)) if at is not None else None
     result = {"status": "insufficient", "estimate_at": None,
               "seconds_remaining": None, "used_24h": None,
               "line": line, "window_hours": int(RATE_WINDOW / 3600)}
+    if amount:
+        result["amount"] = amount
     if at is None or current is None:
         return result
     raw_points = data.get("slots", {}).get(key, []) if isinstance(data, dict) else []
@@ -170,6 +173,8 @@ def forecast(data, key, reading, now, line=95):
         result["used_24h"] = max(0.0, day_points[-1]["used"] - day_points[0]["used"])
 
     target = current["limit"] * line / 100
+    if amount:
+        target = amount
     if current["used"] >= target:
         result["status"] = "passed"
         return result

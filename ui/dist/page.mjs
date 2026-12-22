@@ -1,7 +1,7 @@
 import { t, applyLanguage } from "./i18n.mjs";
 import {
   React, h, useState, useEffect, useCallback, useRef,
-  CSS, RESTART_NOTICE, api, Btn, Ico, fmtSeen,
+  CSS, RESTART_NOTICE, api, Btn, Ico, fmtSeen, fmtN,
 } from "./core.mjs";
 import { LoginModal } from "./login.mjs";
 import {
@@ -226,10 +226,10 @@ function Page() {
   // 自动切换的说明：切换线在强切线之前时先等空下来；到了强切线就不等了。
   // 强切线由后台给（poolView.force_line），页面不再写死一个数。
   const autoRuleText = () => {
-    const line = (poolView && poolView.threshold) || 95;
-    const force = (poolView && poolView.force_line) || line;
-    const params = { line: String(line), force: String(force) };
-    const most = !!(cfg && cfg.pick === "most");
+    const line = (poolView && poolView.threshold) || 95; const force = (poolView && poolView.force_line) || line;
+    const amount = cfg && cfg.threshold_amount; const most = !!(cfg && cfg.pick === "most"); // 设了固定用量线：按用量说
+    const params = { line: String(line), force: String(force), amount: amount ? fmtN(amount) : "" };
+    if (amount) return t(most ? "auto_switch.rule_most_amount" : "auto_switch.rule_amount", params);
     if (most) return line < force ? t("auto_switch.rule_most", params) : t("auto_switch.rule_direct_most", params);
     return line < force ? t("auto_switch.rule", params) : t("auto_switch.rule_direct", params);
   };

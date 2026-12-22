@@ -35,6 +35,9 @@ class LineLabelProbeTests(unittest.TestCase):
     def test_settings_hint_when_the_line_is_near_the_total(self):
         self.probe("near-total-settings")
 
+    def test_slot_forecast_names_the_amount_line(self):
+        self.probe("forecast-amount")
+
     def test_ask_first_suffix_is_dropped_while_auto_switch_is_on(self):
         self.probe("busy-suffix")
 

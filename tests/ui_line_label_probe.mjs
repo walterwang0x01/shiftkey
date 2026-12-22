@@ -17,6 +17,7 @@ globalThis.window = { __kirocrew_modules: { react: React } };
 const dist = new URL("../ui/dist/", import.meta.url);
 const { NextCard, ReminderLines } = await import(new URL("cards.mjs", dist));
 const { AmountLine } = await import(new URL("amount-line.mjs", dist));
+const { predictionText } = await import(new URL("format.mjs", dist));
 const { applyLanguage } = await import(new URL("i18n.mjs", dist));
 
 function text(n) {
@@ -92,6 +93,17 @@ switch (process.argv[2]) {
     assert.ok(!hint(5000, slots), "不接近不提示");
     assert.ok(!hint(null, slots), "没设不提示");
     assert.ok(!hint(10000, [{ reading: null }]), "读不到额度不提示");
+    break;
+  }
+  case "forecast-amount": {
+    const p = { status: "estimate", estimate_at: 1800000000, seconds_remaining: 7200, window_hours: 2, line: 95 };
+    applyLanguage("zh");
+    assert.match(predictionText({ ...p, amount: 10000 }), /约 .* 用到 10,000（还有 2 小时）/);
+    assert.ok(!/95%/.test(predictionText({ ...p, amount: 10000 })), "固定线不写百分比");
+    assert.match(predictionText(p), /到 95%（还有/, "没设固定线：原文");
+    applyLanguage("en");
+    assert.match(predictionText({ ...p, amount: 10000 }), /to reach 10,000 used \(/);
+    assert.match(predictionText(p), /to 95% \(/);
     break;
   }
   case "busy-suffix": {
