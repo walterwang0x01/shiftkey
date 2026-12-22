@@ -275,6 +275,15 @@ class NewCardFormatTest(CardCase):
         self.run_alerts()
         self.assertEqual(self.button()[0]["behaviors"][0]["default_url"], URL + "/#/sensitive")
 
+    def test_client_upgrade_failed_card_names_device_and_goes_to_people_page(self):
+        db.add_device(self.conn, "dev9", "pa", "tok-dev9", now=self.clock.now(), name="本机9")
+        self.conn.execute("UPDATE devices SET upgrade_fail_at=?, upgrade_fail_reason=? WHERE id=?",
+                          (self.clock.now(), "签名不对", "dev9"))
+        self.run_alerts()
+        self.assertEqual((self.color(), self.title()), ("orange", "设备 本机9 升级失败，还在用旧程序"))
+        self.assertIn("签名不对", json.dumps(self.card(), ensure_ascii=False))
+        self.assertEqual(self.button()[0]["behaviors"][0]["default_url"], URL + "/#/people")
+
     def test_recovery_row_names_the_account_and_region(self):
         self.stop("ok0", "us-east-1", 10000)
         self.run_alerts()
