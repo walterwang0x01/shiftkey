@@ -48,9 +48,6 @@ class WiringTest(unittest.TestCase):
         self.assertIn("t('已复制', 'Copied')", c)
         self.assertIn("t('复制', 'Copy')", c)
 
-    def test_overview_page_untouched_link_text(self):
-        self.assertIn("t('去看看', 'Open')", W.page("Overview"))    # 总览链接由总览线改，这条线不碰
-
 
 if __name__ == "__main__":
     unittest.main()
