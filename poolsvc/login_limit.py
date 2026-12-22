@@ -91,8 +91,12 @@ def _announce(req, kind: str, key: str) -> None:
         return
     conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (LOGIN_LOCKED, target, now))
     text = "登录被锁定：%s 连续输错太多次，已锁 %d 分钟" % ("用户名 " + key if kind == "user" else "来源 " + key, LOCK_SECS // 60)
-    card = notify.build_card("[号池告警] 登录被锁定", notify.RED,
-                             [text, "**怎么处理**：看审计页有没有人在猜密码；是自己输错就等 15 分钟"],
-                             alerts._button_url(req.app, "audit"))
+    who = ("用户名 " + key, "Username " + key) if kind == "user" else ("来源 " + key, "Source " + key)
+    mins = LOCK_SECS // 60
+    cells = [("**%s**" % who[0], "**%s**" % who[1]), ("连续输错太多次", "Too many wrong passwords"),
+             ("<font color='red'>已锁 %d 分钟</font>" % mins, "<font color='red'>Locked for %d min</font>" % mins)]
+    fix = ("看审计页有没有人在猜密码；是自己输错就等 %d 分钟" % mins, "Check the Audit log for password guessing; if it was you, wait %d minutes" % mins)
+    card = notify.card_v2(("登录被锁定", "Login locked"), notify.RED,
+                          [notify.row(cells)] + alerts._footer(req.app, "audit", now, fix))
     if notify.send_card(req.app, "[号池告警] " + text, card):
         conn.execute("UPDATE alerts SET sent=1 WHERE type=? AND target=? AND created_at=?", (LOGIN_LOCKED, target, now))

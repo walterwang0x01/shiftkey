@@ -165,6 +165,52 @@ class FiveAlertsTest(AlertCase):
         self.assertEqual(self.rows(), [])
 
 
+class StopKeyMigrationTest(AlertCase):
+    """停借告警的对象从「号 id」改成「号 id|区域」：部署后老的未处理行接着用，不重发卡、不发恢复卡。"""
+
+    def stop(self, region, used=10000):
+        db.update_account_usage(self.conn, "ok0", used=used, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=self.clock.now(), region=region)
+
+    def old_row(self, sent=1):
+        self.conn.execute("INSERT INTO alerts(type, target, created_at, sent) VALUES (?,?,?,?)",
+                          (alerts.ACCOUNT_STOP, "ok0", self.clock.now(), sent))
+
+    def test_old_key_row_is_renamed_not_resent(self):
+        self.old_row()
+        self.stop("us-east-1")
+        out = self.run_alerts()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(out["new"], 0)
+        self.assertEqual(self.rows(alerts.ACCOUNT_STOP), [(alerts.ACCOUNT_STOP, "ok0|us-east-1", 1, 0)])
+        self.run_alerts()
+        self.assertEqual(self.sent, [])
+
+    def test_two_stopped_regions_share_the_old_row_and_stay_silent(self):
+        self.old_row()
+        self.stop("us-east-1")
+        self.stop("eu-central-1")
+        self.run_alerts()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(sorted(r[1] for r in self.rows(alerts.ACCOUNT_STOP)), ["ok0|eu-central-1", "ok0|us-east-1"])
+        self.assertTrue(all(r[3] == 0 for r in self.rows(alerts.ACCOUNT_STOP)))
+
+    def test_no_old_row_still_sends_new_card(self):
+        self.stop("us-east-1")
+        self.run_alerts()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_recovery_after_rename_is_a_normal_recovery(self):
+        self.old_row()
+        self.stop("us-east-1")
+        self.run_alerts()
+        self.stop("us-east-1", used=100)
+        out = self.run_alerts()
+        self.assertEqual(out["resolved"], 1)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("已恢复", self.sent[0])
+
+
 class DedupAndRecoverTest(AlertCase):
     def stop_account(self, used):
         db.update_account_usage(self.conn, "ok0", used=used, quota_limit=10000, overage=0,

@@ -22,18 +22,25 @@ class CardCase(A.AlertCase):
         return self.card(i)["header"]["template"]
 
     def button(self, i=-1):
-        return [e for e in self.card(i)["elements"] if e["tag"] == "action"]
+        return [e for e in notify.walk(self.card(i)) if e["tag"] == "button"]
+
+    def md(self, i=-1):
+        """卡片里所有 markdown 文字（中文），一条一项。"""
+        return [e["content"] for e in notify.walk(self.card(i)) if e["tag"] == "markdown"]
+
+    def title(self, i=-1):
+        return self.card(i)["header"]["title"]["content"]
 
 
 class ColorAndButtonTest(CardCase):
-    def check(self, color, page, word):
+    def check(self, color, page, word, button="去账号页"):
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.color(), color)
         self.assertIn(word, self.sent[0])
         btn = self.button()
-        self.assertEqual(btn[0]["actions"][0]["url"], "%s/#/%s" % (URL, page))
-        self.assertEqual(btn[0]["actions"][0]["text"]["content"], "打开号池")
-        self.assertIn("怎么处理", self.card()["elements"][0]["text"]["content"])
+        self.assertEqual(btn[0]["behaviors"][0]["default_url"], "%s/#/%s" % (URL, page))
+        self.assertEqual(btn[0]["text"]["content"], button)
+        self.assertIn("怎么处理", "\n".join(self.md()))
 
     def test_pool_low_orange(self):
         self.drop_accounts("ok2", "ok3")
@@ -50,19 +57,19 @@ class ColorAndButtonTest(CardCase):
         db.set_account_status(self.conn, "ok1", "relogin", now=self.clock.now())
         self.run_alerts()
         self.check("red", "accounts", "令牌失效")
-        self.assertIn("重新登录这个号", self.card()["elements"][0]["text"]["content"])
+        self.assertIn("重新登录这个号", "\n".join(self.md()))
 
     def test_device_offline_red(self):
         self.lease_device(renew_ago=9000)
         self.run_alerts()
-        self.check("red", "people", "没续租")
+        self.check("red", "people", "没续租", "去人员和设备页")
 
     def test_recon_orange(self):
         day = time_day(self.clock.now())
         self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES (?,?,?,?,?)",
                           (day, "ok0", 100, 40, 60))
         self.run_alerts()
-        self.check("orange", "reports", "对账差额")
+        self.check("orange", "reports", "对账差额", "去报告页")
 
     def test_feishu_red_and_admin_group_orange(self):
         now = self.clock.now()
@@ -158,12 +165,13 @@ class MergedCardsTest(CardCase):
         self.relogin("ok1", "ok2")
         self.run_alerts()
         self.assertEqual(len(self.sent), 1)
-        c = self.card()["elements"][0]["text"]["content"].split("\n")
-        self.assertEqual((self.color(), len(c)), ("red", 2))
-        for line, name in zip(c, ("好号1", "好号2")):
-            self.assertIn(name, line)
-            self.assertIn("怎么处理", line)
-        self.assertEqual(self.button()[0]["actions"][0]["url"], URL + "/#/accounts")
+        rows = [e for e in notify.walk(self.card()) if e["tag"] == "column_set"]
+        self.assertEqual((self.color(), len(rows)), ("red", 2))
+        for r, name in zip(rows, ("好号1", "好号2")):
+            self.assertIn(name, r["columns"][0]["elements"][0]["content"])
+        self.assertEqual(sum("怎么处理" in m for m in self.md()), 1)      # 办法只写一次
+        self.assertEqual(self.title(), "号池 2 项要处理")
+        self.assertEqual(self.button()[0]["behaviors"][0]["default_url"], URL + "/#/accounts")
         self.assertEqual(len(self.rows("token_invalid")), 2)
         self.assertEqual({r[2] for r in self.rows("token_invalid")}, {1})
 
@@ -174,9 +182,12 @@ class MergedCardsTest(CardCase):
         self.run_alerts()
         greens = [s for s in self.sent if s.card["header"]["template"] == "green"]
         self.assertEqual(len(greens), 1)
-        body = greens[0].card["elements"][0]["text"]["content"]
+        body = "\n".join(e["content"] for e in notify.walk(greens[0].card) if e["tag"] == "markdown")
         for name in ("好号0", "好号1", "好号2", "好号3"):
             self.assertIn(name, body)
+        rows = [e for e in notify.walk(greens[0].card) if e["tag"] == "column_set"]
+        self.assertEqual(len(rows), 4)                                    # 每个对象一行
+        self.assertEqual(greens[0].card["header"]["title"]["content"], "号池 4 项已恢复")
 
     def test_red_and_orange_in_one_pass_make_two_cards(self):
         self.relogin("ok1")
@@ -198,6 +209,79 @@ class MergedCardsTest(CardCase):
         self.assertEqual({r[2] for r in self.rows("token_invalid")}, {0})
         self.run_alerts()
         self.assertEqual(({r[2] for r in self.rows("token_invalid")}, len(self.sent), len(self.rows())), ({1}, 1, 2))
+
+
+class NewCardFormatTest(CardCase):
+    """卡片 2.0 新格式：标题说事、数字带千分位、区域写中文名、办法合并、备注写时间、中英文两套。"""
+
+    def stop(self, aid, region, used):
+        db.update_account_usage(self.conn, aid, used=used, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=self.clock.now(), region=region)
+
+    def test_title_says_what_happened_and_rows_use_region_names_and_formatted_numbers(self):
+        self.stop("ok0", "us-east-1", 15110.85)
+        self.stop("ok0", "eu-central-1", 10000)
+        self.run_alerts()
+        c = self.card()
+        self.assertEqual(c["schema"], "2.0")
+        self.assertEqual(self.title(), "好号0 两个区都停借了")
+        self.assertEqual(c["header"]["title"]["i18n"]["en_us"], "好号0: both regions stopped")
+        rows = [e for e in notify.walk(c) if e["tag"] == "column_set"]
+        cells = [[col["elements"][0]["content"] for col in r["columns"]] for r in rows]
+        flat = json.dumps(cells, ensure_ascii=False)
+        self.assertIn("美国", flat)
+        self.assertIn("欧洲", flat)
+        self.assertNotIn("15110.85", flat)
+        self.assertIn("15,110.9 / 10,000", flat)
+        self.assertIn("超 51%", flat)
+        self.assertIn("10,000 / 10,000", flat)
+        self.assertEqual(sum("怎么处理" in m for m in self.md()), 1)
+
+    def test_note_has_beijing_time_and_english_text_is_present(self):
+        self.stop("ok0", "us-east-1", 10000)
+        self.run_alerts()
+        notes = [e for e in notify.walk(self.card()) if e["tag"] == "markdown" and e.get("text_size") == "notation"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("北京时间", notes[0]["content"])
+        self.assertIn("Beijing time", notes[0]["i18n_content"]["en_us"])
+        self.assertEqual(self.button()[0]["text"]["i18n_content"]["en_us"], "Go to Accounts")
+
+    def test_quota_forecast_card_has_three_columns_and_a_sentence(self):
+        fc = {"will_run_out": True, "enough_data": True, "used_so_far": 38705.8, "daily_avg": 1791.09,
+              "predicted_month_total": 55523.8, "quota_total": 45000, "exhaust_date": "2026-12-26"}
+        orig = alerts.report_trend.forecast
+        alerts.report_trend.forecast = lambda conn, now: fc
+        self.addCleanup(setattr, alerts.report_trend, "forecast", orig)
+        self.run_alerts()
+        self.assertEqual((self.color(), self.title()), ("orange", "号池预计 12-26 用完"))
+        rows = [e for e in notify.walk(self.card()) if e["tag"] == "column_set"]
+        self.assertEqual(len(rows[0]["columns"]), 3)
+        text = "\n".join(self.md())
+        for want in ("本月已用", "38,706", "1,791", "55,524 / 45,000", "按现在速度约 **12-26** 用完", "按日均直线估算"):
+            self.assertIn(want, text)
+        self.assertEqual(self.button()[0]["behaviors"][0]["default_url"], URL + "/#/reports")
+
+    def test_button_goes_to_the_page_of_the_alert_type(self):
+        """停借去账号页，设备掉线去人员和设备页；不同页面混在一张卡里去总览。"""
+        self.lease_device(renew_ago=9000)
+        db.set_account_status(self.conn, "ok1", "relogin", now=self.clock.now())
+        self.run_alerts()
+        self.assertEqual(self.button()[0]["behaviors"][0]["default_url"], URL + "/#/overview")
+        self.assertEqual(self.button()[0]["text"]["content"], "去总览页")
+
+    def test_feishu_alert_button_goes_to_secrets_page(self):
+        self.conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)",
+                          (alerts.FEISHU_SYNC_FAILED, "sync", self.clock.now()))
+        self.run_alerts()
+        self.assertEqual(self.button()[0]["behaviors"][0]["default_url"], URL + "/#/sensitive")
+
+    def test_recovery_row_names_the_account_and_region(self):
+        self.stop("ok0", "us-east-1", 10000)
+        self.run_alerts()
+        self.stop("ok0", "us-east-1", 100)
+        self.run_alerts()
+        self.assertEqual(self.color(), "green")
+        self.assertEqual(self.title(), "好号0 · 美国 已恢复")
 
 
 class ThresholdApiTest(ADM.AdminCase):

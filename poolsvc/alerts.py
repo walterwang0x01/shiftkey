@@ -35,16 +35,27 @@ CARD_META = {
     ACCOUNT_STOP: ("号到线停借", notify.RED, "等额度重置，或到账号页加入新号", "accounts"),
     TOKEN_INVALID: ("号令牌失效", notify.RED, "到账号页重新登录这个号", "accounts"),
     DEVICE_OFFLINE: ("设备掉线", notify.RED, "到人员和设备页看这台设备，确认机器在线、网络通", "people"),
-    FEISHU_SYNC_FAILED: ("飞书同步出错", notify.RED, "到敏感参数页检查飞书应用 ID 和密钥", "people"),
+    FEISHU_SYNC_FAILED: ("飞书同步出错", notify.RED, "到敏感参数页检查飞书应用 ID 和密钥", "sensitive"),
     DEVICE_INSTALL_FAILED: ("设备装号失败", notify.RED, "到人员和设备页看这台设备的原因，到本机排查 kiro-cli 登录", "people"),
     CLIENT_UPGRADE_FAILED: ("客户端升级失败", notify.ORANGE, "到人员和设备页看这台设备的原因；旧程序还能用，修好后重新运行接入命令也行", "people"),
     POOL_LOW: ("池快空", notify.ORANGE, "到账号页加入新号", "accounts"),
     RECON_DIFF: ("对账差额过大", notify.ORANGE, "到报告页看这个号每天的差额", "reports"),
     QUOTA_FORECAST: ("月底前额度会用完", notify.ORANGE, "到报告页看每日用量和预测，必要时到账号页加入新号", "reports"),
-    ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "people"),
+    ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "sensitive"),
 }
 OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED)   # 这几类：同一对象只要还有一条未处理就不再新记、不再重发
 BEIJING = timezone(timedelta(hours=8))
+
+
+class Cond(str):
+    """一条告警的文字（纯文本版），.item 带卡片要用的字段（号名、区域、数字），卡片从这里排版。"""
+    item: dict = None
+
+
+def _c(text: str, **item) -> Cond:
+    c = Cond(text)
+    c.item = item
+    return c
 
 
 def _day_start(now: float) -> float:
@@ -115,6 +126,31 @@ def _stop_target(aid: str, region: str) -> str:
     return "%s|%s" % (aid, region) if region else aid
 
 
+def _migrate_stop_keys(conn, cond: dict, now: float) -> set:
+    """停借告警改键（号 id -> 号|区域）后的一次性接续：号上有老写法的未处理行，就把它改成新键接着用。
+    号的其余停借区域补一行已发出的记录。返回这一轮不该再记新行、不该再发卡的新键。"""
+    done = set()
+    by_acct = {}
+    for typ, target in cond:
+        if typ == ACCOUNT_STOP and "|" in target:
+            by_acct.setdefault(target.partition("|")[0], []).append(target)
+    for aid, targets in by_acct.items():
+        old = conn.execute("SELECT MAX(id) FROM alerts WHERE type=? AND target=? AND handled=0",
+                           (ACCOUNT_STOP, aid)).fetchone()[0]
+        if old is None:
+            continue
+        for tg in sorted(targets):
+            if conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled=0", (ACCOUNT_STOP, tg)).fetchone():
+                continue        # 新键已有未处理行：不动
+            if old is not None:
+                conn.execute("UPDATE alerts SET target=? WHERE id=?", (tg, old))
+                old = None
+            else:
+                conn.execute("INSERT INTO alerts(type, target, created_at, sent) VALUES (?,?,?,1)", (ACCOUNT_STOP, tg, now))
+            done.add((ACCOUNT_STOP, tg))
+    return done
+
+
 def close_account_alerts(conn, aid: str, now: float, actor: str = "system") -> int:
     """号被移出或删除：它的未处理告警直接标已处理，不发恢复卡（号已经不在了，说「已恢复」是错的）。审计记一条。"""
     ids = [r[0] for r in conn.execute(
@@ -153,8 +189,8 @@ def _conditions(conn, cfg, now: float) -> dict:
     low = config.get(conn, cfg, "alert_pool_low_threshold")
     n, unknown = alert_pool_counts(conn, cfg, now)
     if n < low:
-        out[(POOL_LOW, "pool")] = "池快空：可借的号只剩 %d 个（阈值 %d）%s" % (
-            n, int(low), "，另有 %d 个号读数未知" % unknown if unknown else "")
+        out[(POOL_LOW, "pool")] = _c("池快空：可借的号只剩 %d 个（阈值 %d）%s" % (
+            n, int(low), "，另有 %d 个号读数未知" % unknown if unknown else ""), n=n, low=int(low), unknown=unknown)
     sc = sched_cfg(conn, cfg)
     for r in conn.execute("SELECT %s FROM accounts WHERE status='available'" % scheduler.ACCOUNT_COLS).fetchall():
         a = scheduler._acct_row(r)
@@ -165,13 +201,15 @@ def _conditions(conn, cfg, now: float) -> dict:
             if used < stop_at:
                 continue
             where = sl["region"] or "区域未读到"
-            out[(ACCOUNT_STOP, _stop_target(aid, sl["region"]))] = "号 %s（%s）已用 %g，到停借线 %g，已停借" % (
-                alias, where, used, stop_at)
+            out[(ACCOUNT_STOP, _stop_target(aid, sl["region"]))] = _c("号 %s（%s）已用 %g，到停借线 %g，已停借" % (
+                alias, where, used, stop_at), alias=alias, region=sl["region"], used=used, stop_at=stop_at)
     fc = report_trend.forecast(conn, now)
     if fc["will_run_out"] and fc["enough_data"]:
-        out[(QUOTA_FORECAST, "pool")] = (
+        out[(QUOTA_FORECAST, "pool")] = _c(
             "月底前额度会用完：本月已用 %g，日均 %g，按日均直线估月底会用 %g，号池总额度 %g，约 %s（北京时间）用完"
-            % (fc["used_so_far"], fc["daily_avg"], fc["predicted_month_total"], fc["quota_total"], fc["exhaust_date"]))
+            % (fc["used_so_far"], fc["daily_avg"], fc["predicted_month_total"], fc["quota_total"], fc["exhaust_date"]),
+            used=fc["used_so_far"], avg=fc["daily_avg"], predicted=fc["predicted_month_total"], total=fc["quota_total"],
+            date=fc["exhaust_date"])
     offline = config.get(conn, cfg, "alert_offline_secs")
     # 「持有租约」= 租约没被撤销。不看 expires_at：默认租约 2 小时、掉线线也是 2 小时，续不上租约就先到期，
     # 加上到期条件会让默认配置下永远不告警（v8 第 8.2 节：持有租约的设备超过 2 小时没续租）。
@@ -181,20 +219,23 @@ def _conditions(conn, cfg, now: float) -> dict:
             "JOIN leases l ON l.device_id=d.id AND l.revoked_at IS NULL "
             "WHERE d.revoked=0 GROUP BY d.id"):
         if last is not None and now - last > offline:
-            tail = ("持有的租约 %s（北京时间）到期" % datetime.fromtimestamp(exp, BEIJING).strftime("%H:%M")
-                    if now < exp + grace else "租约已过期，名额已放回")
-            out[(DEVICE_OFFLINE, did)] = "设备 %s 已 %d 分钟没续租，%s" % (name or did, (now - last) // 60, tail)
+            until = datetime.fromtimestamp(exp, BEIJING).strftime("%H:%M") if now < exp + grace else ""
+            tail = "持有的租约 %s（北京时间）到期" % until if until else "租约已过期，名额已放回"
+            out[(DEVICE_OFFLINE, did)] = _c("设备 %s 已 %d 分钟没续租，%s" % (name or did, (now - last) // 60, tail),
+                                            name=name or did, minutes=int((now - last) // 60), until=until)
     for did, name, n, reason in conn.execute(
             "SELECT id, name, install_fail_count, install_fail_reason FROM devices WHERE revoked=0 "
             "AND install_fail_count >= ? AND install_fail_at > ?",
             (relogin_guard.MAX_FAILS, now - relogin_guard.BLOCK_SECS)):
-        out[(DEVICE_INSTALL_FAILED, did)] = "设备 %s 连续 %d 次装不上借来的号，已暂停给它借新号：%s" % (name or did, n, reason)
+        out[(DEVICE_INSTALL_FAILED, did)] = _c("设备 %s 连续 %d 次装不上借来的号，已暂停给它借新号：%s" % (name or did, n, reason),
+                                               name=name or did, n=n, reason=reason or "")
     for did, name, reason in conn.execute(
             "SELECT id, name, upgrade_fail_reason FROM devices WHERE revoked=0 AND deleted_at IS NULL "
             "AND upgrade_fail_at IS NOT NULL"):
-        out[(CLIENT_UPGRADE_FAILED, did)] = "设备 %s 的号池客户端自动升级失败，还在用旧程序：%s" % (name or did, reason or "原因未报")
+        out[(CLIENT_UPGRADE_FAILED, did)] = _c("设备 %s 的号池客户端自动升级失败，还在用旧程序：%s" % (name or did, reason or "原因未报"),
+                                               name=name or did, reason=reason or "")
     for aid, alias in conn.execute("SELECT id, alias FROM accounts WHERE status='relogin'"):
-        out[(TOKEN_INVALID, aid)] = "号 %s 令牌失效，需要重新登录" % alias
+        out[(TOKEN_INVALID, aid)] = _c("号 %s 令牌失效，需要重新登录" % alias, alias=alias)
     for typ, target in conn.execute("SELECT type, target FROM alerts WHERE handled=0 AND type IN (?,?)",
                                     (FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL)):
         out[(typ, target)] = EXTERNAL_TEXT[typ]
@@ -205,8 +246,9 @@ def _conditions(conn, cfg, now: float) -> dict:
             "FROM recon r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.day >= ? "
             "GROUP BY r.account_id", (since,)):
         if delta > 0 and abs(diff) / delta > ratio:
-            out[(RECON_DIFF, aid)] = "号 %s 近 %d 天对账差额 %g，占已用增量 %d%%（阈值 %d%%）" % (
-                alias, RECON_WINDOW_DAYS, diff, round(abs(diff) / delta * 100), round(ratio * 100))
+            out[(RECON_DIFF, aid)] = _c("号 %s 近 %d 天对账差额 %g，占已用增量 %d%%（阈值 %d%%）" % (
+                alias, RECON_WINDOW_DAYS, diff, round(abs(diff) / delta * 100), round(ratio * 100)),
+                alias=alias, days=RECON_WINDOW_DAYS, diff=diff, pct=round(abs(diff) / delta * 100), ratio=round(ratio * 100))
     return out
 
 
@@ -215,25 +257,166 @@ def _button_url(app, page: str) -> str:
     return "%s/#/%s" % (base, page) if base else ""
 
 
-def _alert_card(app, typ: str, text: str) -> dict:
-    title, color, fix, page = CARD_META[typ]
-    return notify.build_card("[号池告警] " + title, color, [text, "**怎么处理**：" + fix], _button_url(app, page))
+PAGE_NAME = {"accounts": ("账号页", "Accounts"), "people": ("人员和设备页", "People and devices"), "reports": ("报告页", "Reports"),
+             "audit": ("审计页", "Audit log"), "sensitive": ("敏感参数页", "Secrets"), "overview": ("总览页", "Overview")}
+FIX_EN = {
+    ACCOUNT_STOP: "Wait for the quota reset, or add a new account on the Accounts page",
+    TOKEN_INVALID: "Re-login this account on the Accounts page",
+    DEVICE_OFFLINE: "Check the device on the People and devices page; make sure the machine is online",
+    FEISHU_SYNC_FAILED: "Check the Feishu app ID and secret on the Secrets page",
+    DEVICE_INSTALL_FAILED: "Check the device and the reason on the People and devices page, then check the kiro-cli login on that machine",
+    CLIENT_UPGRADE_FAILED: "Check the reason on the People and devices page; the old client still works, or re-run the install command after fixing it",
+    POOL_LOW: "Add accounts on the Accounts page",
+    RECON_DIFF: "See the daily gap of this account on the Reports page",
+    QUOTA_FORECAST: "See daily usage and the forecast on the Reports page; add accounts if needed",
+    ADMIN_GROUP_SMALL: "Check the admin Feishu group ID on the Secrets page; keep at least 2 admins",
+}
+TYPE_EN = {
+    ACCOUNT_STOP: "Account stopped", TOKEN_INVALID: "Token invalid", DEVICE_OFFLINE: "Device offline",
+    FEISHU_SYNC_FAILED: "Feishu sync failed", DEVICE_INSTALL_FAILED: "Device install failed", POOL_LOW: "Pool nearly empty",
+    RECON_DIFF: "Reconciliation gap", QUOTA_FORECAST: "Quota runs out", ADMIN_GROUP_SMALL: "Too few admins",
+    CLIENT_UPGRADE_FAILED: "Client upgrade failed",
+}
+REGION_NAME = {"us-east-1": ("美国", "US"), "eu-central-1": ("欧洲", "Europe")}
 
 
-COLOR_NAME = {notify.RED: "红色", notify.ORANGE: "橙色"}
+def _num(x, nd: int = 1) -> str:
+    """千分位，最多 nd 位小数，末尾的 0 去掉：15110.85 -> 15,110.9；10000.0 -> 10,000。"""
+    s = "{:,.{}f}".format(float(x), nd)
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def _region(r: str) -> tuple:
+    return REGION_NAME.get(r, (r, r)) if r else ("区域未读到", "Region unknown")
+
+
+def _hue(pair: tuple, color: str) -> tuple:
+    return tuple("<font color='%s'>%s</font>" % (color, x) for x in pair)
+
+
+def _stamp(now: float) -> str:
+    return datetime.fromtimestamp(now, BEIJING).strftime("%m-%d %H:%M")
+
+
+def _footer(app, page: str, now: float, fix: tuple = None, note: tuple = ("", "")) -> list:
+    """卡片底部：怎么处理（一次）、灰色备注（发出时间，北京时间）、直达页面的按钮。"""
+    out = []
+    if fix:
+        out.append(notify.md(("**怎么处理**：" + fix[0], "**What to do**: " + fix[1])))
+    zh, en = note
+    out.append(notify.md((zh + "发出时间 " + _stamp(now) + "（北京时间）", en + "Sent " + _stamp(now) + " (Beijing time)"), "notation"))
+    url = _button_url(app, page)
+    if url:
+        name = PAGE_NAME.get(page, PAGE_NAME["overview"])
+        out.append(notify.button(("去" + name[0], "Go to " + name[1]), url))
+    return out
+
+
+def _item(text) -> dict:
+    return getattr(text, "item", None) or {}
+
+
+def _alert_row(typ: str, text) -> list:
+    """一条告警一行：对象（号名 + 区域中文名）、数字、状态。月底预测是三栏数字加一句话。"""
+    it = _item(text)
+    if typ == ACCOUNT_STOP:
+        rg = _region(it["region"])
+        over = it["used"] > it["stop_at"] and it["stop_at"] > 0
+        num = "%s / %s" % (_num(it["used"]), _num(it["stop_at"]))
+        pct = round((it["used"] - it["stop_at"]) / it["stop_at"] * 100) if over else 0
+        return [notify.row([("**%s** · %s" % (it["alias"], rg[0]), "**%s** · %s" % (it["alias"], rg[1])),
+                            (num + ("　超 %d%%" % pct if over else ""), num + ("  over %d%%" % pct if over else "")),
+                            _hue(("已停借", "Stopped"), "red")])]
+    if typ == TOKEN_INVALID:
+        return [notify.row([("**%s**" % it["alias"],) * 2, ("令牌失效", "Token invalid"), _hue(("要重新登录", "Re-login needed"), "red")])]
+    if typ == RECON_DIFF:
+        return [notify.row([("**%s**" % it["alias"],) * 2,
+                            ("近 %d 天差额 %s" % (it["days"], _num(it["diff"])), "%d-day gap %s" % (it["days"], _num(it["diff"]))),
+                            _hue(("占增量 %d%%，阈值 %d%%" % (it["pct"], it["ratio"]), "%d%% of growth, limit %d%%" % (it["pct"], it["ratio"])), "orange")])]
+    if typ == POOL_LOW:
+        extra = (("，另有 %d 个读数未知" % it["unknown"], ", %d unread" % it["unknown"]) if it["unknown"] else ("", ""))
+        return [notify.row([("**号池**", "**Pool**"),
+                            ("可借 %d 个 / 阈值 %d%s" % (it["n"], it["low"], extra[0]), "%d lendable / limit %d%s" % (it["n"], it["low"], extra[1])),
+                            _hue(("偏少", "Low"), "orange")])]
+    if typ == DEVICE_OFFLINE:
+        st = (("租约 %s 到期" % it["until"], "Lease ends %s" % it["until"]) if it["until"] else ("租约已过期，名额已放回", "Lease expired, slot released"))
+        return [notify.row([("**设备 %s**" % it["name"], "**Device %s**" % it["name"]),
+                            ("%d 分钟没续租" % it["minutes"], "No renewal for %d min" % it["minutes"]), _hue(st, "red")])]
+    if typ == DEVICE_INSTALL_FAILED:
+        return [notify.row([("**设备 %s**" % it["name"], "**Device %s**" % it["name"]),
+                            ("连续 %d 次装不上借来的号" % it["n"], "%d install failures in a row" % it["n"]),
+                            _hue(("已暂停借号：%s" % it["reason"], "Lending paused: %s" % it["reason"]), "red")])]
+    if typ == CLIENT_UPGRADE_FAILED:
+        return [notify.row([("**设备 %s**" % it["name"], "**Device %s**" % it["name"]), ("号池客户端自动升级失败", "Client auto-upgrade failed"),
+                            _hue(("还在用旧程序：%s" % (it["reason"] or "原因未报"), "Still on the old client: %s" % (it["reason"] or "no reason reported")), "orange")])]
+    if typ == QUOTA_FORECAST:
+        day = (it["date"] or "")[5:]
+        return [notify.row([("本月已用\n**%s**" % _num(it["used"], 0), "Used this month\n**%s**" % _num(it["used"], 0)),
+                            ("日均\n**%s**" % _num(it["avg"], 0), "Daily average\n**%s**" % _num(it["avg"], 0)),
+                            ("预计月底 / 总额\n**%s / %s**" % (_num(it["predicted"], 0), _num(it["total"], 0)),
+                             "Month-end estimate / total\n**%s / %s**" % (_num(it["predicted"], 0), _num(it["total"], 0)))], (2, 2, 3)),
+                notify.md(("按现在速度约 **%s** 用完" % day, "At this pace it runs out around **%s**" % day))]
+    return [notify.md((str(text), str(text)))]       # 飞书同步、管理员群：只有一句话
+
+
+def _headlines(items: list) -> list:
+    """每条告警说的事；同一个号的几个区一起停借，合成一句。"""
+    stops = {}
+    for typ, text in items:
+        if typ == ACCOUNT_STOP:
+            stops.setdefault(_item(text)["alias"], []).append(_item(text)["region"])
+    out, done = [], set()
+    for typ, text in items:
+        it = _item(text)
+        if typ == ACCOUNT_STOP:
+            a = it["alias"]
+            if a in done:
+                continue
+            done.add(a)
+            n = len(stops[a])
+            rg = _region(stops[a][0])
+            out.append(("%s 两个区都停借了" % a, "%s: both regions stopped" % a) if n == 2 else
+                       ("%s 有 %d 个区停借了" % (a, n), "%s: %d regions stopped" % (a, n)) if n > 2 else
+                       ("%s（%s）停借了" % (a, rg[0]), "%s (%s) stopped" % (a, rg[1])))
+        elif typ == TOKEN_INVALID:
+            out.append(("%s 要重新登录" % it["alias"], "%s needs re-login" % it["alias"]))
+        elif typ == RECON_DIFF:
+            out.append(("%s 对账差额过大" % it["alias"], "%s: reconciliation gap too high" % it["alias"]))
+        elif typ == POOL_LOW:
+            out.append(("号池可借的号只剩 %d 个" % it["n"], "Only %d lendable accounts left" % it["n"]))
+        elif typ == DEVICE_OFFLINE:
+            out.append(("设备 %s 掉线了" % it["name"], "Device %s is offline" % it["name"]))
+        elif typ == DEVICE_INSTALL_FAILED:
+            out.append(("设备 %s 装号失败，已暂停借号" % it["name"], "Device %s failed to install, lending paused" % it["name"]))
+        elif typ == CLIENT_UPGRADE_FAILED:
+            out.append(("设备 %s 升级失败，还在用旧程序" % it["name"], "Device %s failed to upgrade, still on the old client" % it["name"]))
+        elif typ == QUOTA_FORECAST:
+            day = (it["date"] or "")[5:]
+            out.append(("号池预计 %s 用完" % day, "Pool quota runs out around %s" % day))
+        else:
+            out.append((CARD_META[typ][0], TYPE_EN[typ]))
+    return out
+
+
+def _alert_card(app, color: str, items: list, now: float) -> dict:
+    """告警卡：标题说事，每条一行，怎么处理放底部一次（相同的办法合并），灰色备注发出时间，按钮直达页面。"""
+    heads = _headlines(items)
+    title = heads[0] if len(heads) == 1 else ("号池 %d 项要处理" % len(heads), "%d items need attention in the pool" % len(heads))
+    body = [e for typ, text in items for e in _alert_row(typ, text)]
+    fixes = []
+    for typ, _ in items:
+        f = (CARD_META[typ][2], FIX_EN[typ])
+        if f not in fixes:
+            fixes.append(f)
+    fix = ("；".join(f[0] for f in fixes), "; ".join(f[1] for f in fixes))
+    note = ("按日均直线估算 · ", "Straight-line estimate from the daily average · ") if any(t == QUOTA_FORECAST for t, _ in items) else ("", "")
+    return notify.card_v2(title, color, body + _footer(app, _merged_page(items), now, fix, note))
 
 
 def _merged_page(items) -> str:
-    """合并卡片的按钮页面：条目都去同一页就去那页，否则去总览。"""
+    """卡片按钮的页面：条目都去同一页就去那页，否则去总览。"""
     pages = {CARD_META[typ][3] for typ, _ in items}
     return pages.pop() if len(pages) == 1 else "overview"
-
-
-def _merged_alert_card(app, color: str, items: list) -> dict:
-    """同一轮、同一颜色的多条告警合成一张卡：一行一个号或设备，写清数字、阈值和处理办法。"""
-    lines = ["• %s　**怎么处理**：%s" % (text, CARD_META[typ][2]) for typ, text in items]
-    title = "[号池告警] %d 条%s告警" % (len(items), COLOR_NAME[color])
-    return notify.build_card(title, color, lines, _button_url(app, _merged_page(items)))
 
 
 def _target_label(conn, typ: str, target: str) -> str:
@@ -251,16 +434,29 @@ def _target_label(conn, typ: str, target: str) -> str:
     return CARD_META[typ][0]
 
 
-def _send_recovery(conn, app, items: list) -> None:
+def _target_pair(conn, typ: str, target: str) -> tuple:
+    """恢复卡里的对象名（中文, 英文）：号写「号名 · 区域中文名」，设备写设备名。"""
+    if typ in (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF):
+        aid, _, region = target.partition("|")
+        row = conn.execute("SELECT alias FROM accounts WHERE id=?", (aid,)).fetchone()
+        alias = row[0] if row else aid
+        rg = _region(region) if region else None
+        return ("**%s**%s" % (alias, " · " + rg[0] if rg else ""), "**%s**%s" % (alias, " · " + rg[1] if rg else ""))
+    label = _target_label(conn, typ, target)
+    return ("**%s**" % label, "**%s**" % label)
+
+
+def _send_recovery(conn, app, items: list, now: float) -> None:
     """恢复卡片：同一轮恢复的合成一张绿卡。只发一次，失败不重试、不影响主流程。"""
     try:
         texts = ["%s：%s 已恢复" % (CARD_META[typ][0], _target_label(conn, typ, target)) for typ, target in items]
         pairs = [(typ, t) for (typ, _), t in zip(items, texts)]
-        if len(texts) == 1:
-            title, lines = "[号池告警] 已恢复", texts
-        else:
-            title, lines = "[号池告警] %d 项已恢复" % len(texts), ["• " + t for t in texts]
-        card = notify.build_card(title, notify.GREEN, lines, _button_url(app, _merged_page(pairs)))
+        objs = [_target_pair(conn, typ, target) for typ, target in items]
+        heads = ("%s 已恢复" % objs[0][0].replace("**", ""), "%s recovered" % objs[0][1].replace("**", "")) if len(items) == 1 else (
+            "号池 %d 项已恢复" % len(items), "%d items recovered in the pool" % len(items))
+        body = [notify.row([o, (CARD_META[typ][0], TYPE_EN[typ]), _hue(("已恢复", "Recovered"), "green")])
+                for o, (typ, _) in zip(objs, items)]
+        card = notify.card_v2(heads, notify.GREEN, body + _footer(app, _merged_page(pairs), now))
         notify.send_card(app, "[号池告警] " + "；".join(texts), card)
     except Exception:
         pass
@@ -274,10 +470,11 @@ def check_alerts(conn, app, now: float) -> dict:
     day0 = _day_start(now)
     new = resolved = 0
     texts = {}
+    migrated = _migrate_stop_keys(conn, cond, now)
     for (typ, target), text in cond.items():
         texts[(typ, target)] = text
-        if typ in EXTERNAL_TEXT:
-            continue        # 行已由同步任务记好，不重复记
+        if typ in EXTERNAL_TEXT or (typ, target) in migrated:
+            continue        # 外部行已由同步任务记好；改键接上的行不重复记
         if typ in OPEN_ONCE:
             seen = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled=0", (typ, target)).fetchone()
         else:
@@ -312,14 +509,14 @@ def check_alerts(conn, app, now: float) -> dict:
         groups.setdefault(CARD_META[typ][1], []).append((aid, typ, body))
     for color, rows in groups.items():
         items = [(typ, body) for _, typ, body in rows]
-        card = _alert_card(app, *items[0]) if len(rows) == 1 else _merged_alert_card(app, color, items)
+        card = _alert_card(app, color, items, now)
         text = "[号池告警] " + "\n".join(body for _, body in items)
         if notify.send_card(app, text, card):       # 失败：这几行都保持未发，下一轮一起补发
             for aid, _, _ in rows:
                 conn.execute("UPDATE alerts SET sent=1 WHERE id=?", (aid,))
             sent += len(rows)
     if recovered:
-        _send_recovery(conn, app, recovered)
+        _send_recovery(conn, app, recovered, now)
     return {"new": new, "sent": sent, "resolved": resolved}
 
 

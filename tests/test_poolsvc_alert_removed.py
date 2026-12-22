@@ -108,7 +108,8 @@ class StopRegionTest(A.AlertCase):
                           (alerts.ACCOUNT_STOP, "s1", now - 60))        # 升级前的老写法：目标只有号 id
         self.run_alerts()
         self.assertFalse(any("已恢复" in t for t in self.sent))
-        self.assertEqual([r[3] for r in self.rows(alerts.ACCOUNT_STOP)], [1, 0])
+        self.assertEqual(self.sent, [])         # 老行改成新键接着用：不发新卡
+        self.assertEqual([(r[1], r[3]) for r in self.rows(alerts.ACCOUNT_STOP)], [("s1|us-east-1", 0)])
 
 
 class CollapseScopeTest(A.AlertCase):

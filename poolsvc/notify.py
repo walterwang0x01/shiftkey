@@ -32,6 +32,50 @@ def build_card(title: str, color: str, lines: list, button_url: str = "") -> dic
     return {"header": {"title": {"tag": "plain_text", "content": title}, "template": color}, "elements": elements}
 
 
+def t2(zh: str, en: str) -> dict:
+    """一段文字的中英文两套：content 写中文，i18n_content 按客户端语言取。"""
+    return {"content": zh, "i18n_content": {"zh_cn": zh, "en_us": en}}
+
+
+def md(pair, size: str = "") -> dict:
+    """markdown 组件。pair 是 (中文, 英文)。size 可写 notation（灰色小字备注）。"""
+    e = dict({"tag": "markdown"}, **t2(*pair))
+    if size:
+        e["text_size"] = size
+    return e
+
+
+def row(cells, weights=(3, 3, 2)) -> dict:
+    """一行多栏：cells 里每格是一个 (中文, 英文)。"""
+    return {"tag": "column_set", "flex_mode": "none", "columns": [
+        {"tag": "column", "width": "weighted", "weight": w, "vertical_align": "top", "elements": [md(c)]}
+        for c, w in zip(cells, weights)]}
+
+
+def button(pair, url: str) -> dict:
+    return {"tag": "button", "type": "primary", "text": dict({"tag": "plain_text"}, **t2(*pair)),
+            "behaviors": [{"type": "open_url", "default_url": url}]}
+
+
+def card_v2(title, color: str, elements: list) -> dict:
+    """飞书卡片 JSON 2.0。title 是 (中文, 英文)；摘要（聊天列表里的预览）同标题。"""
+    zh, en = title
+    return {"schema": "2.0",
+            "config": {"width_mode": "fill", "summary": t2(zh, en)},
+            "header": {"title": {"tag": "plain_text", "content": zh, "i18n": {"zh_cn": zh, "en_us": en}}, "template": color},
+            "body": {"elements": elements}}
+
+
+def walk(card: dict):
+    """卡片里所有组件（含分栏里的），测试和核对用。"""
+    def rec(els):
+        for e in els:
+            yield e
+            for c in e.get("columns", []):
+                yield from rec(c.get("elements", []))
+    yield from rec(card.get("body", {}).get("elements", card.get("elements", [])))
+
+
 def _post_webhook(url: str, text: str) -> None:
     card = getattr(text, "card", None)
     payload = ({"msg_type": "interactive", "card": card} if card
