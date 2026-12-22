@@ -8,10 +8,11 @@ import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
 import { fmt, regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
-import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText } from '../lib/devices.js';
+import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, personLabel } from '../lib/devices.js';
+import { setFocus } from '../lib/focus.js';
 
 export default function People() {
-  const { t, lang, mobile, isAdmin } = useApp();
+  const { t, lang, mobile, isAdmin, go } = useApp();
   const { message } = AntApp.useApp();
   const list = useLoad(() => fetchAll('/api/v1/web/people', 100), []);
   const people = list.data || [];
@@ -42,7 +43,7 @@ export default function People() {
 
   const columns = [
     { title: t('人员', 'Person'), key: 'p', sorter: (a, b) => a.person.name.localeCompare(b.person.name), render: (_, d) => (
-      <Space direction="vertical" size={0}><b>{d.person.name}</b><Tag bordered={false} color={d.person.status === 'active' ? 'success' : 'error'} style={{ width: 'fit-content' }}>{d.person.status === 'active' ? t('正常', 'Active') : t('已停用', 'Disabled')}</Tag></Space>) },
+      <Space direction="vertical" size={0}><b>{personLabel(d.person.name, lang)}</b><Tag bordered={false} color={d.person.status === 'active' ? 'success' : 'error'} style={{ width: 'fit-content' }}>{d.person.status === 'active' ? t('正常', 'Active') : t('已停用', 'Disabled')}</Tag></Space>) },
     { title: t('设备', 'Device'), dataIndex: 'name', sorter: (a, b) => a.name.localeCompare(b.name), render: (v, d) => (
       <span>{v} <Typography.Text type="secondary" style={{ fontSize: 12 }}>({d.os})</Typography.Text>{d.revoked && <Tag color="error" bordered={false} style={{ marginLeft: 6 }}>{t('已吊销', 'Revoked')}</Tag>}
         {neverConnected(d) && <Tooltip title={neverConnectedTip(lang)}><Tag color="warning" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-never-' + d.device_id}>{neverConnectedText(lang)}</Tag></Tooltip>}
@@ -58,7 +59,10 @@ export default function People() {
     { title: t('现在借的号（区域）', 'Borrowing (region)'), key: 'l', render: (_, d) => {
       if (d.revoked) return null;
       if (!d.lease) return <Typography.Text type="secondary">{t('没借号', 'No lease')}</Typography.Text>;
-      return <Tag color="processing" bordered={false}>{d.lease.alias} · {regionName(d.lease.region, lang)}</Tag>; } },
+      return (<Tooltip title={t('点一下，去账号页看这个号', 'Click to see this account on the Accounts page')}>
+        <Tag color="processing" bordered={false} style={{ cursor: 'pointer' }} role="link" tabIndex={0} data-testid={'people-lease-' + d.device_id}
+          onClick={() => { setFocus(d.lease.alias); go('accounts'); }} onKeyDown={(e) => { if (e.key === 'Enter') { setFocus(d.lease.alias); go('accounts'); } }}>
+          {d.lease.alias} · {regionName(d.lease.region, lang)}</Tag></Tooltip>); } },
     { title: t('最后续借', 'Last renewal'), dataIndex: 'last_renew_at', sorter: (a, b) => Date.parse(a.last_renew_at || 0) - Date.parse(b.last_renew_at || 0), render: (v, d) => <span data-testid={'people-renew-' + d.device_id}>{ago(v, lang, t('从没接上', 'Never'))}</span> },
     { title: t('最后上报', 'Last report'), dataIndex: 'last_report_at', sorter: (a, b) => Date.parse(a.last_report_at || 0) - Date.parse(b.last_report_at || 0), render: (v) => ago(v, lang, t('没有上报', 'Never')) },
     { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} accounts={accounts} />) },
@@ -93,9 +97,11 @@ export default function People() {
         <Table rowKey="device_id" size="middle" dataSource={rows} columns={columns} scroll={{ x: 760 }} data-testid="people-table"
           onRow={(d) => ({ 'data-testid': 'people-row-' + d.device_id, style: d.revoked ? { opacity: 0.55 } : undefined })}
           pagination={{ pageSize: 8, showSizeChanger: true, showTotal: (n) => t(`共 ${n} 台`, `${n} total`), size: mobile ? 'small' : 'default' }}
+          summary={() => (noDevice.length > 0 ? (
+            <Table.Summary><Table.Summary.Row data-testid="people-no-device"><Table.Summary.Cell index={0} colSpan={columns.length}>
+              <Typography.Text type="secondary">{noDevice.map((p) => personLabel(p.name, lang)).join(lang === 'zh' ? '、' : ', ')}{t('：暂无设备', ': no device yet')}</Typography.Text>
+            </Table.Summary.Cell></Table.Summary.Row></Table.Summary>) : null)}
           locale={{ emptyText: <Empty description={all.length === 0 ? t('还没有人带设备进来。成员到「接入」页复制一条命令；服务器用「服务器」页的一次性命令。', 'Nobody has joined yet. Members copy the command on the Connect page; servers use the one-time command on the Servers page.') : t('没有符合条件的设备', 'No matching devices')} /> }} />
-        {noDevice.length > 0 && <Alert style={{ marginTop: 12 }} type="info" showIcon data-testid="people-no-device"
-          message={t(`${noDevice.map((p) => p.name).join('、')} 还没有设备。让 TA 打开「接入」页，复制那条命令运行。`, `${noDevice.map((p) => p.name).join(', ')} have no device yet. Ask them to open the Connect page and run its command.`)} />}
       </Card>
       <DeviceDrawer dev={drawer} onClose={() => setDrawer(null)} onSaved={list.reload} />
       <Modal open={!!renameDev} title={t('改设备名 ', 'Rename device ') + (renameDev ? renameDev.name : '')} onCancel={() => setRenameDev(null)} okText={t('保存', 'Save')} cancelText={t('取消', 'Cancel')}

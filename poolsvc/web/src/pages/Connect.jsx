@@ -2,6 +2,7 @@ import React from 'react';
 import { Card, Row, Col, Typography, Alert } from 'antd';
 import { Page } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
+import CopyBlock from '../components/CopyBlock.jsx';
 
 // 所有登录的人都能看。命令里的地址就是你现在打开的这个号池。
 export default function Connect() {
@@ -19,7 +20,7 @@ export default function Connect() {
         {cols.map(([k, title, extra]) => (
           <Col xs={24} md={12} key={k}>
             <Card title={title} style={{ marginBottom: 16 }} data-testid={'connect-' + k}>
-              <Typography.Paragraph code copyable style={{ wordBreak: 'break-all' }} data-testid={'connect-cmd-' + k}>{cmd}</Typography.Paragraph>
+              <CopyBlock text={cmd} testid={'connect-cmd-' + k} />
               <Typography.Paragraph>{t('这条命令会：', 'This command will:')}</Typography.Paragraph>
               <ol style={{ paddingInlineStart: 20 }}>
                 <li>{t('找 python3；缺 cryptography 就在自己的目录建 venv 装上。', 'Find python3; create a venv with cryptography if it is missing.')}</li>

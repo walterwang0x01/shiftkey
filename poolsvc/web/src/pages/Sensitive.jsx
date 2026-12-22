@@ -5,6 +5,7 @@ import { useLoad } from '../useLoad.js';
 import { Page } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { ago } from '../lib/format.js';
+import { clearConsequence } from '../lib/sensitive.js';
 
 const LABELS = {
   public_url: ['服务公网地址', 'Public URL', 'https:// 开头，飞书登录回调用它拼地址', 'Starts with https://. Used for the Feishu login callback.'],
@@ -39,19 +40,21 @@ export default function Sensitive() {
     { title: t('参数', 'Setting'), key: 'k', render: (_, it) => <div><b>{name(it.key)}</b><div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{lang === 'zh' ? L(it.key)[2] : L(it.key)[3]}</Typography.Text></div></div> },
     { title: t('状态', 'Status'), key: 's', width: 190, render: (_, it) => { const s = SOURCE[it.source] || [it.source, it.source, 'default']; return <div data-testid={'settings-state-' + it.key}><Tag color={s[2]} bordered={false}>{lang === 'zh' ? s[0] : s[1]}</Tag>{it.updated_at && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{ago(it.updated_at, lang)}</Typography.Text></div>}</div>; } },
     { title: t('当前值', 'Current value'), key: 'v', responsive: ['md'], render: (_, it) => <span data-testid={'settings-value-' + it.key}>{it.secret ? (it.set ? t('（不显示）', '(hidden)') : '') : (it.value || '')}</span> },
-    { title: t('修改', 'Change'), key: 'm', width: 380, render: (_, it) => {
+    { title: t('修改', 'Change'), key: 'm', width: 480, render: (_, it) => {
       const Inp = it.secret ? Input.Password : Input;
       return (
-        <Space.Compact style={{ width: '100%' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 32 }}>
+        <Space.Compact style={{ flex: 1, minWidth: 0 }}>
           <Inp autoComplete="off" value={vals[it.key] || ''} onChange={(e) => setVals({ ...vals, [it.key]: e.target.value })} data-testid={'settings-input-' + it.key}
             placeholder={it.secret ? (it.set ? t('输入新值替换，留空不改', 'New value; empty = keep') : t('输入值', 'Enter a value')) : (it.value || t('输入值', 'Enter a value'))} />
           <Button type="primary" loading={busy === it.key} data-testid={'settings-save-' + it.key}
             onClick={() => { const v = (vals[it.key] || '').trim(); if (!v) { message.warning(t('请先输入 ', 'Enter a value for ') + name(it.key)); return; } send({ changes: { [it.key]: vals[it.key] } }, t('已保存 ', 'Saved ') + name(it.key), it.key); }}>{t('保存', 'Save')}</Button>
+        </Space.Compact>
           {it.source === 'page' && (
-            <Popconfirm title={t(`清除本页设置的${name(it.key)}？`, `Clear ${name(it.key)} set on this page?`)} description={t('会回到启动配置的值。', 'It falls back to the startup config value.')} okText={t('清除', 'Clear')} cancelText={t('取消', 'Cancel')} okButtonProps={{ danger: true }}
+            <Popconfirm title={t(`清除本页设置的${name(it.key)}？`, `Clear ${name(it.key)} set on this page?`)} description={<div style={{ maxWidth: 300 }} data-testid={'settings-clear-note-' + it.key}>{clearConsequence(it.key, lang)}</div>} okText={t('清除', 'Clear')} cancelText={t('取消', 'Cancel')} okButtonProps={{ danger: true }}
               onConfirm={() => send({ clear: [it.key] }, t('已清除 ', 'Cleared ') + name(it.key), it.key)}>
               <Button danger data-testid={'settings-clear-' + it.key}>{t('清除', 'Clear')}</Button></Popconfirm>)}
-        </Space.Compact>); } },
+        </div>); } },
   ];
   return (
     <Page title={t('敏感参数', 'Secrets')} desc={t('飞书应用、告警机器人等不进仓库的参数。只有管理员能看和改', 'Feishu app, alert bot and other settings kept out of the repo. Admins only')}

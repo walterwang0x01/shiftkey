@@ -47,8 +47,29 @@ export function summarize(items) {
   return {
     lendable: live.filter((a) => ['available', 'partial'].includes(stOf(a))).length,
     stopped: live.filter((a) => stOf(a) === 'stopped').length,
+    partial: live.filter((a) => stOf(a) === 'partial').length,
     devices: live.reduce((n, a) => n + (a.device_count || 0), 0),
     over,
     stale: live.filter((a) => a.slots.some((s) => s.reading_stale)).length,
   };
 }
+
+// 「设备」列：谁在用。1 台：尚凯阔；悬停显示设备名。借用人来自各区域的 users（人名加设备名），同一个人只写一次
+export function deviceUsers(a, lang) {
+  const zh = lang === 'zh';
+  const people = new Map();
+  for (const s of a.slots || []) for (const u of s.users || []) {
+    const cur = people.get(u.person_id) || { name: u.person_name, devices: [] };
+    for (const d of u.devices || []) if (!cur.devices.includes(d)) cur.devices.push(d);
+    people.set(u.person_id, cur);
+  }
+  const n = a.device_count || 0;
+  if (n <= 0) return { text: '', tip: '' };
+  const names = [...people.values()].map((p) => p.name);
+  const text = zh ? `${n} 台` + (names.length ? '：' + names.join('、') : '在用') : `${n} in use` + (names.length ? ': ' + names.join(', ') : '');
+  const devs = [...people.values()].flatMap((p) => p.devices);
+  return { text, tip: devs.join(zh ? '、' : ', ') };
+}
+
+// 顶部摘要只在超额或有号到停借线时变黄，平时是蓝色
+export const summaryType = (sum) => (sum.over.length > 0 || sum.stopped > 0 || sum.partial > 0 ? 'warning' : 'info');

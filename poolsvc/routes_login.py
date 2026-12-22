@@ -56,7 +56,7 @@ def _form_page(req, status: int = 200, error: str = "", username: str = "") -> R
     tx = _TEXT[lang]
     other = "zh" if lang == "en" else "en"
     suffix = "?lang=en" if lang == "en" else ""
-    # 配了飞书：飞书主按钮在最上面，下面「或」分隔线，再下面是表单（「登录」变白底次按钮）；没配飞书只有表单
+    # 配了飞书：飞书主按钮在最上面，下面「或」分隔线，再下面是表单（「登录」也是主按钮）；没配飞书只有表单
     has_feishu = bool(cfg.feishu_app_id and cfg.public_url)
     feishu = ('<a class="btn sec" href="/auth/web/login" data-testid="login-feishu-link">%s</a>'
               '<div class="or"><span>%s</span></div>' % (tx["feishu"], tx["or"]) if has_feishu else "")
@@ -89,7 +89,7 @@ def _form_page(req, status: int = 200, error: str = "", username: str = "") -> R
         "otherq": "" if other == "zh" else "?lang=en", "langname": tx["lang"], "h1": tx["h1"], "sub": tx["sub"],
         "err": err, "suffix": suffix, "token": html.escape(token, quote=True), "user": tx["user"], "pw": tx["pw"],
         "iuser": _ICON_USER, "ilock": _ICON_LOCK, "username": html.escape(username, quote=True), "go": tx["go"], "feishu": feishu,
-        "gocls": "ghost" if has_feishu else "sec"}
+        "gocls": "sec"}
     resp = html_response(body, status, headers={**routes_web_a._STATIC_HEADERS, "Cache-Control": "no-store"})
     resp.headers["Set-Cookie"] = "%s=%s; Path=/login; Max-Age=%d; Secure; HttpOnly; SameSite=Strict" % (
         FORM_COOKIE, token, FORM_TTL)

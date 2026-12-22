@@ -94,12 +94,12 @@ class LoginTest(LoginCase):
         self.cfg.feishu_app_id, self.cfg.public_url = "cli_x", "https://pool.example.cn"
         both = self.req("GET", "/login").body.decode()
         self.assertIn('href="/auth/web/login"', both)
-        # 飞书主按钮在最上面，然后「或」分隔线，然后表单；「登录」是白底次按钮
+        # 飞书主按钮在最上面，然后「或」分隔线，然后表单；「登录」也是主按钮
         self.assertLess(both.index("login-feishu-link"), both.index('data-testid="login-username"'))
         self.assertLess(both.index("login-feishu-link"), both.index('class="or"'))
         self.assertLess(both.index('class="or"'), both.index('data-testid="login-form"'))
         self.assertIn('<a class="btn sec" href="/auth/web/login"', both)
-        self.assertIn('class="btn ghost" data-testid="login-submit"', both)
+        self.assertIn('class="btn sec" data-testid="login-submit"', both)
         self.assertIn('class="or"><span>或</span>', both)
         self.assertNotIn('class="or"', text)               # 没配飞书只有表单
         self.assertIn('class="btn sec" data-testid="login-submit"', text)   # 没配飞书：登录仍是主按钮

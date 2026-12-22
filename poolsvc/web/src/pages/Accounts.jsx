@@ -7,7 +7,8 @@ import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import AddAccountModal from '../components/AddAccount.jsx';
 import { fmt, pctOf, regionName, ago, labelsValid, noReading } from '../lib/format.js';
-import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason } from '../lib/accounts.js';
+import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason, deviceUsers, summaryType } from '../lib/accounts.js';
+import { takeFocus } from '../lib/focus.js';
 import { leaseEndText } from '../lib/lease.js';
 
 const FAINT = '#bfbfbf';
@@ -37,7 +38,8 @@ export default function Accounts() {
   const list = useLoad(() => fetchAll('/api/v1/web/accounts'), []);
   const all = list.data || [];
   const items = useMemo(() => all.filter((a) => !a.removed), [all]);   // 已移出的号默认不进摘要和列表
-  const [q, setQ] = useState('');
+  const [focusAlias] = useState(() => takeFocus());   // 从人员页点号名跳来：只看这个号，并展开
+  const [q, setQ] = useState(focusAlias);
   const [status, setStatus] = useState('all');
   const [label, setLabel] = useState('all');
   const [add, setAdd] = useState(false);
@@ -120,12 +122,12 @@ export default function Accounts() {
         </div>); } },
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
       sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
-    { title: t('设备', 'Devices'), key: 'dev', width: 110, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => (
-      <Tooltip title={t(`每个号最多 ${a.max_devices} 台`, `At most ${a.max_devices} devices per account`)}>
+    { title: t('设备', 'Devices'), key: 'dev', width: 170, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => { const du = deviceUsers(a, lang); return (
+      <Tooltip title={(du.tip ? du.tip + ' · ' : '') + t(`每个号最多 ${a.max_devices} 台`, `At most ${a.max_devices} devices per account`)}>
         <span data-testid={'accounts-lend-' + a.account_id} style={{ display: 'inline-block', minWidth: 48 }}>
-          {a.device_count > 0 ? t(`${a.device_count} 台在用`, `${a.device_count} in use`) : ''}
+          {du.text}
           {a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}
-        </span></Tooltip>) },
+        </span></Tooltip>); } },
     { title: t('上次借出', 'Last lent out'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => <Tooltip title={t('上次把这个号借给设备的时间，不代表现在还在借', 'When this account was last lent to a device. It does not mean it is still lent')}>{v ? <span>{ago(v, lang)}</span> : <span style={{ color: FAINT }}>--</span>}</Tooltip> },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, fixed: mobile ? undefined : 'right', render: (_, a) => (
       <Dropdown trigger={['click']} menu={{ items: a.removed ? [
@@ -181,7 +183,7 @@ export default function Accounts() {
         <Pending icon={<DownloadOutlined />} need={t('导出 CSV 的接口（数据量大时要后端导出）', 'a CSV export endpoint')}>{t('导出 CSV', 'Export CSV')}</Pending>
         {isAdmin && <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)} data-testid="accounts-add-button">{t('入池新账号', 'Add account')}</Button>}
       </>}>
-      <Alert type={sum.over.length ? 'warning' : 'info'} showIcon style={{ marginBottom: 16 }} data-testid="accounts-summary"
+      <Alert type={summaryType(sum)} showIcon style={{ marginBottom: 16 }} data-testid="accounts-summary"
         message={t(`可借 ${sum.lendable} 个号 · 停借 ${sum.stopped} 个 · 在借设备 ${sum.devices} 台`, `${sum.lendable} lendable · ${sum.stopped} stopped · ${sum.devices} device(s) in use`)}
         description={(sum.over.length > 0 || sum.stale > 0) ? (
           <div>
@@ -198,7 +200,7 @@ export default function Accounts() {
           <Button icon={<ReloadOutlined />} loading={reading} onClick={() => refresh()} data-testid="accounts-refresh">{t('刷新', 'Refresh')}</Button>
         </Space>
         <Table rowKey="account_id" size="middle" dataSource={rows} columns={columns} scroll={{ x: 900 }} data-testid="accounts-table"
-          expandable={{ expandedRowRender: expanded }} loading={list.loading}
+          expandable={{ expandedRowRender: expanded, defaultExpandedRowKeys: focusAlias ? items.filter((a) => a.alias === focusAlias).map((a) => a.account_id) : [] }} loading={list.loading}
           onRow={(a) => ({ 'data-testid': 'accounts-row-' + a.account_id })}
           pagination={{ pageSize: 8, showSizeChanger: true, pageSizeOptions: [8, 20, 50], showTotal: (n) => t(`共 ${n} 个`, `${n} total`), size: mobile ? 'small' : 'default' }}
           locale={{ emptyText: <Empty description={filtered ? t('没有符合条件的账号', 'No matching accounts') : t('池里还没有账号', 'No accounts yet')}>

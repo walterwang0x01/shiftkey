@@ -65,3 +65,12 @@ export const replacedTip = (d, lang) => {
   if (!d.replaced_revoked_at) return zh ? '旧设备吊销时间未知' : 'Old device revoke time unknown';
   return (zh ? '旧设备吊销于 ' : 'Old device revoked at ') + revokedText({ revoked_at: d.replaced_revoked_at }, lang);
 };
+
+// 人名：本地账号的名字是「管理员（本地账号）」，英文版把人名和账号类型分开翻成 Admin (local account)
+const NAME_EN = { 管理员: 'Admin' };
+export function personLabel(name, lang) {
+  if (lang === 'zh' || !name) return name;
+  const m = /^(.*?)（本地账号）$/.exec(name);
+  if (!m) return name;
+  return (NAME_EN[m[1]] || m[1]) + ' (local account)';
+}
