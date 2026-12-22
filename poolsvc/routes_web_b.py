@@ -182,8 +182,10 @@ def reports(req):
     per_account = [{"account_id": aid, "alias": alias or aid, "credit": round(c, 6)} for aid, alias, c in conn.execute(
         "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u LEFT JOIN accounts a ON a.id = u.account_id "
         "WHERE " + span + " GROUP BY u.account_id ORDER BY u.account_id", (start, end))]
-    total = round(conn.execute("SELECT COALESCE(SUM(u.credit),0) FROM usage u WHERE " + span,
-                               (start, end)).fetchone()[0], 6)
+    total = report_trend.snapshot_month_total(conn, year, month)       # 号池定时读额度的快照；一份都没有时用设备上报
+    if total is None:
+        total = round(conn.execute("SELECT COALESCE(SUM(u.credit),0) FROM usage u WHERE " + span,
+                                   (start, end)).fetchone()[0], 6)
 
     recon = []
     for aid, alias, delta, reported in conn.execute(

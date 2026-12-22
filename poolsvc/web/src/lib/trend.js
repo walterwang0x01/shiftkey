@@ -33,3 +33,9 @@ export function forecastVerdict(f, lang) {
 export function dailyAxes(daily) {
   return { days: daily.map((x) => x.day.slice(8)), values: daily.map((x) => x.credit) };
 }
+
+// 曲线下面的来源说明。pool_reads = 号池定时读额度的每天快照；device_reports = 设备上报（按人员筛选时只能用这份）。
+export function sourceNote(source, t) {
+  if (source === 'pool_reads') return t('按北京时间每天合计，用的是号池定时读到的额度；没读到数的日子和今天之后不画点', 'Daily totals in Beijing time from the pool quota reads; days without a read and future days have no point');
+  return t('按北京时间每天合计，用的是设备上报的用量；今天之后不画点', 'Daily totals in Beijing time from device usage reports; future days have no point');
+}

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import audit, auth, crypto, db, jobs_quota, scheduler, short_token, skex
+from . import alerts, audit, auth, crypto, db, jobs_quota, scheduler, short_token, skex
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -144,6 +144,7 @@ def remove(req):
             audit.write(conn, actor, "lease_revoke", str(lid), now=req.now)
         before = _status(conn, aid)
         db.wipe_account_token(conn, aid, now=req.now)       # 移出即删令牌：库里不再留这个号的令牌
+        alerts.close_account_alerts(conn, aid, req.now, actor)   # 它的未处理告警静默收尾，不发恢复卡
         audit.write(conn, actor, "account_remove", aid, before={"status": before},
                     after={"status": "disabled", "revoked_leases": len(lease_ids), "token_wiped": True},
                     now=req.now)
@@ -161,6 +162,7 @@ def delete(req):
         if not db.account_removed(conn, aid):
             raise ApiError(409, "not_removed", "只有已移出的号能彻底删除，先移出")
         db.delete_account(conn, aid)
+        alerts.close_account_alerts(conn, aid, req.now, req.identity.person_id)
         audit.write(conn, req.identity.person_id, "account_delete", aid, before={"alias": alias}, now=req.now)
     return {"account_id": aid}
 

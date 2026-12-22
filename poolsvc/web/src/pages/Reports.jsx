@@ -7,7 +7,7 @@ import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, ago } from '../lib/format.js';
 import { deviceLabel } from '../lib/devices.js';
-import { compareText, compareRange, forecastVerdict, dailyAxes } from '../lib/trend.js';
+import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote } from '../lib/trend.js';
 
 // 图表库只在这一页用到，进这一页才下载
 const Chart = React.lazy(() => import('../Chart.jsx'));
@@ -61,7 +61,7 @@ export default function Reports() {
             <React.Suspense fallback={<div style={{ height: 260 }} />}>
               <Chart option={line} dark={dark} height={260} />
             </React.Suspense>)}
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('按北京时间每天合计，用的是设备上报的用量', 'Totals per day in Beijing time, from device usage reports')}</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{sourceNote(tr && tr.source, t)}</Typography.Text>
         </Card>
         {tr && (
           <Row gutter={[16, 16]} style={{ marginTop: 16 }}>

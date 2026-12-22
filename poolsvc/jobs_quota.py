@@ -178,5 +178,6 @@ def _write_slot(conn, aid: str, p: dict, now: float) -> None:
             return
     db.update_account_usage(conn, aid, used=used, quota_limit=p["limit"], overage=p["overage"] or 0,
                             reset_day=p["resets"] or prev_reset, read_at=now, region=region, source=SOURCE)
+    db.record_slot_daily(conn, aid, region, used, now)      # 报告页的全池用量、每日曲线、月底预测读这份
     if row is not None:
         db.add_used_delta(conn, aid, prev_used or 0, used, now, region=region)

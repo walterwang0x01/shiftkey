@@ -116,6 +116,14 @@ CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记
   read_source TEXT,                         -- 读数来源：job = 号池定时读；空 = 设备上报或入池带的
   PRIMARY KEY (account_id, region)
 );
+CREATE TABLE IF NOT EXISTS slot_daily (     -- 号池定时读额度时每天记一份每个槽的已用快照（北京日，当天最后一次读数）；报告页用量趋势读它
+  day TEXT NOT NULL,                        -- 北京时间 YYYY-MM-DD
+  account_id TEXT NOT NULL,                 -- 不设外键、删号不删：删掉的号当月用过的量仍算在月报里
+  region TEXT NOT NULL,
+  used REAL NOT NULL,
+  read_at REAL NOT NULL,
+  PRIMARY KEY (day, account_id, region)
+);
 CREATE TABLE IF NOT EXISTS handoffs (       -- 一起换号：同一个号上的设备换号时先试这个目标号（只是偏好，不占位）
   account_id TEXT PRIMARY KEY,
   target_account TEXT NOT NULL,
@@ -379,6 +387,9 @@ def wipe_account_token(conn, account_id: str, *, now: float) -> bool:
     return cur.rowcount == 1
 
 
+REMOVED_SQL = "(a.status = 'disabled' AND length(a.token_cipher) = 0)"   # 已移出的号（别名 a）；account_removed 同一规则
+
+
 def account_removed(conn, account_id: str) -> bool:
     """已移出：停用且令牌已删（wipe_account_token 的结果）。"""
     r = conn.execute("SELECT status, length(token_cipher) FROM accounts WHERE id=?", (account_id,)).fetchone()
@@ -453,6 +464,14 @@ def update_account_usage(conn, account_id: str, *, used: float, quota_limit: flo
     if region != NO_REGION:
         conn.execute("DELETE FROM account_slots WHERE account_id=? AND region=''", (account_id,))
     return True
+
+
+def record_slot_daily(conn, account_id: str, region: str, used: float, now: float) -> None:
+    """记一个槽当天（北京时间）的已用快照；同一天再读就覆盖，留当天最后一次读数。只给号池定时读额度调用。"""
+    day = time.strftime("%Y-%m-%d", time.gmtime(now + 8 * 3600))
+    conn.execute("INSERT INTO slot_daily(day, account_id, region, used, read_at) VALUES (?,?,?,?,?) "
+                 "ON CONFLICT(day, account_id, region) DO UPDATE SET used=excluded.used, read_at=excluded.read_at",
+                 (day, account_id, region or NO_REGION, used, now))
 
 
 def add_used_delta(conn, account_id: str, prev_used: float, used: float, now: float, region: str = "") -> None:

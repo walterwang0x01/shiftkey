@@ -129,8 +129,8 @@ def overview(req):
 def _regions(conn, sc: dict, now: float) -> list:
     """每个区域一行：可借格数、总格数、已用合计、上限合计、超额合计。一个号在一个区域算一格，和借号同一份规则。"""
     out = {}
-    for aid in [r[0] for r in conn.execute("SELECT id FROM accounts ORDER BY id")]:
-        acct = scheduler._account(conn, aid)
+    for aid in [r[0] for r in conn.execute("SELECT a.id FROM accounts a WHERE NOT " + db.REMOVED_SQL + " ORDER BY a.id")]:
+        acct = scheduler._account(conn, aid)       # 已移出的号不算格、不算额度（和报告页的号池总额度同一条规则）
         for sl in db.slots_of(conn, aid):
             row = out.setdefault(sl["region"], {"region": sl["region"], "available_slots": 0, "total_slots": 0,
                                                 "used_sum": 0.0, "limit_sum": 0.0, "overage_sum": 0.0})

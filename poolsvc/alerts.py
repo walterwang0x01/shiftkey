@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from . import config, db, notify, relogin_guard, report_trend, scheduler
+from . import audit, config, db, notify, relogin_guard, report_trend, scheduler
 
 POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF = (
     "pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high")
@@ -108,6 +108,43 @@ def collapse_open_duplicates(conn) -> int:
     return n
 
 
+def _stop_target(aid: str, region: str) -> str:
+    """号到线停借的对象：有区域写「号|区域」，一个号两个区域各记各的；区域未读到的槽沿用老写法（只有号 id）。"""
+    return "%s|%s" % (aid, region) if region else aid
+
+
+def close_account_alerts(conn, aid: str, now: float, actor: str = "system") -> int:
+    """号被移出或删除：它的未处理告警直接标已处理，不发恢复卡（号已经不在了，说「已恢复」是错的）。审计记一条。"""
+    ids = [r[0] for r in conn.execute(
+        "SELECT id FROM alerts WHERE handled=0 AND type IN (?,?,?) AND (target=? OR target LIKE ?)",
+        (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF, aid, aid + "|%"))]
+    for i in ids:
+        conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (i,))
+    if ids:
+        audit.write(conn, actor, "alerts_close", aid, after={"closed": len(ids), "reason": "account_removed"}, now=now)
+    return len(ids)
+
+
+def close_device_alerts(conn, did: str, now: float, actor: str = "system") -> int:
+    """设备被吊销或删除记录：它的未处理告警（设备掉线、连续装号失败）直接标已处理，不发恢复卡。审计记一条。"""
+    ids = [r[0] for r in conn.execute("SELECT id FROM alerts WHERE handled=0 AND type IN (?,?) AND target=?",
+                                      (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, did))]
+    for i in ids:
+        conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (i,))
+    if ids:
+        audit.write(conn, actor, "alerts_close", did, after={"closed": len(ids), "reason": "device_revoked"}, now=now)
+    return len(ids)
+
+
+def _close_gone_device_alerts(conn, now: float) -> None:
+    """有未处理告警、但设备已吊销、已删或不存在：静默收尾（不论是哪条路径吊销的）。"""
+    for (did,) in conn.execute(
+            "SELECT DISTINCT a.target FROM alerts a LEFT JOIN devices d ON d.id = a.target "
+            "WHERE a.handled=0 AND a.type IN (?,?) AND (d.id IS NULL OR d.revoked=1 OR d.deleted_at IS NOT NULL)",
+            (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED)).fetchall():
+        close_device_alerts(conn, did, now)
+
+
 def _conditions(conn, cfg, now: float) -> dict:
     """现在成立的条件：{(类型, 对象): 消息}。消息只含别名和数字，不含令牌、邮箱。"""
     out = {}
@@ -126,7 +163,8 @@ def _conditions(conn, cfg, now: float) -> dict:
             if used < stop_at:
                 continue
             where = sl["region"] or "区域未读到"
-            out[(ACCOUNT_STOP, aid)] = "号 %s（%s）已用 %g，到停借线 %g，已停借" % (alias, where, used, stop_at)
+            out[(ACCOUNT_STOP, _stop_target(aid, sl["region"]))] = "号 %s（%s）已用 %g，到停借线 %g，已停借" % (
+                alias, where, used, stop_at)
     fc = report_trend.forecast(conn, now)
     if fc["will_run_out"] and fc["enough_data"]:
         out[(QUOTA_FORECAST, "pool")] = (
@@ -195,11 +233,15 @@ def _merged_alert_card(app, color: str, items: list) -> dict:
 def _target_label(conn, typ: str, target: str) -> str:
     """恢复卡片里的对象名：号用别名，设备用名字，其余用类型名。不含令牌、邮箱。"""
     if typ in (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF):
-        row = conn.execute("SELECT alias FROM accounts WHERE id=?", (target,)).fetchone()
-        return "号 %s" % (row[0] if row else target)
+        aid, _, region = target.partition("|")
+        row = conn.execute("SELECT alias FROM accounts WHERE id=?", (aid,)).fetchone()
+        return "号 %s（%s）" % (row[0] if row else aid, region) if region else "号 %s" % (row[0] if row else aid)
     if typ in (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED):
         row = conn.execute("SELECT name FROM devices WHERE id=?", (target,)).fetchone()
-        return "设备 %s" % ((row[0] if row and row[0] else target))
+        name = row[0] if row and row[0] else target
+        if row and row[0] and conn.execute("SELECT COUNT(*) FROM devices WHERE name=?", (row[0],)).fetchone()[0] > 1:
+            name += "（编号 %s）" % target[-4:]        # 同名设备（如吊销的旧记录和新记录）在卡片里要分得开
+        return "设备 %s" % name
     return CARD_META[typ][0]
 
 
@@ -221,6 +263,7 @@ def _send_recovery(conn, app, items: list) -> None:
 def check_alerts(conn, app, now: float) -> dict:
     """跑一轮：记新告警、恢复已消失的、发出未发的。返回 {"new": n, "sent": n, "resolved": n}。"""
     collapse_open_duplicates(conn)
+    _close_gone_device_alerts(conn, now)
     cond = _conditions(conn, app.cfg, now)
     day0 = _day_start(now)
     new = resolved = 0
@@ -238,12 +281,20 @@ def check_alerts(conn, app, now: float) -> dict:
             conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (typ, target, now))
             new += 1
     recovered = []
+    gone = {r[0] for r in conn.execute("SELECT id FROM accounts WHERE status='disabled' OR token_cipher = x''")}
     for aid, typ, target, was_sent in conn.execute(
             "SELECT id, type, target, sent FROM alerts WHERE handled=0").fetchall():
         if (typ, target) not in cond:
             conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (aid,))
             resolved += 1
-            if was_sent == 1 and typ in CARD_META:
+            owner = target.partition("|")[0]
+            if typ in (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF) and (
+                    owner in gone or conn.execute("SELECT 1 FROM accounts WHERE id=?", (owner,)).fetchone() is None):
+                continue        # 号已移出或已删：静默收尾，不发恢复卡
+            if typ == ACCOUNT_STOP and "|" not in target and any(
+                    k[0] == ACCOUNT_STOP and k[1].startswith(target + "|") for k in cond):
+                continue        # 老写法的行（只有号 id）被带区域的新行接替，不算恢复
+            if was_sent == 1 and typ in CARD_META and (typ, target) not in recovered:
                 recovered.append((typ, target))
     sent = 0
     groups = {}         # 颜色 -> [(行 id, 类型, 文字)]：同一轮同一颜色合成一张卡

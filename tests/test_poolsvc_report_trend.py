@@ -56,13 +56,14 @@ class DailyTest(TrendCase):
         d = self.trend("?person_id=pa")
         self.assertEqual((self.day(d, "2026-12-02"), self.day(d, "2026-12-16")), (5, 7))
         d = self.trend("?account_id=acc2&person_id=pu")
-        self.assertEqual(sum(x["credit"] for x in d["daily"]), 0)
+        self.assertEqual(sum(x["credit"] or 0 for x in d["daily"]), 0)
 
     def test_month_boundary_follows_beijing_midnight(self):
         self.use("a", "pu", "acc1", 1, epoch(2026, 11, 30, 15, 59))     # 北京 11-30 23:59，算 11 月
         self.use("b", "pu", "acc1", 2, epoch(2026, 11, 30, 16, 0))      # 北京 12-01 00:00，算 12 月
         self.use("c", "pu", "acc1", 4, epoch(2026, 12, 31, 15, 59))     # 北京 12-31 23:59，算 12 月
         self.use("d", "pu", "acc1", 8, epoch(2026, 12, 31, 16, 0))      # 北京 01-01 00:00，算下年 1 月
+        self.clock.set(epoch(2027, 1, 5))                               # 12 月整月都在过去，曲线才有 31 号的点
         dec = self.trend("?month=2026-12")["daily"]
         self.assertEqual((dec[0]["credit"], dec[-1]["credit"]), (2, 4))
         nov = self.trend("?month=2026-11")["daily"]
@@ -72,7 +73,7 @@ class DailyTest(TrendCase):
 
     def test_no_data_is_all_zero_not_error(self):
         d = self.trend()
-        self.assertEqual(sum(x["credit"] for x in d["daily"]), 0)
+        self.assertEqual(sum(x["credit"] or 0 for x in d["daily"]), 0)
         self.assertEqual(d["forecast"]["predicted_month_total"], 0)
         self.assertFalse(d["forecast"]["will_run_out"])
         self.assertIsNone(d["forecast"]["exhaust_date"])
@@ -166,7 +167,7 @@ class ForecastTest(TrendCase):
         self.assertIsNone(f["quota_total"])
         self.assertFalse(f["will_run_out"])
         self.limit("acc2", 5)
-        self.conn.execute("UPDATE accounts SET status='disabled' WHERE id='acc2'")
+        db.wipe_account_token(self.conn, "acc2", now=NOW)                   # 已移出的号不算
         self.assertIsNone(self.trend()["forecast"]["quota_total"])
 
     def test_forecast_ignores_filters(self):

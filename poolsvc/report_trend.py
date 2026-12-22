@@ -1,16 +1,23 @@
 """报告页的趋势数据：每日用量曲线、本月对比上月同期、月底预测。
 
-只读 usage 表（设备上报的用量包，和现有报告的「全池用量」同一份数据），不新增上报。
+用量来源有两份：
+  pool_reads：号池定时读额度时每天记的槽快照（slot_daily）。库里有任何快照、且没按人员筛选时用它：
+    某槽某天的用量 = 当天读数 - 上一次读数；读数变小（月初重置）取新读数；这个槽本月第一次读数取读数本身（月初重置，读数就是本月已用）；
+    没读数的日子不记 0，那几天的增量落在下一次有读数的那天；这个槽第一次被读到时，之前已用的量算在那一天。
+  device_reports：设备上报的 usage 表。按人员筛选时一定用它（快照没有人员维度）；库里没有任何快照时也用它。
 没用 used_delta：它按 UTC 日累加，切不成北京日，也没有人员维度。
 时区：按天切分一律用北京时间（Asia/Shanghai，固定 UTC+8，中国不用夏令时）。
 月份也按北京时间切，所以本模块的「本月」和现有 /reports 接口（按 UTC 切月）在月初月末 8 小时内可能差一点。
 额度每月 1 号重置，这里按北京时间 1 号 00:00 算月底。
+shortcut: 缺读数的日子增量并到下一次读数那天，曲线上那天会偏高；要精确得按天都读一次。
 shortcut: 预测是按日均直线估的，没算周末、节假日、新入池的号；要更准再按星期几加权。
 """
 from __future__ import annotations
 
 import calendar
 from datetime import datetime, timedelta, timezone
+
+from . import db
 
 BEIJING = timezone(timedelta(hours=8))
 MIN_DAYS_FOR_ALERT = 3     # 本月过了不到 3 天，日均不稳，不触发告警（接口仍返回预测）
@@ -45,6 +52,40 @@ def _where(account_id, person_id) -> tuple[str, list]:
     return sql, args
 
 
+def _has_snapshots(conn) -> bool:
+    return conn.execute("SELECT 1 FROM slot_daily LIMIT 1").fetchone() is not None
+
+
+def _use_reads(conn, person_id) -> bool:
+    return not person_id and _has_snapshots(conn)
+
+
+def _day_key(year: int, month: int, d: int) -> str:
+    return "%04d-%02d-%02d" % (year, month, d)
+
+
+def _snap_days(conn, year: int, month: int, account_id=None) -> dict:
+    """本月（北京月）每天的槽快照增量：{"2026-12-03": 增量}。只含有读数的日子。"""
+    lo, hi = _day_key(year, month, 1), _day_key(*_next(year, month), 1)
+    sql, args = "", [lo, hi]
+    if account_id:
+        sql, args = " AND account_id = ?", args + [account_id]
+    out, prev, last_slot = {}, None, None
+    for day, aid, region, used in conn.execute(
+            "SELECT day, account_id, region, used FROM slot_daily WHERE day >= ? AND day < ?" + sql +
+            " ORDER BY account_id, region, day", args):
+        if (aid, region) != last_slot:
+            last_slot, prev = (aid, region), None
+        delta = used if prev is None or used < prev else used - prev
+        out[day] = out.get(day, 0.0) + delta
+        prev = used
+    return out
+
+
+def _today(now: float) -> str:
+    return datetime.fromtimestamp(now, BEIJING).strftime("%Y-%m-%d")
+
+
 def _sum(conn, lo: float, hi: float, account_id=None, person_id=None) -> tuple[float, int]:
     """[lo, hi) 内的用量合计和行数。"""
     extra, args = _where(account_id, person_id)
@@ -53,15 +94,26 @@ def _sum(conn, lo: float, hi: float, account_id=None, person_id=None) -> tuple[f
     return float(total), int(n)
 
 
-def daily(conn, year: int, month: int, account_id=None, person_id=None) -> list[dict]:
-    """本月每一天（没用量的天补 0）：[{"day": "2026-12-03", "credit": 12.5}, ...]。"""
+def daily(conn, year: int, month: int, account_id=None, person_id=None, now: float | None = None) -> list[dict]:
+    """本月每一天：[{"day": "2026-12-03", "credit": 12.5}, ...]。
+    今天之后的日子 credit 为 None（不画点，不当 0）。device_reports 来源里过去没用量的天补 0；
+    pool_reads 来源里没读数的天也是 None（没读到不等于没用）。"""
+    today = _today(now) if now is not None else None
+    last = calendar.monthrange(year, month)[1]
+    if _use_reads(conn, person_id):
+        got = _snap_days(conn, year, month, account_id)
+        return [{"day": _day_key(year, month, d),
+                 "credit": round(got[_day_key(year, month, d)], 6) if _day_key(year, month, d) in got else None}
+                for d in range(1, last + 1)]
     lo, hi = _month_start(year, month), _month_start(*_next(year, month))
     extra, args = _where(account_id, person_id)
     got = {d: c for d, c in conn.execute(
         "SELECT %s, SUM(u.credit) FROM usage u WHERE u.period_end >= ? AND u.period_end < ?%s GROUP BY 1"
         % (_DAY_SQL, extra), [lo, hi] + args)}
-    return [{"day": "%04d-%02d-%02d" % (year, month, d), "credit": round(got.get("%04d-%02d-%02d" % (year, month, d), 0.0), 6)}
-            for d in range(1, calendar.monthrange(year, month)[1] + 1)]
+    return [{"day": _day_key(year, month, d),
+             "credit": None if today is not None and _day_key(year, month, d) > today
+             else round(got.get(_day_key(year, month, d), 0.0), 6)}
+            for d in range(1, last + 1)]
 
 
 def compare(conn, now: float, year: int, month: int, account_id=None, person_id=None) -> dict:
@@ -72,10 +124,17 @@ def compare(conn, now: float, year: int, month: int, account_id=None, person_id=
     upto = datetime.fromtimestamp(now, BEIJING).day if (year, month) == (cy, cm) else days_this
     py, pm = _prev(year, month)
     prev_upto = min(upto, calendar.monthrange(py, pm)[1])
-    this_total, _ = _sum(conn, _month_start(year, month), _month_start(year, month) + upto * 86400,
-                         account_id, person_id)
-    prev_total, prev_rows = _sum(conn, _month_start(py, pm), _month_start(py, pm) + prev_upto * 86400,
-                                 account_id, person_id)
+    if _use_reads(conn, person_id):
+        def upto_sum(y, m, n):
+            got = {k: v for k, v in _snap_days(conn, y, m, account_id).items() if k <= _day_key(y, m, n)}
+            return sum(got.values()), len(got)
+        this_total, _ = upto_sum(year, month, upto)
+        prev_total, prev_rows = upto_sum(py, pm, prev_upto)
+    else:
+        this_total, _ = _sum(conn, _month_start(year, month), _month_start(year, month) + upto * 86400,
+                             account_id, person_id)
+        prev_total, prev_rows = _sum(conn, _month_start(py, pm), _month_start(py, pm) + prev_upto * 86400,
+                                     account_id, person_id)
     has_prev = prev_rows > 0 and prev_total > 0
     return {"this_month": "%04d-%02d" % (year, month), "prev_month": "%04d-%02d" % (py, pm),
             "this_days": upto, "prev_days": prev_upto,
@@ -86,10 +145,11 @@ def compare(conn, now: float, year: int, month: int, account_id=None, person_id=
 
 
 def pool_quota_total(conn) -> tuple[float | None, int]:
-    """号池总额度：没停用的号、上限已知（> 0）的槽的上限之和。返回 (总额度或 None, 上限未知的槽数)。"""
+    """号池总额度：没移出的号（含需重新登录的）、上限已知（> 0）的槽的上限之和。一个号有几个区域槽就加几份
+    （美东、欧洲各是一份独立额度）。上限未知（<= 0）的槽不加，只数个数。返回 (总额度或 None, 上限未知的槽数)。"""
     total, known, unknown = 0.0, 0, 0
     for limit, in conn.execute("SELECT s.quota_limit FROM account_slots s JOIN accounts a ON a.id = s.account_id "
-                               "WHERE a.status != 'disabled'"):
+                               "WHERE NOT " + db.REMOVED_SQL):
         if limit and limit > 0:
             total += limit
             known += 1
@@ -104,11 +164,16 @@ def forecast(conn, now: float) -> dict:
     lo, hi = _month_start(year, month), _month_start(*_next(year, month))
     days_in_month = calendar.monthrange(year, month)[1]
     elapsed = max((now - lo) / 86400, 1e-9)            # 到现在过了几天（带小数）
-    used, rows = _sum(conn, lo, min(hi, now + 1))
+    if _use_reads(conn, None):
+        got = _snap_days(conn, year, month)
+        used, rows = sum(got.values()), len(got)
+    else:
+        used, rows = _sum(conn, lo, min(hi, now + 1))
     avg = used / elapsed
     predicted = avg * days_in_month
     quota, unknown_slots = pool_quota_total(conn)
     out = {"month": "%04d-%02d" % (year, month), "method": "linear_daily_average",
+           "source": "pool_reads" if _use_reads(conn, None) else "device_reports",
            "elapsed_days": round(elapsed, 2), "days_in_month": days_in_month,
            "used_so_far": round(used, 6), "daily_avg": round(avg, 6),
            "predicted_month_total": round(predicted, 6),
@@ -128,6 +193,14 @@ def forecast(conn, now: float) -> dict:
 def trend(conn, now: float, year: int, month: int, account_id=None, person_id=None) -> dict:
     cy, cm = current_month(now)
     return {"month": "%04d-%02d" % (year, month), "timezone": "Asia/Shanghai",
-            "daily": daily(conn, year, month, account_id, person_id),
+            "source": "pool_reads" if _use_reads(conn, person_id) else "device_reports",
+            "daily": daily(conn, year, month, account_id, person_id, now),
             "compare": compare(conn, now, year, month, account_id, person_id),
             "forecast": forecast(conn, now) if (year, month) == (cy, cm) else None}
+
+
+def snapshot_month_total(conn, year: int, month: int) -> float | None:
+    """某北京月的全池用量（槽快照口径）；库里一份快照都没有时返回 None，调用方改用设备上报。"""
+    if not _has_snapshots(conn):
+        return None
+    return round(sum(_snap_days(conn, year, month).values()), 6)

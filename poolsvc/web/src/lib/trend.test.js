@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareText, compareRange, forecastVerdict, dailyAxes } from './trend.js';
+import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote } from './trend.js';
 
 test('上月没有数据时不写 0%，也不除零', () => {
   assert.equal(compareText({ prev_has_data: false, pct: null }, 'zh'), '上月没有数据');
@@ -31,4 +31,15 @@ test('月底预测结论', () => {
 
 test('曲线横轴只留日号', () => {
   assert.deepEqual(dailyAxes([{ day: '2026-12-01', credit: 3 }, { day: '2026-12-02', credit: 0 }]), { days: ['01', '02'], values: [3, 0] });
+});
+
+test('没读数的日子和今天之后的 credit 为 null，曲线上保持 null 不变成 0', () => {
+  const ax = dailyAxes([{ day: '2026-12-01', credit: 3 }, { day: '2026-12-02', credit: null }]);
+  assert.deepEqual(ax.values, [3, null]);
+});
+
+test('曲线说明按来源换文字', () => {
+  const t = (zh) => zh;
+  assert.match(sourceNote('pool_reads', t), /号池定时读到/);
+  assert.match(sourceNote('device_reports', t), /设备上报/);
 });
