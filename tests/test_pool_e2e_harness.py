@@ -260,6 +260,7 @@ class Device:
             st.enter_context(mock.patch.object(pool_usage, "db_path", return_value=self.usage_db))
             st.enter_context(mock.patch.object(pool_cmd_admin, "_CONTEXT", self.env.ctx))
             st.enter_context(mock.patch.object(pool_cmd_join, "CONTEXT", self.env.ctx))
+            st.enter_context(mock.patch.object(pool_client, "hostname", return_value=self.name))   # 本机主机名就是设备名
             yield
 
     def set_pool_url(self, url):
