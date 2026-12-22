@@ -9,7 +9,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import audit, auth, db, device_settings, jobs_reports
+from . import audit, auth, db, device_settings, jobs_reports, report_trend
 from .auth import ApiError
 from .http_app import json_response, rfc3339
 
@@ -21,6 +21,7 @@ def register(app):
     app.route("GET", "/api/v1/web/people", people, auth.VIEWER)
     app.route("GET", "/api/v1/web/audit", audit_list, auth.VIEWER)
     app.route("GET", "/api/v1/web/reports", reports, auth.VIEWER)
+    app.route("GET", "/api/v1/web/reports/trend", reports_trend, auth.VIEWER)
 
 
 def _paging(req) -> int:
@@ -200,3 +201,20 @@ def reports(req):
     review = jobs_reports.review_list(conn, req.app.cfg, now)    # 规则只此一份，在 T11
     return {"month": label, "pool_usage_total": total, "per_person": per_person, "per_device": per_device,
             "per_account": per_account, "recon": recon, "stop_count": stop_count, "review_list": review}
+
+
+def reports_trend(req):
+    """每日用量曲线、本月对比上月同期、月底预测。只加不改：/reports 的返回不变。
+    查询参数：month=2026-12（默认本月，北京时间）、account_id、person_id（只筛曲线和对比）。"""
+    raw = req.query.get("month")
+    if raw:
+        m = _MONTH_RE.match(raw)
+        if not m or not 1 <= int(m.group(2)) <= 12:
+            raise ApiError(400, "invalid_request", "month 要写成 2026-12 这样")
+        year, month = int(m.group(1)), int(m.group(2))
+    else:
+        year, month = report_trend.current_month(req.now)
+    acc, per = req.query.get("account_id") or None, req.query.get("person_id") or None
+    if any(v is not None and len(v) > 128 for v in (acc, per)):
+        raise ApiError(400, "invalid_request", "account_id、person_id 太长")
+    return report_trend.trend(req.conn, req.now, year, month, acc, per)

@@ -5,7 +5,7 @@ import { useLoad } from '../useLoad.js';
 import { Page } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 
-// 9 类告警的说明。阈值列从 /api/v1/admin/config 读真实值，不写死。
+// 10 类告警的说明。阈值列从 /api/v1/admin/config 读真实值，不写死。
 const ROWS = [
   { type: 'pool_low', color: 'warning', zh: '池快空', en: 'Pool nearly empty', when: (c, t) => t(`可借的号少于 ${c.alert_pool_low_threshold} 个`, `Fewer than ${c.alert_pool_low_threshold} lendable accounts`), once: 'open', fixZh: '到账号页加入新号', fixEn: 'Add accounts' },
   { type: 'account_stopped', color: 'error', zh: '号到线停借', en: 'Account at stop line', when: (c, t) => t(`某个号已用量达到停借线 ${c.pool_stop_at}`, `An account reached the stop line ${c.pool_stop_at}`), once: 'day', fixZh: '等额度重置，或加入新号', fixEn: 'Wait for the reset or add accounts' },
@@ -13,6 +13,7 @@ const ROWS = [
   { type: 'token_invalid', color: 'error', zh: '号令牌失效', en: 'Account token invalid', when: (c, t) => t('号的状态变成需要重新登录', 'An account needs re-login'), once: 'day', fixZh: '到账号页重新登录这个号', fixEn: 'Re-login the account in Accounts' },
   { type: 'recon_diff_high', color: 'warning', zh: '对账差额过大', en: 'Reconciliation gap', when: (c, t) => t(`近 7 天差额超过已用增量的 ${Math.round(c.alert_recon_ratio * 100)}%`, `7-day gap is over ${Math.round(c.alert_recon_ratio * 100)}% of usage growth`), once: 'day', fixZh: '到报告页看这个号每天的差额', fixEn: 'See the daily gap in Reports' },
   { type: 'device_install_failed', color: 'error', zh: '设备装号失败', en: 'Device install failed', when: (c, t) => t('一台设备连续 2 次装号失败，暂停借新号 1 小时', 'A device failed to install an account twice in a row; paused for 1 hour'), once: 'open', fixZh: '到人员和设备页看这台设备和失败原因；1 小时后自动恢复', fixEn: 'Check the device and the reason in People; it resumes after 1 hour' },
+  { type: 'quota_forecast', color: 'warning', zh: '月底前额度会用完', en: 'Quota runs out before month end', when: (c, t) => t('按本月到现在的日均速度直线估，号池总额度在月底前会用完（本月过了 3 天后才判断）', 'A straight-line estimate from this month\'s daily average says the pool quota runs out before month end (judged after day 3)'), once: 'day', fixZh: '到报告页看每日用量和预测，必要时到账号页加入新号', fixEn: 'See daily usage and the forecast in Reports; add accounts if needed' },
   { type: 'login_locked', color: 'error', zh: '登录被锁定', en: 'Login locked', when: (c, t) => t('同一用户名连续输错 5 次，或同一 IP 10 分钟内输错 20 次，锁 15 分钟', 'Same username wrong 5 times in a row, or same IP wrong 20 times in 10 minutes; locked for 15 minutes'), once: 'hour', fixZh: '确认是不是本人在试；不是的话改密码', fixEn: 'Check whether it was the owner; if not, change the password' },
   { type: 'feishu_sync_failed', color: 'error', zh: '飞书同步出错', en: 'Feishu sync failed', when: (c, t) => t('飞书同步时有人员或群查询失败', 'A person or group lookup failed during sync'), once: 'sync', fixZh: '到敏感参数页检查飞书应用 ID 和密钥', fixEn: 'Check the Feishu app ID and secret' },
   { type: 'admin_group_small', color: 'warning', zh: '管理员太少', en: 'Too few admins', when: (c, t) => t('同步后管理员会少于 2 人', 'Admins would drop below 2 after sync'), once: 'sync', fixZh: '到敏感参数页检查管理员飞书群 ID', fixEn: 'Check the admin Feishu group ID' },
@@ -64,7 +65,7 @@ export default function AlertHelp() {
     { title: t('怎么处理', 'What to do'), key: 'f', render: (_, r) => (lang === 'zh' ? r.fixZh : r.fixEn) },
   ];
   return (
-    <Page title={t('告警说明', 'Alert guide')} desc={t('9 类告警什么时候报、怎么处理', 'When each of the 9 alerts fires and what to do')}
+    <Page title={t('告警说明', 'Alert guide')} desc={t('10 类告警什么时候报、怎么处理', 'When each of the 10 alerts fires and what to do')}
       loading={data.loading && !data.data} error={data.error} onRetry={data.reload}>
       {data.data && (<>
         <Card data-testid="alerts-table"><Table size="middle" rowKey="type" dataSource={ROWS} columns={cols} pagination={false} scroll={{ x: 900 }} /></Card>

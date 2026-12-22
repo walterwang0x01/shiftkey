@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compareText, compareRange, forecastVerdict, dailyAxes } from './trend.js';
+
+test('上月没有数据时不写 0%，也不除零', () => {
+  assert.equal(compareText({ prev_has_data: false, pct: null }, 'zh'), '上月没有数据');
+  assert.equal(compareText({ prev_has_data: false, pct: null }, 'en'), 'No data last month');
+  assert.equal(compareText(null, 'zh'), '上月没有数据');
+});
+
+test('百分比带正负号，保留一位', () => {
+  assert.equal(compareText({ prev_has_data: true, pct: 12.345 }, 'zh'), '+12.3%');
+  assert.equal(compareText({ prev_has_data: true, pct: -45 }, 'zh'), '-45.0%');
+  assert.equal(compareText({ prev_has_data: true, pct: 0 }, 'zh'), '0.0%');
+});
+
+test('上月比本月短时说明', () => {
+  assert.equal(compareRange({ this_days: 22, prev_days: 22 }, 'zh'), '本月 1-22 号 对 上月 1-22 号');
+  assert.match(compareRange({ this_days: 31, prev_days: 28 }, 'zh'), /上月没有那么多天/);
+});
+
+test('月底预测结论', () => {
+  assert.equal(forecastVerdict(null, 'zh'), null);
+  assert.equal(forecastVerdict({ quota_total: null, used_so_far: 5 }, 'zh').tone, 'default');
+  assert.equal(forecastVerdict({ quota_total: 100, used_so_far: 0 }, 'zh').tone, 'default');
+  const out = forecastVerdict({ quota_total: 30, used_so_far: 22, will_run_out: true, exhaust_date: '2026-12-22' }, 'zh');
+  assert.equal(out.tone, 'warn');
+  assert.match(out.text, /2026-12-22/);
+  assert.equal(forecastVerdict({ quota_total: 100, used_so_far: 22, will_run_out: false }, 'zh').tone, 'ok');
+});
+
+test('曲线横轴只留日号', () => {
+  assert.deepEqual(dailyAxes([{ day: '2026-12-01', credit: 3 }, { day: '2026-12-02', credit: 0 }]), { days: ['01', '02'], values: [3, 0] });
+});

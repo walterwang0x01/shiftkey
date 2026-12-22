@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Row, Col, Card, Table, DatePicker, Tag, Progress, Typography, Empty } from 'antd';
+import { Row, Col, Card, Table, DatePicker, Tag, Progress, Typography, Empty, Select, Space } from 'antd';
 import dayjs from 'dayjs';
 import { api } from '../api.js';
 import { useLoad } from '../useLoad.js';
@@ -7,6 +7,7 @@ import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, ago } from '../lib/format.js';
 import { deviceLabel } from '../lib/devices.js';
+import { compareText, compareRange, forecastVerdict, dailyAxes } from '../lib/trend.js';
 
 // 图表库只在这一页用到，进这一页才下载
 const Chart = React.lazy(() => import('../Chart.jsx'));
@@ -17,11 +18,22 @@ export default function Reports() {
   const m = month.format('YYYY-MM');
   const data = useLoad(() => api('/api/v1/web/reports?month=' + m), [m]);
   const d = data.data;
+  const [accId, setAccId] = useState(undefined);
+  const [perId, setPerId] = useState(undefined);
+  const trend = useLoad(() => api('/api/v1/web/reports/trend?month=' + m + (accId ? '&account_id=' + encodeURIComponent(accId) : '') + (perId ? '&person_id=' + encodeURIComponent(perId) : '')), [m, accId, perId]);
+  const tr = trend.data;
+  const verdict = tr ? forecastVerdict(tr.forecast, lang) : null;
   const maxAcc = d ? Math.max(1, ...d.per_account.map((a) => a.credit)) : 1;
   const people = useMemo(() => (d ? d.per_person.slice().sort((a, b) => b.credit - a.credit) : []), [d]);
   const grid = dark ? '#303030' : '#f0f0f0';
   const bar = useMemo(() => ({ grid: { left: 80, right: 40, top: 8, bottom: 8 }, tooltip: {}, xAxis: { type: 'value', splitLine: { lineStyle: { color: grid } } }, yAxis: { type: 'category', inverse: true, data: people.map((p) => p.name) },
     series: [{ type: 'bar', data: people.map((p) => p.credit), barWidth: 18, itemStyle: { color: '#1668dc', borderRadius: [0, 4, 4, 0] }, label: { show: true, position: 'right', color: dark ? '#ccc' : '#555' } }] }), [people, grid, dark]);
+  const line = useMemo(() => {
+    if (!tr) return null;
+    const ax = dailyAxes(tr.daily);
+    return { grid: { left: 50, right: 24, top: 16, bottom: 28 }, tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: ax.days, boundaryGap: false }, yAxis: { type: 'value', splitLine: { lineStyle: { color: grid } } },
+      series: [{ type: 'line', data: ax.values, smooth: false, symbol: 'circle', symbolSize: 5, itemStyle: { color: '#1668dc' }, areaStyle: { opacity: 0.08 } }] };
+  }, [tr, grid]);
   const none = d && d.per_person.length === 0 && d.per_account.length === 0 && d.recon.length === 0;
 
   return (
@@ -39,11 +51,41 @@ export default function Reports() {
           <Col xs={12} md={6}><Stat title={t('参与人数', 'People')} value={fmt(d.per_person.length)} /></Col>
           <Col xs={12} md={6}><Stat title={t('闲置待复核', 'Idle to review')} value={fmt(d.review_list.length)} /></Col>
         </Row>
-        <Card title={t('每日用量', 'Daily usage')} style={{ marginTop: 16 }}>
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('后端现在只有月合计，没有按天的数据', 'The backend only has the monthly total, not per-day data')}>
-            <Pending need={t('按天用量的接口', 'a per-day usage endpoint')}>{t('每日用量图', 'Daily chart')}</Pending>
-          </Empty>
+        <Card title={t('每日用量', 'Daily usage')} style={{ marginTop: 16 }} data-testid="reports-daily"
+          extra={<Space wrap>
+            <Select allowClear placeholder={t('全部账号', 'All accounts')} style={{ width: 160 }} value={accId} onChange={setAccId} options={d.per_account.map((a) => ({ value: a.account_id, label: a.alias }))} data-testid="reports-daily-account" />
+            <Select allowClear placeholder={t('全部人员', 'All people')} style={{ width: 140 }} value={perId} onChange={setPerId} options={d.per_person.map((p) => ({ value: p.person_id, label: p.name }))} data-testid="reports-daily-person" />
+          </Space>}>
+          {trend.error && <Typography.Text type="danger">{trend.error.message}</Typography.Text>}
+          {line && (
+            <React.Suspense fallback={<div style={{ height: 260 }} />}>
+              <Chart option={line} dark={dark} height={260} />
+            </React.Suspense>)}
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('按北京时间每天合计，用的是设备上报的用量', 'Totals per day in Beijing time, from device usage reports')}</Typography.Text>
         </Card>
+        {tr && (
+          <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+            <Col xs={24} xl={12}><Card title={t('本月对比上月同期', 'This month vs same period last month')} data-testid="reports-compare">
+              <Space size="large" wrap>
+                <Typography.Text>{t('本月', 'This month')} <b data-testid="reports-compare-this">{fmt(tr.compare.this_total)}</b></Typography.Text>
+                <Typography.Text>{t('上月同期', 'Last month')} <b data-testid="reports-compare-prev">{tr.compare.prev_has_data ? fmt(tr.compare.prev_total) : '—'}</b></Typography.Text>
+                <Typography.Text>{t('差', 'Diff')} <b>{tr.compare.prev_has_data ? fmt(tr.compare.diff) : '—'}</b></Typography.Text>
+                <Tag color={!tr.compare.prev_has_data ? 'default' : tr.compare.pct > 0 ? 'warning' : 'success'} data-testid="reports-compare-pct">{compareText(tr.compare, lang)}</Tag>
+              </Space>
+              <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{compareRange(tr.compare, lang)}</Typography.Text></div>
+            </Card></Col>
+            <Col xs={24} xl={12}><Card title={t('月底预测', 'Month-end forecast')} data-testid="reports-forecast">
+              {tr.forecast ? (<>
+                <Space size="large" wrap>
+                  <Typography.Text>{t('日均', 'Daily avg')} <b>{fmt(Math.round(tr.forecast.daily_avg))}</b></Typography.Text>
+                  <Typography.Text>{t('预计月底共用', 'Month-end total')} <b data-testid="reports-forecast-total">{fmt(Math.round(tr.forecast.predicted_month_total))}</b></Typography.Text>
+                  <Typography.Text>{t('号池总额度', 'Pool quota')} <b>{fmt(tr.forecast.quota_total)}</b></Typography.Text>
+                </Space>
+                <div style={{ marginTop: 8 }}><Tag color={verdict.tone === 'warn' ? 'warning' : verdict.tone === 'ok' ? 'success' : 'default'} data-testid="reports-forecast-verdict">{verdict.text}</Tag></div>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('按本月到现在的日均速度直线估，不算周末和节假日；额度每月 1 号重置', 'A straight-line estimate from the average so far this month; ignores weekends and holidays. Quota resets on the 1st')}</Typography.Text>
+              </>) : <Typography.Text type="secondary">{t('只预测当前这个月', 'Only the current month is forecast')}</Typography.Text>}
+            </Card></Col>
+          </Row>)}
         <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
           <Col xs={24} xl={12}><Card title={t('每人用量', 'Usage per person')} data-testid="reports-per-person">
             {people.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> : (

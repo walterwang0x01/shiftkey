@@ -15,14 +15,15 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from . import config, db, notify, relogin_guard, scheduler
+from . import config, db, notify, relogin_guard, report_trend, scheduler
 
 POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF = (
     "pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high")
 FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL = "feishu_sync_failed", "admin_group_small"
+QUOTA_FORECAST = "quota_forecast"   # 按本月日均速度，号池额度月底前会用完（橙色，同一天只报一次）
 DEVICE_INSTALL_FAILED = "device_install_failed"   # 设备连续装号失败，已暂停借新号（relogin_guard）；号本身没问题
 TYPES = (POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF, FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL,
-         DEVICE_INSTALL_FAILED)
+         DEVICE_INSTALL_FAILED, QUOTA_FORECAST)
 EXTERNAL_TEXT = {   # 由别的任务记进表的类型 -> 告警文字（不含人名、邮箱、令牌）
     FEISHU_SYNC_FAILED: "飞书同步出错：有人员或群查询失败，已跳过，下次同步重试",
     ADMIN_GROUP_SMALL: "管理员群人数不足：同步后管理员会少于 2 人，角色没有改",
@@ -37,6 +38,7 @@ CARD_META = {
     DEVICE_INSTALL_FAILED: ("设备装号失败", notify.RED, "到人员和设备页看这台设备的原因，到本机排查 kiro-cli 登录", "people"),
     POOL_LOW: ("池快空", notify.ORANGE, "到账号页加入新号", "accounts"),
     RECON_DIFF: ("对账差额过大", notify.ORANGE, "到报告页看这个号每天的差额", "reports"),
+    QUOTA_FORECAST: ("月底前额度会用完", notify.ORANGE, "到报告页看每日用量和预测，必要时到账号页加入新号", "reports"),
     ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "people"),
 }
 OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE)   # 这两类：同一对象只要还有一条未处理就不再新记、不再重发
@@ -125,6 +127,11 @@ def _conditions(conn, cfg, now: float) -> dict:
                 continue
             where = sl["region"] or "区域未读到"
             out[(ACCOUNT_STOP, aid)] = "号 %s（%s）已用 %g，到停借线 %g，已停借" % (alias, where, used, stop_at)
+    fc = report_trend.forecast(conn, now)
+    if fc["will_run_out"] and fc["enough_data"]:
+        out[(QUOTA_FORECAST, "pool")] = (
+            "月底前额度会用完：本月已用 %g，日均 %g，按日均直线估月底会用 %g，号池总额度 %g，约 %s（北京时间）用完"
+            % (fc["used_so_far"], fc["daily_avg"], fc["predicted_month_total"], fc["quota_total"], fc["exhaust_date"]))
     offline = config.get(conn, cfg, "alert_offline_secs")
     # 「持有租约」= 租约没被撤销。不看 expires_at：默认租约 2 小时、掉线线也是 2 小时，续不上租约就先到期，
     # 加上到期条件会让默认配置下永远不告警（v8 第 8.2 节：持有租约的设备超过 2 小时没续租）。

@@ -34,6 +34,7 @@ export const ALERTS = {
   device_offline: ['设备长时间没续租', 'Device offline', 'warning', '到「服务器」或「人员和设备」页看这台机器', 'Check the machine in Servers or People', 'people'],
   recon_diff_high: ['对账差额偏高', 'Reconciliation gap', 'warning', '到「报告」页看每号差额', 'See the per-account gap in Reports', 'reports'],
   device_install_failed: ['设备装号失败，已暂停借号', 'Device install failed, paused', 'error', '到「人员和设备」页看这台设备和失败原因；1 小时后自动恢复', 'Check the device and the reason in People; it resumes after 1 hour', 'people'],
+  quota_forecast: ['月底前额度会用完', 'Quota runs out before month end', 'warning', '到「报告」页看每日用量和预测，必要时到「账号」页入池新号', 'See daily usage and the forecast in Reports; add accounts if needed', 'reports'],
   login_locked: ['登录被锁定', 'Login locked', 'error', '确认是不是本人在试；不是的话改密码，锁 15 分钟后自动解开', 'Check whether it was the owner; if not, change the password. The lock lifts after 15 minutes', 'audit'],
   feishu_sync_failed: ['飞书同步失败', 'Feishu sync failed', 'error', '到「敏感参数」页检查飞书应用 ID 和密钥', 'Check the Feishu app ID and secret', 'sensitive'],
   admin_group_small: ['管理员群人数太少', 'Admin group too small', 'warning', '到「敏感参数」页检查管理员飞书群 ID', 'Check the admin Feishu group ID', 'sensitive'],

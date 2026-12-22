@@ -130,8 +130,11 @@ class ReportsPageFileTest(unittest.TestCase):
         self.assertEqual(W_SRC.hits(self.src, W_SRC.RAW_HTML), [])
         self.assertEqual(W_SRC.hits(self.src, W_SRC.TOKEN_FIELDS, ignore_case=True), [])
 
-    def test_daily_curve_and_csv_are_disabled_not_faked(self):
-        self.assertGreaterEqual(self.src.count("<Pending"), 2)
+    def test_csv_is_disabled_not_faked_and_daily_curve_uses_trend_api(self):
+        self.assertGreaterEqual(self.src.count("<Pending"), 1)    # 每日用量已接真数据，只剩导出 CSV
+        self.assertIn("/api/v1/web/reports/trend?month=", self.src)
+        for tid in ("reports-daily", "reports-compare", "reports-forecast"):
+            self.assertIn(tid, self.src)
 
 
 if __name__ == "__main__":
