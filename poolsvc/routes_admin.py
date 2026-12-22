@@ -105,8 +105,8 @@ def devices(req):
     if req.query.get("cursor"):
         where.append("d.id > ?"); args.append(req.query["cursor"])
     sql = ("SELECT d.id, d.name, d.os, d.person_id, p.name, d.revoked, d.last_renew_at, "
-           "(SELECT MAX(period_end) FROM usage u WHERE u.device_id = d.id), d.revoked_at, d.revoked_by, d.created_at "
-           "FROM devices d JOIN people p ON p.id = d.person_id")
+           "(SELECT MAX(period_end) FROM usage u WHERE u.device_id = d.id), d.revoked_at, d.revoked_by, d.created_at, "
+           "d.client_build FROM devices d JOIN people p ON p.id = d.person_id")
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY d.id LIMIT ?"
@@ -121,7 +121,7 @@ def devices(req):
             "AND l.expires_at > ? ORDER BY l.id DESC LIMIT 1", (r[0], req.now)).fetchone()
         items.append({"device_id": r[0], "name": r[1], "os": r[2], "person_id": r[3], "person_name": r[4],
                       "revoked": bool(r[5]), "last_renew_at": _iso(r[6]), "last_report_at": _iso(r[7]),
-                      "revoked_at": _iso(r[8]), "revoked_by": r[9], "joined_at": _iso(r[10]),
+                      "revoked_at": _iso(r[8]), "revoked_by": r[9], "joined_at": _iso(r[10]), "client_build": r[11],
                       "lease_id": str(lease[0]) if lease else None,
                       "account_id": lease[1] if lease else None, "alias": lease[2] if lease else None,
                       **fails.get(r[0], {})})

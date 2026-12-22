@@ -4,6 +4,8 @@ RUN pip install --no-cache-dir cryptography==44.0.3
 
 WORKDIR /app
 COPY poolsvc /app/poolsvc
+COPY backend /app/backend
+COPY app.json /app/app.json
 COPY loopprobe /app/loopprobe
 
 ENV POOL_DATA_DIR=/data \

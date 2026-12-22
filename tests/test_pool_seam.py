@@ -17,7 +17,7 @@ import test_cli
 import test_cli_watch
 
 POOL_MODULES = ("pool_agent", "pool_client", "pool_cmd", "pool_cmd_join", "pool_cmd_admin",
-                "pool_usage", "pool_guard")
+                "pool_usage", "pool_guard", "pool_upgrade", "pool_build")
 
 
 def forget_pool_modules(case):

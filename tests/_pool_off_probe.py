@@ -42,7 +42,7 @@ PASS = "pw-for-test"
 FIXED_CLOCK = 1000
 
 # 池模块的名字：关着时一个都不许被导入
-FORBIDDEN_MODULES = ("pool_agent", "pool_client", "pool_usage", "pool_guard")
+FORBIDDEN_MODULES = ("pool_agent", "pool_client", "pool_usage", "pool_guard", "pool_upgrade", "pool_build")
 FORBIDDEN_PREFIXES = ("pool_cmd",)
 
 NETWORK_CALLS = []

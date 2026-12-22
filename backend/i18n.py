@@ -20,7 +20,7 @@ except ImportError:      # 文案还没拆出来时，直接用下面的兜底�
 
 # 号池文案表：键都以 "pool." 开头，第一次要用到时才导入，号池关着时一个都不加载。
 # 每对表各归一个任务（见执行计划第 3 节），表文件缺了不报错。
-_POOL_TABLES = ("seam", "client", "join", "agent", "guard", "admin")
+_POOL_TABLES = ("seam", "client", "join", "agent", "guard", "admin", "upgrade")
 _POOL = {"loaded": False}
 
 

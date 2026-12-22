@@ -48,6 +48,14 @@ export const installPausedText = (d, lang) => {
   return d.install_fail_reason ? head + '：' + d.install_fail_reason : head;
 };
 
+// 客户端程序版本：服务端算好 client_outdated（和号池要求的版本不同、或老客户端没报版本）；没带这个字段（老服务端）什么都不显示
+export const clientText = (d, lang) => {
+  if (d.revoked || typeof d.client_outdated !== 'boolean') return { text: '', old: false };
+  const zh = lang === 'zh';
+  const text = d.client_build || (zh ? '旧版（没报版本）' : 'Old (no version)');
+  return { text, old: d.client_outdated };
+};
+
 // 同一个人、同名设备重新接入：旧设备的吊销时间放在悬停提示里
 export const replacedTip = (d, lang) => {
   const zh = lang === 'zh';

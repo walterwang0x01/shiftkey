@@ -9,7 +9,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import audit, auth, db, device_settings, jobs_reports, report_trend
+from . import audit, auth, client_package, db, device_settings, jobs_reports, report_trend
 from .auth import ApiError
 from .http_app import json_response, rfc3339
 
@@ -49,6 +49,7 @@ def people(req):
     cursor = req.query.get("cursor", "")
     t = datetime.fromtimestamp(now, timezone.utc)
     start, end = _month_bounds(t.year, t.month)
+    pkg = client_package.latest(req.app)
     rows = conn.execute("SELECT id, name, status, role FROM people WHERE id > ? ORDER BY id LIMIT ?",
                         (cursor, limit + 1)).fetchall()
     more = len(rows) > limit
@@ -59,10 +60,11 @@ def people(req):
         devices = [{"device_id": did, "name": dname, "os": dos, "revoked": bool(revoked),
                     "last_report_at": _ts(last), "last_renew_at": _ts(renew), "ever_connected": renew is not None,
                     "joined_at": _ts(joined), "revoked_at": _ts(rat), "revoked_by": rby_name or rby,
+                    "client_build": cbuild, "client_outdated": client_package.client_outdated(pkg, cbuild, revoked),
                     "replaced_revoked": old_at is not None or old_n > 0,
                     "replaced_revoked_at": _ts(old_at),
                     **device_settings.device_view(conn, did, now), **fails.get(did, {})}
-                   for did, dname, dos, revoked, last, joined, rat, rby, rby_name, old_n, old_at, renew in conn.execute(
+                   for did, dname, dos, revoked, last, joined, rat, rby, rby_name, old_n, old_at, renew, cbuild in conn.execute(
                        "SELECT d.id, d.name, d.os, d.revoked, "
                        "(SELECT MAX(u.period_end) FROM usage u WHERE u.device_id = d.id), "
                        "d.created_at, d.revoked_at, d.revoked_by, (SELECT name FROM people WHERE id = d.revoked_by), "
@@ -71,7 +73,7 @@ def people(req):
                        "AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at), "
                        "(SELECT MAX(o.revoked_at) FROM devices o WHERE d.revoked=0 AND o.person_id=d.person_id "
                        "AND o.name=d.name AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at), "
-                       "d.last_renew_at "
+                       "d.last_renew_at, d.client_build "
                        "FROM devices d WHERE d.person_id=? AND d.deleted_at IS NULL ORDER BY d.id", (pid,))]
         month_usage = [{"account_id": aid, "alias": alias or aid, "credit": round(credit, 6)}
                        for aid, alias, credit in conn.execute(

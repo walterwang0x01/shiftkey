@@ -15,6 +15,9 @@
 #   再停旧 shiftkey-watch 并取消自启、清本机的号、接入号池。无人值守：--accounts=pool|backup|cancel 加 --yes（--yes 不带 --accounts 按 pool）；
 #   读不到终端又没给参数就按取消处理。
 #   撤回：sh <程序目录>/poolsvc/install_client.sh --restore <备份目录>（放回备份，卸掉号池服务，旧服务开回来；放进号池的号不自动删）。
+# 自动升级：装好后客户端自己（sk watch 每 30 分钟问一次号池）升级，不用重跑这条命令。只从号池地址下载（https），
+#   核对 sha256 和包内容指纹，换文件前备份、换完自检，不过就换回；不碰 ~/.shiftkey 里的号和 kiro-cli 登录。
+#   关掉：sk set pool-auto-upgrade off。升级换过文件的 git 程序目录会在 .git 里留记号，重跑本脚本时直接覆盖。
 # 隔离目录（--home <目录>，测试用）：借来的号、kiro-cli 登录、客户端、常驻服务（名字带目录编号）都放在这个目录里，
 #   不碰原有账号。卸载：sh <目录>/.shiftkey-pool-client/poolsvc/install_client.sh --home <目录> --uninstall
 # 退出码：0 成功，1 失败，2 参数不对，3 旧 shiftkey-watch 在跑但脚本停不了它，4 本机已有 ShiftKey 而没有选择（取消）。
@@ -148,11 +151,16 @@ check_kiro() {
     kiro-cli whoami >/dev/null 2>&1 || true   # 没登录时它返回非 0，但库已经建好
 }
 
+# 客户端自己升级过（pool_upgrade.py 换了程序文件，并在 .git 里留了记号）：git 里看到的改动是它换的，重装时放心覆盖
+upgraded_mark() { [ -f "$1/.git/shiftkey-pool-upgraded" ]; }
+
 # 已有 1.9.3 的 shiftkey-watch 在跑：提示后退出，不自己关
 fetch_client() {
     if [ -d "$DIR/.git" ]; then
+        force=""; ! upgraded_mark "$DIR" || force="-f"
         git -C "$DIR" fetch --quiet --depth 1 origin "$BRANCH" || die 1 "更新客户端失败"
-        git -C "$DIR" checkout --quiet -B "$BRANCH" FETCH_HEAD || die 1 "切换客户端分支失败"
+        git -C "$DIR" checkout --quiet $force -B "$BRANCH" FETCH_HEAD || die 1 "切换客户端分支失败"
+        rm -f "$DIR/.git/shiftkey-pool-upgraded"
     else
         mkdir -p "$(dirname "$DIR")"
         git clone --quiet --depth 1 --branch "$BRANCH" "$REPO" "$DIR" || die 1 "下载客户端失败"
@@ -161,8 +169,10 @@ fetch_client() {
 
 # 原地升级：从号池客户端仓库拉分支，换掉原来那份程序（不另装一份）
 fetch_inplace() {
+    force=""; ! upgraded_mark "$DIR" || force="-f"
     git -C "$DIR" fetch --quiet "$REPO" "$BRANCH" || die 1 "更新原来的程序失败，没有动它"
-    git -C "$DIR" checkout --quiet -B "$BRANCH" FETCH_HEAD || die 1 "切换原来的程序到号池版失败"
+    git -C "$DIR" checkout --quiet $force -B "$BRANCH" FETCH_HEAD || die 1 "切换原来的程序到号池版失败"
+    rm -f "$DIR/.git/shiftkey-pool-upgraded"
 }
 
 sk() { "$PY" "$DIR/backend/cli.py" "$@"; }
@@ -368,7 +378,7 @@ find_program() {
     if [ ! -f "$cand/backend/cli.py" ] || [ ! -d "$cand/.git" ]; then
         PROG_NOTE="原来的程序在 $cand ，但它不是 git 目录，没有动它。"; return 0
     fi
-    if [ -n "$(git -C "$cand" status --porcelain 2>/dev/null)" ]; then
+    if [ -n "$(git -C "$cand" status --porcelain 2>/dev/null)" ] && ! upgraded_mark "$cand"; then
         PROG_NOTE="原来的程序在 $cand ，但里面有没提交的改动，没有动它。"; return 0
     fi
     PROG_DIR=$cand

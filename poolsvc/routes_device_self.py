@@ -6,12 +6,15 @@ sync_hostname(req)                          续借、借号、换号、上报时
 """
 from __future__ import annotations
 
+import re
 import urllib.parse
 
 from . import audit, auth, db
 from .auth import ApiError
 
 HOST_HEADER = "X-Device-Hostname"
+BUILD_HEADER = "X-Client-Build"
+_BUILD_RE = re.compile(r"^[0-9A-Za-z.-]{1,20}\+[0-9a-f]{12}$")
 MAX_NAME = 64
 SELF_ACTOR_NOTE = "device_self_uninstall"
 
@@ -31,9 +34,19 @@ def clean_name(raw) -> str:
     return name
 
 
-def sync_hostname(req) -> None:
-    """设备自报主机名（请求头，百分号编码）。老客户端不带就什么都不改；管理员手动改过名的设备不覆盖。"""
+def sync_build(req) -> None:
+    """设备自报客户端程序版本（请求头 X-Client-Build）。老客户端不带就什么都不改；格式不对也不改。"""
     who = req.identity
+    raw = req.header(BUILD_HEADER)
+    if raw and who.device_id and _BUILD_RE.match(raw):
+        req.conn.execute("UPDATE devices SET client_build=? WHERE id=? AND client_build<>?", (raw, who.device_id, raw))
+
+
+def sync_hostname(req) -> None:
+    """设备自报主机名（请求头，百分号编码）。老客户端不带就什么都不改；管理员手动改过名的设备不覆盖。
+    同时记下客户端程序版本（sync_build），所有调它的地方（借号、续借、换号、上报）都顺带更新。"""
+    who = req.identity
+    sync_build(req)
     raw = req.header(HOST_HEADER)
     if not raw or not who.device_id:
         return

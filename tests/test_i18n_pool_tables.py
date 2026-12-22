@@ -9,7 +9,7 @@ import _support  # noqa: F401
 
 import i18n
 
-NAMES = ("seam", "client", "join", "agent", "guard", "admin")
+NAMES = ("seam", "client", "join", "agent", "guard", "admin", "upgrade")
 PARAM = re.compile(r"\{(\w+)\}")
 CJK = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
 

@@ -18,6 +18,7 @@ import ssl
 import urllib.parse
 
 import i18n
+import pool_build
 import pool_state
 import settings
 
@@ -175,6 +176,9 @@ def request(method, path, body=None, query=None, auth=True, root=None, context=N
     if not parts.hostname:
         raise PoolClientError("pool.client_url_not_https")
     headers = {"Accept": "application/json", "X-Client-Version": "pool-client"}
+    build = pool_build.local_build()
+    if build:
+        headers["X-Client-Build"] = build        # 本机程序版本，号池页面按它标出旧客户端
     if auth:
         token = load_token(root)
         if token is None:
@@ -207,6 +211,40 @@ def request(method, path, body=None, query=None, auth=True, root=None, context=N
         if conn is not None:
             conn.close()
     return _parse(status, raw, request_id)
+
+
+def download(path, max_bytes=pool_build.MAX_PACKAGE, root=None, context=None, timeout=60):
+    """GET 一个二进制文件（只用于客户端程序包）。地址只能是已设好的号池地址（必须 https）加一段服务端给的路径，
+    不跟随跳转。成功返回 Result(OK, data=bytes)；超过 max_bytes 一律当失败。"""
+    url = base_url(root)
+    parts = urllib.parse.urlsplit(url)
+    token = load_token(root)
+    if token is None:
+        raise PoolClientError("pool.client_no_token")
+    if not parts.hostname or not isinstance(path, str) or not path.startswith("/") or "//" in path or ".." in path:
+        raise PoolClientError("pool.client_bad_id")
+    headers = {"Authorization": "Bearer " + token, "X-Client-Version": "pool-client"}
+    conn = None
+    try:
+        conn = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=timeout,
+                                           context=context or ssl.create_default_context())
+        conn.request("GET", (parts.path.rstrip("/") + path), headers=headers)
+        resp = conn.getresponse()
+        status = resp.status
+        declared = resp.getheader("Content-Length")
+        if status == 200 and declared is not None and (not declared.isdigit() or int(declared) > max_bytes):
+            return Result(REJECTED, status, "too_big")
+        raw = resp.read(max_bytes + 1)
+    except Exception as exc:
+        return Result(UNREACHABLE, code="network_error", message=type(exc).__name__)
+    finally:
+        if conn is not None:
+            conn.close()
+    if status != 200:
+        return Result(UNREACHABLE if status >= 500 else REJECTED, status, "http_%d" % status)
+    if len(raw) > max_bytes:
+        return Result(REJECTED, status, "too_big")
+    return Result(OK, status, None, raw)
 
 
 def _parse(status, raw, request_id):
@@ -381,6 +419,17 @@ def config_get(**kw):
 def config_set(changes, **kw):
     """6.6 PUT /api/v1/admin/config。changes 如 {"pool_switch_at": 9400}。"""
     return request("PUT", "/api/v1/admin/config", {"changes": changes}, **kw)
+
+
+def client_latest(**kw):
+    """GET /api/v1/client/latest：号池现在要求的客户端版本、程序包路径和 sha256。老服务没有这个接口（404）。"""
+    return request("GET", "/api/v1/client/latest", **kw)
+
+
+def client_upgrade_report(result, from_build, to_build, why="", **kw):
+    """POST /api/v1/client/upgrade-report：升级成功或失败都报一声，号池写审计，失败还发告警。"""
+    return request("POST", "/api/v1/client/upgrade-report",
+                   {"result": result, "from": from_build, "to": to_build, "why": why}, **kw)
 
 
 def role_check(**kw):

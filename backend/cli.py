@@ -13,7 +13,7 @@
     python3 cli.py file-key enable | status
     python3 cli.py watch
     python3 cli.py settings | set auto-switch on|off | set threshold <10-99> | set amount <正整数>|off | set manual-gate on|off
-    python3 cli.py set pool-sync on|off | set pool-url <https 地址>
+    python3 cli.py set pool-sync on|off | set pool-url <https 地址> | set pool-auto-upgrade on|off
     python3 cli.py pool join|push|import|list|devices|log|revoke
     python3 cli.py rename <旧名> <新名>
     python3 cli.py forget <名字> [--yes]
@@ -301,18 +301,21 @@ def cmd_settings(out):
     if pool["pool_sync"]:       # 号池关着时一行都不多打，和 1.9.3 一样
         out(i18n.t("pool.set_sync", v=_on_off(True)))
         out(i18n.t("pool.set_url", v=pool["pool_url"] or i18n.t("cli.none")))
+        if not settings.pool_auto_upgrade(pool_state_instance().root):     # 默认开，只在关掉时多打一行
+            out(i18n.t("pool.set_auto_upgrade", v=_on_off(False)))
     return True, ""
 
 
 # set 后面第一个词 -> settings.json 里的键
 SET_KEYS = {"auto-switch": "auto_switch", "threshold": "threshold", "amount": "threshold_amount",
-            "manual-gate": "manual_switch_gate", "pool-sync": "pool_sync", "pool-url": "pool_url"}
+            "manual-gate": "manual_switch_gate", "pool-sync": "pool_sync", "pool-url": "pool_url",
+            "pool-auto-upgrade": "pool_auto_upgrade"}
 
 
 def cmd_set(key, value):
     """改一项设置：值先过 settings.validate，再用 settings.save 写盘。"""
     name = SET_KEYS[key]
-    if name in ("pool_sync", "pool_url"):
+    if name in ("pool_sync", "pool_url", "pool_auto_upgrade"):
         return _set_pool(name, value)
     if name == "threshold":
         try:
@@ -343,9 +346,9 @@ def cmd_set(key, value):
 
 def _set_pool(name, value):
     """sk set pool-sync / pool-url：pool-sync 要开时先过 pool_guard（本机有多个账号就拒绝）。"""
-    if name == "pool_sync":
+    if name in ("pool_sync", "pool_auto_upgrade"):
         if value not in ("on", "off"):
-            return False, i18n.t("pool.sync_rule")
+            return False, i18n.t("pool.sync_rule" if name == "pool_sync" else "pool.upgrade_rule")
         value = value == "on"
     updates, err = settings.pool_validate({name: value})
     if err:
@@ -503,6 +506,7 @@ def watch_once(out, was_off=False):
     if settings.pool_load(auto.root)["pool_sync"]:
         import pool_agent       # 只在号池同步开着时才导入，关着时一行新代码都不走
         pool_agent.tick(out)
+        _pool_upgrade(out)      # 客户端自动升级：出什么错都不影响 watch
         return was_off          # 开着时号由池服务管，不走本机自动切换
     if not settings.load(auto.root)["auto_switch"]:
         if not was_off:
@@ -513,6 +517,27 @@ def watch_once(out, was_off=False):
     out(i18n.t("cli.watch_line", time=stamp, status=data.get("status") or "-",
                detail=data.get("detail") or ""))
     return False
+
+
+def _pool_upgrade(out):
+    """tick 之后检查一次客户端要不要升级（自己限频、自己看开关）。"""
+    try:
+        import pool_upgrade
+        pool_upgrade.run(out)
+    except Exception:
+        pass
+
+
+def _upgrade_restart(out):
+    """升级已换好程序文件：交给服务管理器重启（退出码 75），手动前台跑的只提醒一次、不强退。"""
+    mod = sys.modules.get("pool_upgrade")
+    if mod is None or not mod.restart_pending():
+        return
+    if mod.managed_by_service():
+        out(i18n.t("pool.upgrade_restarting"))
+        raise SystemExit(mod.RESTART_CODE)
+    if mod.take_manual_notice():
+        out(i18n.t("pool.upgrade_manual_restart"))
 
 
 def watch_quick(out):
@@ -549,6 +574,7 @@ def cmd_watch(out, stop=None, interval=auto_switch.INTERVAL, quick=QUICK_SECS, c
                 watch_quick(out)
         except Exception as exc:      # 一次出错不让常驻的进程退出，下一轮再试
             out(i18n.t("cli.failed", why=i18n.t("cli.crashed", why=exc)))
+        _upgrade_restart(out)
         stop.wait(step)
     return True, i18n.t("cli.watch_stopped")
 

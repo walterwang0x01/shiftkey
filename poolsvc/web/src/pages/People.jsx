@@ -8,7 +8,7 @@ import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer } from '../components/DeviceSettings.jsx';
 import { fmt, regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
-import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText } from '../lib/devices.js';
+import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText } from '../lib/devices.js';
 
 export default function People() {
   const { t, lang, mobile, isAdmin } = useApp();
@@ -48,6 +48,11 @@ export default function People() {
         {installPausedText(d, lang) && <Tooltip title={installPausedText(d, lang)}><Tag color="error" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-paused-' + d.device_id}>{installPausedText(d, lang)}</Tag></Tooltip>}
         {d.replaced_revoked && <Tooltip title={replacedTip(d, lang)}><Tag color="processing" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-replaced-' + d.device_id}>{t('替换了已吊销的旧设备', 'Replaced a revoked device')}</Tag></Tooltip>}</span>) },
     ...(view === 'revoked' ? [{ title: t('吊销时间和吊销人', 'Revoked at / by'), key: 'rv', sorter: (a, b) => Date.parse(a.revoked_at || 0) - Date.parse(b.revoked_at || 0), render: (_, d) => <span data-testid={'people-revoked-' + d.device_id}>{revokedText(d, lang)}</span> }] : []),
+    { title: t('客户端版本', 'Client version'), key: 'cv', responsive: ['lg'], render: (_, d) => {
+      const c = clientText(d, lang);
+      if (!c.text) return null;
+      return (<span data-testid={'people-client-' + d.device_id}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.text}</Typography.Text>
+        {c.old && <Tooltip title={t('比号池要求的版本旧。客户端会在开着自动升级时自己升级；没升上去看人员和设备页的告警', 'Older than the version the pool asks for. It upgrades itself when auto-upgrade is on; if it does not, see the alerts')}><Tag color="warning" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-client-old-' + d.device_id}>{t('旧', 'Old')}</Tag></Tooltip>}</span>); } },
     { title: t('接入时间', 'Joined at'), dataIndex: 'joined_at', key: 'joined', sorter: (a, b) => Date.parse(a.joined_at || 0) - Date.parse(b.joined_at || 0), render: (v) => <span data-testid="people-joined">{joinedText(v)}</span> },
     { title: t('现在借的号（区域）', 'Borrowing (region)'), key: 'l', render: (_, d) => {
       if (d.revoked) return null;

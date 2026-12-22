@@ -125,6 +125,18 @@ _VALIDATORS = {
 # 都要和 1.9.3 一样，所以这两项只有设过才写进文件，读写走下面单独的函数。
 POOL_DEFAULTS = {"pool_sync": False, "pool_url": ""}
 _POOL_VALIDATORS = {"pool_sync": _is_bool, "pool_url": _is_pool_url}
+# 客户端自动升级开关：默认开，不放进 pool_load 的结果（它的返回值保持原样），只有关过才写进文件
+_POOL_EXTRA_VALIDATORS = {"pool_auto_upgrade": _is_bool}
+
+
+def pool_auto_upgrade(root=None):
+    """客户端自动升级开关；没设过、文件坏了、值不合格都算开。"""
+    try:
+        with open(_path(root), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(data, dict) and data.get("pool_auto_upgrade") is False)
 
 
 def pool_load(root=None):
@@ -146,7 +158,8 @@ def pool_validate(updates):
     """检查 sk set pool-sync / pool-url 的输入。返回 (合法的字段 dict, 第一个错误说明)。"""
     import i18n
     rules = (("pool_sync", _is_bool, i18n.t("pool.sync_rule")),
-             ("pool_url", _is_pool_url, i18n.t("pool.url_rule")))
+             ("pool_url", _is_pool_url, i18n.t("pool.url_rule")),
+             ("pool_auto_upgrade", _is_bool, i18n.t("pool.upgrade_rule")))
     out = {}
     for key, check, msg in rules:
         if key in updates:
@@ -182,7 +195,8 @@ def _stored_pool(root=None):
         return {}
     if not isinstance(data, dict):
         return {}
-    return {k: data[k] for k, check in _POOL_VALIDATORS.items() if k in data and check(data[k])}
+    return {k: data[k] for k, check in {**_POOL_VALIDATORS, **_POOL_EXTRA_VALIDATORS}.items()
+            if k in data and check(data[k])}
 
 
 def save(updates, root=None):

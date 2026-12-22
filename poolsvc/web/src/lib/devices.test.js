@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText } from './devices.js';
+import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText } from './devices.js';
 
 const person = { name: '张三', person_id: 'p1' };
 const live = { device_id: 'a', name: 'ip-1', revoked: false, lease: { alias: 'x' }, person };
@@ -65,4 +65,13 @@ test('接入时间按本地时区显示成 月-日 时:分，没有就是横线'
   assert.equal(joinedText(d.toISOString()), '12-21 15:53');
   assert.equal(joinedText(null), '—');
   assert.equal(joinedText('坏的'), '—');
+});
+
+test('客户端版本：旧的标出来，新的不标，没带字段或已吊销不显示', () => {
+  assert.deepEqual(clientText({ client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true }, 'zh'), { text: '1.9.3+aaaaaaaaaaaa', old: true });
+  assert.deepEqual(clientText({ client_build: '1.9.3+bbbbbbbbbbbb', client_outdated: false }, 'zh'), { text: '1.9.3+bbbbbbbbbbbb', old: false });
+  assert.deepEqual(clientText({ client_build: '', client_outdated: true }, 'zh'), { text: '旧版（没报版本）', old: true });
+  assert.deepEqual(clientText({ client_build: '', client_outdated: true }, 'en'), { text: 'Old (no version)', old: true });
+  assert.deepEqual(clientText({ revoked: true, client_build: 'x', client_outdated: true }, 'zh'), { text: '', old: false });
+  assert.deepEqual(clientText({ client_build: 'x' }, 'zh'), { text: '', old: false });
 });

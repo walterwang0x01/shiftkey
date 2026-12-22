@@ -20,10 +20,11 @@ from . import audit, config, db, notify, relogin_guard, report_trend, scheduler
 POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF = (
     "pool_low", "account_stopped", "device_offline", "token_invalid", "recon_diff_high")
 FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL = "feishu_sync_failed", "admin_group_small"
+CLIENT_UPGRADE_FAILED = "client_upgrade_failed"   # 设备上的号池客户端自动升级失败，还在用旧程序（设备自己报上来）
 QUOTA_FORECAST = "quota_forecast"   # 按本月日均速度，号池额度月底前会用完（橙色，同一天只报一次）
 DEVICE_INSTALL_FAILED = "device_install_failed"   # 设备连续装号失败，已暂停借新号（relogin_guard）；号本身没问题
 TYPES = (POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF, FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL,
-         DEVICE_INSTALL_FAILED, QUOTA_FORECAST)
+         DEVICE_INSTALL_FAILED, QUOTA_FORECAST, CLIENT_UPGRADE_FAILED)
 EXTERNAL_TEXT = {   # 由别的任务记进表的类型 -> 告警文字（不含人名、邮箱、令牌）
     FEISHU_SYNC_FAILED: "飞书同步出错：有人员或群查询失败，已跳过，下次同步重试",
     ADMIN_GROUP_SMALL: "管理员群人数不足：同步后管理员会少于 2 人，角色没有改",
@@ -36,12 +37,13 @@ CARD_META = {
     DEVICE_OFFLINE: ("设备掉线", notify.RED, "到人员和设备页看这台设备，确认机器在线、网络通", "people"),
     FEISHU_SYNC_FAILED: ("飞书同步出错", notify.RED, "到敏感参数页检查飞书应用 ID 和密钥", "people"),
     DEVICE_INSTALL_FAILED: ("设备装号失败", notify.RED, "到人员和设备页看这台设备的原因，到本机排查 kiro-cli 登录", "people"),
+    CLIENT_UPGRADE_FAILED: ("客户端升级失败", notify.ORANGE, "到人员和设备页看这台设备的原因；旧程序还能用，修好后重新运行接入命令也行", "people"),
     POOL_LOW: ("池快空", notify.ORANGE, "到账号页加入新号", "accounts"),
     RECON_DIFF: ("对账差额过大", notify.ORANGE, "到报告页看这个号每天的差额", "reports"),
     QUOTA_FORECAST: ("月底前额度会用完", notify.ORANGE, "到报告页看每日用量和预测，必要时到账号页加入新号", "reports"),
     ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "people"),
 }
-OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE)   # 这两类：同一对象只要还有一条未处理就不再新记、不再重发
+OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED)   # 这几类：同一对象只要还有一条未处理就不再新记、不再重发
 BEIJING = timezone(timedelta(hours=8))
 
 
@@ -127,8 +129,8 @@ def close_account_alerts(conn, aid: str, now: float, actor: str = "system") -> i
 
 def close_device_alerts(conn, did: str, now: float, actor: str = "system") -> int:
     """设备被吊销或删除记录：它的未处理告警（设备掉线、连续装号失败）直接标已处理，不发恢复卡。审计记一条。"""
-    ids = [r[0] for r in conn.execute("SELECT id FROM alerts WHERE handled=0 AND type IN (?,?) AND target=?",
-                                      (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, did))]
+    ids = [r[0] for r in conn.execute("SELECT id FROM alerts WHERE handled=0 AND type IN (?,?,?) AND target=?",
+                                      (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, CLIENT_UPGRADE_FAILED, did))]
     for i in ids:
         conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (i,))
     if ids:
@@ -140,8 +142,8 @@ def _close_gone_device_alerts(conn, now: float) -> None:
     """有未处理告警、但设备已吊销、已删或不存在：静默收尾（不论是哪条路径吊销的）。"""
     for (did,) in conn.execute(
             "SELECT DISTINCT a.target FROM alerts a LEFT JOIN devices d ON d.id = a.target "
-            "WHERE a.handled=0 AND a.type IN (?,?) AND (d.id IS NULL OR d.revoked=1 OR d.deleted_at IS NOT NULL)",
-            (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED)).fetchall():
+            "WHERE a.handled=0 AND a.type IN (?,?,?) AND (d.id IS NULL OR d.revoked=1 OR d.deleted_at IS NOT NULL)",
+            (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, CLIENT_UPGRADE_FAILED)).fetchall():
         close_device_alerts(conn, did, now)
 
 
@@ -187,6 +189,10 @@ def _conditions(conn, cfg, now: float) -> dict:
             "AND install_fail_count >= ? AND install_fail_at > ?",
             (relogin_guard.MAX_FAILS, now - relogin_guard.BLOCK_SECS)):
         out[(DEVICE_INSTALL_FAILED, did)] = "设备 %s 连续 %d 次装不上借来的号，已暂停给它借新号：%s" % (name or did, n, reason)
+    for did, name, reason in conn.execute(
+            "SELECT id, name, upgrade_fail_reason FROM devices WHERE revoked=0 AND deleted_at IS NULL "
+            "AND upgrade_fail_at IS NOT NULL"):
+        out[(CLIENT_UPGRADE_FAILED, did)] = "设备 %s 的号池客户端自动升级失败，还在用旧程序：%s" % (name or did, reason or "原因未报")
     for aid, alias in conn.execute("SELECT id, alias FROM accounts WHERE status='relogin'"):
         out[(TOKEN_INVALID, aid)] = "号 %s 令牌失效，需要重新登录" % alias
     for typ, target in conn.execute("SELECT type, target FROM alerts WHERE handled=0 AND type IN (?,?)",
@@ -236,7 +242,7 @@ def _target_label(conn, typ: str, target: str) -> str:
         aid, _, region = target.partition("|")
         row = conn.execute("SELECT alias FROM accounts WHERE id=?", (aid,)).fetchone()
         return "号 %s（%s）" % (row[0] if row else aid, region) if region else "号 %s" % (row[0] if row else aid)
-    if typ in (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED):
+    if typ in (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, CLIENT_UPGRADE_FAILED):
         row = conn.execute("SELECT name FROM devices WHERE id=?", (target,)).fetchone()
         name = row[0] if row and row[0] else target
         if row and row[0] and conn.execute("SELECT COUNT(*) FROM devices WHERE name=?", (row[0],)).fetchone()[0] > 1:
