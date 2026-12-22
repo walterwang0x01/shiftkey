@@ -7,6 +7,7 @@ import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, ago } from '../lib/format.js';
 import { deviceLabel } from '../lib/devices.js';
+import { usageCaption } from '../lib/overview.js';
 import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote, startNote } from '../lib/trend.js';
 
 // 图表库只在这一页用到，进这一页才下载
@@ -46,7 +47,7 @@ export default function Reports() {
       {d && (<>
         {none && <Card style={{ marginBottom: 16 }}><Empty description={<span data-testid="reports-empty">{t('这个月还没有数据', 'No data for this month yet')}</span>} /></Card>}
         <Row gutter={[16, 16]}>
-          <Col xs={12} md={6}><Stat testid="reports-total" title={t('全池用量', 'Pool usage')} value={fmt(d.pool_usage_total)} note={t('本月累计，含接入号池之前的用量', 'Month to date, including usage before joining the pool')} /></Col>
+          <Col xs={12} md={6}><Stat testid="reports-total" title={t('全池用量', 'Pool usage')} value={fmt(d.pool_usage_total)} note={usageCaption(d.pool_usage_source, d.pool_usage_reported, fmt, lang).note} sub={usageCaption(d.pool_usage_source, d.pool_usage_reported, fmt, lang).sub} /></Col>
           <Col xs={12} md={6}><Stat testid="reports-stop-count" title={t('停借次数', 'Stop events')} value={fmt(d.stop_count)} tone={d.stop_count ? 'warn' : ''} /></Col>
           <Col xs={12} md={6}><Stat title={t('参与人数', 'People')} value={fmt(d.per_person.length)} /></Col>
           <Col xs={12} md={6}><Stat title={t('闲置待复核', 'Idle to review')} value={fmt(d.review_list.length)} /></Col>

@@ -187,10 +187,12 @@ def reports(req):
     per_account = [{"account_id": aid, "alias": alias or aid, "credit": round(c, 6)} for aid, alias, c in conn.execute(
         "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u LEFT JOIN accounts a ON a.id = u.account_id "
         "WHERE " + span + " GROUP BY u.account_id ORDER BY u.account_id", (start, end))]
+    reported = round(conn.execute("SELECT COALESCE(SUM(u.credit),0) FROM usage u WHERE " + span,
+                                  (start, end)).fetchone()[0], 6)             # 设备上报合计
     total = report_trend.snapshot_month_total(conn, year, month)       # 号池定时读额度的快照；一份都没有时用设备上报
+    source = "snapshot" if total is not None else "reported"
     if total is None:
-        total = round(conn.execute("SELECT COALESCE(SUM(u.credit),0) FROM usage u WHERE " + span,
-                                   (start, end)).fetchone()[0], 6)
+        total = reported
 
     recon = []
     for aid, alias, delta, reported in conn.execute(
@@ -206,7 +208,8 @@ def reports(req):
     stop_count = conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_stop' AND ts >= ? AND ts < ?",
                               (start, end)).fetchone()[0]
     review = jobs_reports.review_list(conn, req.app.cfg, now)    # 规则只此一份，在 T11
-    return {"month": label, "pool_usage_total": total, "per_person": per_person, "per_device": per_device,
+    return {"month": label, "pool_usage_total": total, "pool_usage_reported": reported, "pool_usage_source": source,
+            "per_person": per_person, "per_device": per_device,
             "per_account": per_account, "recon": recon, "stop_count": stop_count, "review_list": review}
 
 

@@ -11,7 +11,7 @@ import os
 import secrets
 from datetime import datetime, timezone
 
-from . import alerts as alerts_mod, auth, config, db, jobs_reports, local_login, routes_lease, scheduler
+from . import alerts as alerts_mod, auth, config, db, jobs_reports, local_login, report_trend, routes_lease, scheduler
 from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
@@ -118,16 +118,21 @@ _DEVICE_ALERTS = (alerts_mod.DEVICE_OFFLINE, alerts_mod.DEVICE_INSTALL_FAILED)
 def _alert_target(conn, typ: str, target: str) -> dict:
     """告警表「对象」列要显示的名字：号用别名，设备用设备名；号或设备已删掉时 target_name 为 None。
     只读别名和设备名，不碰邮箱和令牌。别名里万一带了邮箱，只留 @ 前面那段。"""
+    removed = False
     if typ in _ACCOUNT_ALERTS:
         row = conn.execute("SELECT alias FROM accounts WHERE id=?", (target,)).fetchone()
         kind = "account"
+        removed = db.account_removed(conn, target)       # 已移出的号：行还在，页面写「名字（已移出）」
     elif typ in _DEVICE_ALERTS:
         row = conn.execute("SELECT name FROM devices WHERE id=?", (target,)).fetchone()
         kind = "device"
     else:
         return {}
     name = (row[0] or "").split("@")[0] if row else ""
-    return {"target_kind": kind, "target_name": name or None}
+    out = {"target_kind": kind, "target_name": name or None}
+    if removed:
+        out["target_removed"] = True
+    return out
 
 
 def overview(req):
@@ -138,10 +143,12 @@ def overview(req):
                           (now - ONLINE_SECS,)).fetchone()[0]
     total = conn.execute("SELECT COALESCE(SUM(credit),0) FROM usage WHERE period_end >= ?",
                          (_month_start(now),)).fetchone()[0]
+    now_t = datetime.fromtimestamp(now, timezone.utc)
+    snapshot = report_trend.snapshot_month_total(conn, now_t.year, now_t.month)    # 号上读到的额度合计；和报告页同一口径
     alerts = [{"type": t, "target": tg, "triggered_at": rfc3339(ts), **_alert_target(conn, t, tg)} for t, tg, ts in conn.execute(
         "SELECT type, target, created_at FROM alerts WHERE handled=0 ORDER BY created_at DESC, id DESC")]
     return {"available_accounts": available, "stopped_accounts": stopped, "needs_relogin_accounts": relogin,
-            "online_devices": online, "month_usage_total": total, "open_alerts": alerts,
+            "online_devices": online, "month_usage_total": total, "month_usage_snapshot": snapshot, "open_alerts": alerts,
             "regions": _regions(conn, alerts_mod.sched_cfg(conn, cfg), now)}
 
 
@@ -152,12 +159,14 @@ def _regions(conn, sc: dict, now: float) -> list:
         acct = scheduler._account(conn, aid)       # 已移出的号不算格、不算额度（和报告页的号池总额度同一条规则）
         for sl in db.slots_of(conn, aid):
             row = out.setdefault(sl["region"], {"region": sl["region"], "available_slots": 0, "total_slots": 0,
-                                                "used_sum": 0.0, "limit_sum": 0.0, "overage_sum": 0.0})
+                                                "used_sum": 0.0, "limit_sum": 0.0, "overage_sum": 0.0, "overage_slots": []})
             row["total_slots"] += 1
             row["available_slots"] += 1 if scheduler.lend_state(conn, acct, sl["region"], sc, now=now)[0] else 0
             row["used_sum"] += sl["used"]
             row["limit_sum"] += sl["limit"]
             row["overage_sum"] += sl["overage"]
+            if sl["overage"] > 0:       # 超额是哪个号：只带别名（邮箱只留 @ 前面）和超额数
+                row["overage_slots"].append({"alias": (acct["alias"] or "").split("@")[0] or None, "overage": sl["overage"]})
     return sorted(out.values(), key=lambda r: (r["region"] == "", r["region"]))
 
 

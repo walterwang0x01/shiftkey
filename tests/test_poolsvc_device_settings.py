@@ -156,7 +156,8 @@ class DeviceSettingsTest(SettingsCase):
         self.assertFalse(other["settings"]["configured"])
         st, ov = self.call("GET", "/api/v1/web/overview", who="pv")
         self.assertEqual(ov["regions"], [{"region": "us-east-1", "available_slots": 1, "total_slots": 1,
-                                          "used_sum": 100.0, "limit_sum": 10000.0, "overage_sum": 0.0}])
+                                          "used_sum": 100.0, "limit_sum": 10000.0, "overage_sum": 0.0,
+                                          "overage_slots": []}])
         st, ac = self.call("GET", "/api/v1/web/accounts", who="pv")
         slot = ac["items"][0]["slots"][0]
         self.assertIsNone(slot["block_reason"])

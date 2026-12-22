@@ -162,7 +162,8 @@ class OverviewTest(WebBase):
     def test_empty_pool(self):
         d = self.get_json("/api/v1/web/overview")
         self.assertEqual(d, {"available_accounts": 0, "stopped_accounts": 0, "needs_relogin_accounts": 0,
-                             "online_devices": 0, "month_usage_total": 0, "open_alerts": [], "regions": []})
+                             "online_devices": 0, "month_usage_total": 0, "month_usage_snapshot": None,
+                             "open_alerts": [], "regions": []})
 
     def test_roles_and_credentials(self):
         self.assertEqual(self.call("GET", "/api/v1/web/overview")[0], 401)

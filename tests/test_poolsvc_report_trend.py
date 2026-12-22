@@ -85,8 +85,8 @@ class DailyTest(TrendCase):
 
     def test_existing_reports_response_keeps_its_keys(self):
         st, d, _ = self.get("/api/v1/web/reports")
-        self.assertEqual(sorted(d), ["month", "per_account", "per_device", "per_person", "pool_usage_total",
-                                     "recon", "review_list", "stop_count"])
+        self.assertEqual(sorted(d), ["month", "per_account", "per_device", "per_person", "pool_usage_reported",
+                                     "pool_usage_source", "pool_usage_total", "recon", "review_list", "stop_count"])
 
 
 class CompareTest(TrendCase):

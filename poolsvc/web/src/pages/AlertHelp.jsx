@@ -4,11 +4,12 @@ import { api } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
+import { accountStoppedText } from '../lib/alertRules.js';
 
 // 10 类告警的说明。阈值列从 /api/v1/admin/config 读真实值，不写死。
 const ROWS = [
   { type: 'pool_low', color: 'warning', zh: '池快空', en: 'Pool nearly empty', when: (c, t) => t(`可借的号少于 ${c.alert_pool_low_threshold} 个`, `Fewer than ${c.alert_pool_low_threshold} lendable accounts`), once: 'open', fixZh: '到账号页加入新号', fixEn: 'Add accounts' },
-  { type: 'account_stopped', color: 'error', zh: '号到线停借', en: 'Account at stop line', when: (c, t) => t(`某个号已用量达到停借线 ${c.pool_stop_at}`, `An account reached the stop line ${c.pool_stop_at}`), once: 'day', fixZh: '等额度重置，或加入新号', fixEn: 'Wait for the reset or add accounts' },
+  { type: 'account_stopped', color: 'error', zh: '号到线停借', en: 'Account at stop line', when: (c, t, x) => accountStoppedText(c, x.pd, x.isSet, x.lang), once: 'day', fixZh: '等额度重置，或加入新号', fixEn: 'Wait for the reset or add accounts' },
   { type: 'device_offline', color: 'error', zh: '设备掉线', en: 'Device offline', when: (c, t) => t(`持有租约的设备超过 ${Math.round(c.alert_offline_secs / 60)} 分钟没续租`, `A device holding a lease did not renew for ${Math.round(c.alert_offline_secs / 60)} min`), once: 'open', fixZh: '到人员和设备页看这台设备，确认机器在线', fixEn: 'Check the device is online' },
   { type: 'token_invalid', color: 'error', zh: '号令牌失效', en: 'Account token invalid', when: (c, t) => t('号的状态变成需要重新登录', 'An account needs re-login'), once: 'day', fixZh: '到账号页重新登录这个号', fixEn: 'Re-login the account in Accounts' },
   { type: 'recon_diff_high', color: 'warning', zh: '对账差额过大', en: 'Reconciliation gap', when: (c, t) => t(`近 7 天差额超过已用增量的 ${Math.round(c.alert_recon_ratio * 100)}%`, `7-day gap is over ${Math.round(c.alert_recon_ratio * 100)}% of usage growth`), once: 'day', fixZh: '到报告页看这个号每天的差额', fixEn: 'See the daily gap in Reports' },
@@ -29,6 +30,7 @@ export default function AlertHelp() {
   const { t, lang, isAdmin } = useApp();
   const { message } = AntApp.useApp();
   const data = useLoad(() => api('/api/v1/admin/config'), []);
+  const dset = useLoad(() => api('/api/v1/admin/device-settings'), []);
   const cfg = {};
   if (data.data) data.data.items.forEach((i) => { cfg[i.key] = i.value; });
   const [edit, setEdit] = useState(null);
@@ -58,7 +60,7 @@ export default function AlertHelp() {
   const ok = (v) => Number.isInteger(v);
   const cols = [
     { title: t('名字', 'Name'), key: 'n', width: 150, render: (_, r) => <Tag color={r.color} bordered={false}>{lang === 'zh' ? r.zh : r.en}</Tag> },
-    { title: t('什么时候报（当前阈值）', 'When (current threshold)'), key: 'w', render: (_, r) => r.when(cfg, t) },
+    { title: t('什么时候报（当前阈值）', 'When (current threshold)'), key: 'w', render: (_, r) => r.when(cfg, t, { pd: dset.data ? dset.data.pool_default : null, isSet: !!(dset.data && dset.data.pool_default_set), lang }) },
     { title: t('多久查一次', 'Checked'), key: 'c', width: 110, render: () => t('每 5 分钟', 'Every 5 min') },
     { title: t('多久报一次', 'Repeat rule'), key: 'o', render: (_, r) => ONCE[r.once][lang === 'zh' ? 0 : 1] },
     { title: t('发到哪', 'Sent to'), key: 'to', responsive: ['md'], render: () => t('告警群机器人（飞书卡片）；恢复时再发一张绿色卡片', 'Alert group bot (Feishu card); a green card on recovery') },

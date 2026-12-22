@@ -6,7 +6,7 @@ import { useLoad } from '../useLoad.js';
 import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, regionName, ago, alertMeta } from '../lib/format.js';
-import { beijingToday, dailyUpToToday, hasUsage, alertTargetText } from '../lib/overview.js';
+import { beijingToday, dailyUpToToday, hasUsage, alertTargetText, usageCaption, overageText, tourLinkText } from '../lib/overview.js';
 import { dailyAxes } from '../lib/trend.js';
 
 // 图表库按需下载，和报告页是同一份
@@ -27,7 +27,7 @@ const READ_STEPS = [
 ];
 
 function Tour() {
-  const { t, isAdmin, go } = useApp();
+  const { t, lang, isAdmin, go } = useApp();
   const [show, setShow] = useState(false);
   useEffect(() => { api('/api/v1/web/tour').then((d) => setShow(!d.done), () => {}); }, []);
   if (!show) return null;
@@ -40,7 +40,7 @@ function Tour() {
     <Card size="small" style={{ marginBottom: 16 }} data-testid="tour" title={t('第一次用？四步走一遍', 'First time here? Four steps')}
       extra={<Button size="small" data-testid="tour-close" onClick={close}>{t('我知道了，不再显示', 'Got it, hide this')}</Button>}>
       <List size="small" dataSource={steps} renderItem={([zh, en, zt, et, to], i) => (
-        <List.Item actions={[<a key="go" data-testid={'tour-go-' + to} onClick={() => go(to)}>{t('去看看', 'Open')}</a>]}>
+        <List.Item actions={[<a key="go" data-testid={'tour-go-' + to} onClick={() => go(to)}>{tourLinkText(to, lang)}</a>]}>
           <span><b>{i + 1}. {t(zh, en)}：</b>{t(zt, et)}</span>
         </List.Item>
       )} />
@@ -55,6 +55,8 @@ export default function Overview() {
   const regions = d ? d.regions : [];
   const freeSlots = regions.reduce((s, r) => s + r.available_slots, 0);
   const totalSlots = regions.reduce((s, r) => s + r.total_slots, 0);
+  const hasSnap = d && d.month_usage_snapshot != null;
+  const usage = d ? { value: hasSnap ? d.month_usage_snapshot : d.month_usage_total, cap: usageCaption(hasSnap ? 'snapshot' : 'reported', d.month_usage_total, fmt, lang) } : { cap: {} };
 
   // 每日用量：和报告页同一个接口（默认本月，北京时间），今天以后的日子不画点
   const trend = useLoad(() => api('/api/v1/web/reports/trend'), []);
@@ -95,12 +97,13 @@ export default function Overview() {
             action={<Button size="small" onClick={() => go('accounts')}>{t('去账号页', 'Open Accounts')}</Button>} />
         )}
         <Row gutter={[16, 16]}>
-          <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat testid="overview-available" title={t('可借号', 'Lendable')} value={fmt(d.available_accounts)} icon={<CheckCircleOutlined />} /></Col>
-          <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat testid="overview-stopped" title={t('停借号（到线了）', 'At stop line')} value={fmt(d.stopped_accounts)} tone={d.stopped_accounts ? 'warn' : ''} icon={<PauseCircleOutlined />} /></Col>
-          <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat testid="overview-relogin" title={t('需重新登录', 'Needs re-login')} value={fmt(d.needs_relogin_accounts)} tone={d.needs_relogin_accounts ? 'bad' : ''} icon={<WarningOutlined />} /></Col>
+          <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat testid="overview-available" title={t('可借号', 'Lendable')} value={fmt(d.available_accounts)} icon={<CheckCircleOutlined />} sub={t('现在能借出', 'can be lent now')} /></Col>
+          <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat testid="overview-stopped" title={t('停借号（到线了）', 'At stop line')} value={fmt(d.stopped_accounts)} tone={d.stopped_accounts ? 'warn' : ''} icon={<PauseCircleOutlined />} sub={t('等额度重置', 'wait for reset')} /></Col>
+          <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat testid="overview-relogin" title={t('需重新登录', 'Needs re-login')} value={fmt(d.needs_relogin_accounts)} tone={d.needs_relogin_accounts ? 'bad' : ''} icon={<WarningOutlined />} sub={t('到账号页重登', 'sign in again')} /></Col>
           <Col xs={12} md={12} xl={{ flex: '20%' }}><Stat testid="overview-devices" title={t('在线设备', 'Online devices')} value={fmt(d.online_devices)} icon={<DesktopOutlined />} sub={t('2 小时内续租', 'renewed within 2 h')} /></Col>
-          <Col xs={24} md={12} xl={{ flex: '20%' }}><Stat testid="overview-usage" title={t('本月全池用量', 'Pool usage this month')} value={fmt(d.month_usage_total)} icon={<LineChartOutlined />} /></Col>
+          <Col xs={24} md={12} xl={{ flex: '20%' }}><Stat testid="overview-usage" title={t('本月全池用量', 'Pool usage this month')} value={fmt(usage.value)} icon={<LineChartOutlined />} sub={usage.cap.sub} /></Col>
         </Row>
+        <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }} data-testid="overview-usage-note">{t('本月全池用量：大数字是' , 'Pool usage: the big number is ')}{usage.cap.note}{t('；小字是各设备自己上报的用量。两个口径不同，每个号的差额在「报告」页。', '; the small line is what devices reported. The two differ by definition; the gap per account is in Reports.')}</Typography.Text>
         <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
           <Col xs={24} xl={16}>
             <Card title={t('本月每日用量', 'Daily usage this month')} style={{ height: '100%' }} data-testid="overview-daily"
@@ -127,7 +130,7 @@ export default function Overview() {
                     </div>
                     <Progress percent={Math.min(100, pct)} status={x.overage_sum > 0 ? 'exception' : 'normal'} strokeColor={x.overage_sum > 0 ? undefined : token.colorPrimary} />
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>{fmt(x.used_sum)} / {fmt(x.limit_sum)}
-                      {x.overage_sum > 0 && <Typography.Text type="danger"> · {t('超额', 'Overage')} +{fmt(x.overage_sum)}</Typography.Text>}</Typography.Text>
+                      {x.overage_sum > 0 && <Typography.Text type="danger"> · {overageText(x.overage_slots, fmt, lang) || `${t('超额', 'Overage')} +${fmt(x.overage_sum)}`}</Typography.Text>}</Typography.Text>
                   </div>
                 );
               })}
