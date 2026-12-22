@@ -5,7 +5,7 @@ import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending, SHOW_PENDING } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
-import { SettingsTags, DeviceDrawer } from '../components/DeviceSettings.jsx';
+import { SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
 import { fmt, regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
 import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText } from '../lib/devices.js';
@@ -15,6 +15,7 @@ export default function People() {
   const { message } = AntApp.useApp();
   const list = useLoad(() => fetchAll('/api/v1/web/people', 100), []);
   const people = list.data || [];
+  const accounts = usePoolAccounts();
   const [q, setQ] = useState('');
   const [view, setView] = useState(DEFAULT_VIEW);
   const [drawer, setDrawer] = useState(null);
@@ -51,8 +52,8 @@ export default function People() {
     { title: t('客户端版本', 'Client version'), key: 'cv', responsive: ['lg'], render: (_, d) => {
       const c = clientText(d, lang);
       if (!c.text) return null;
-      return (<span data-testid={'people-client-' + d.device_id}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.text}</Typography.Text>
-        {c.old && <Tooltip title={t('比号池要求的版本旧。客户端会在开着自动升级时自己升级；没升上去看人员和设备页的告警', 'Older than the version the pool asks for. It upgrades itself when auto-upgrade is on; if it does not, see the alerts')}><Tag color="warning" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-client-old-' + d.device_id}>{t('旧', 'Old')}</Tag></Tooltip>}</span>); } },
+      return (<Tooltip title={c.tip}><span data-testid={'people-client-' + d.device_id}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.text}</Typography.Text>
+        {c.tag && <Tag color={c.tag === 'latest' ? 'success' : 'warning'} bordered={false} style={{ marginLeft: 6 }} data-testid={'people-client-' + c.tag + '-' + d.device_id}>{c.tag === 'latest' ? t('最新', 'Latest') : t('可升级', 'Upgradable')}</Tag>}</span></Tooltip>); } },
     { title: t('接入时间', 'Joined at'), dataIndex: 'joined_at', key: 'joined', sorter: (a, b) => Date.parse(a.joined_at || 0) - Date.parse(b.joined_at || 0), render: (v) => <span data-testid="people-joined">{joinedText(v)}</span> },
     { title: t('现在借的号（区域）', 'Borrowing (region)'), key: 'l', render: (_, d) => {
       if (d.revoked) return null;
@@ -60,7 +61,7 @@ export default function People() {
       return <Tag color="processing" bordered={false}>{d.lease.alias} · {regionName(d.lease.region, lang)}</Tag>; } },
     { title: t('最后续借', 'Last renewal'), dataIndex: 'last_renew_at', sorter: (a, b) => Date.parse(a.last_renew_at || 0) - Date.parse(b.last_renew_at || 0), render: (v, d) => <span data-testid={'people-renew-' + d.device_id}>{ago(v, lang, t('从没接上', 'Never'))}</span> },
     { title: t('最后上报', 'Last report'), dataIndex: 'last_report_at', sorter: (a, b) => Date.parse(a.last_report_at || 0) - Date.parse(b.last_report_at || 0), render: (v) => ago(v, lang, t('没有上报', 'Never')) },
-    { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} />) },
+    { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} accounts={accounts} />) },
     { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => a.usage - b.usage, render: (_, d) => fmt(Math.round(d.usage * 100) / 100) },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, render: (_, d) => (!d.revoked ? (
       <Dropdown trigger={['click']} menu={{ items: [

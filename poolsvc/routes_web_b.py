@@ -61,6 +61,7 @@ def people(req):
                     "last_report_at": _ts(last), "last_renew_at": _ts(renew), "ever_connected": renew is not None,
                     "joined_at": _ts(joined), "revoked_at": _ts(rat), "revoked_by": rby_name or rby,
                     "client_build": cbuild, "client_outdated": client_package.client_outdated(pkg, cbuild, revoked),
+                    "client_latest_build": pkg["build"] if pkg else None,       # 号池现在提供的版本，悬停提示里和设备的比
                     "replaced_revoked": old_at is not None or old_n > 0,
                     "replaced_revoked_at": _ts(old_at),
                     **device_settings.device_view(conn, did, now), **fails.get(did, {})}

@@ -1,18 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { Form, Switch, Slider, InputNumber, Tag, Drawer, Select, Button, Space, Alert, Typography, App as AntApp } from 'antd';
-import { api } from '../api.js';
+import { Form, Switch, Slider, InputNumber, Tag, Drawer, Select, Button, Space, Alert, Tooltip, Typography, App as AntApp } from 'antd';
+import { api, fetchAll } from '../api.js';
+import { useLoad } from '../useLoad.js';
 import { useApp } from '../ctx.jsx';
 import { fmt } from '../lib/format.js';
+import { fixedLineWarning } from '../lib/fixedLine.js';
+
+// 池里的号（含各区域上限），固定线提示用。读不到就当没有，不挡页面
+export const usePoolAccounts = () => {
+  const r = useLoad(() => fetchAll('/api/v1/web/accounts').catch(() => []), []);
+  return r.data || [];
+};
 
 // 设置摘要：和单机版 sk settings 的四项一一对应。own=false 标「跟随默认」
-export function SettingsTags({ s, own = true }) {
-  const { t } = useApp();
+export function SettingsTags({ s, own = true, accounts }) {
+  const { t, lang } = useApp();
+  const warn = s && s.amount ? fixedLineWarning(s.amount, accounts, lang) : null;
   if (!s) return <Typography.Text type="secondary">{t('设备用自己的', 'Device uses its own')}</Typography.Text>;
   return (
     <Space size={[4, 4]} wrap>
       <Tag color={s.auto_switch ? 'success' : 'default'} bordered={false}>{t('自动切换', 'Auto')}{s.auto_switch ? t('开', ' on') : t('关', ' off')}</Tag>
       <Tag bordered={false}>{t('阈值', 'Threshold')} {s.threshold}%</Tag>
-      {s.amount ? <Tag bordered={false}>{t('固定线', 'Fixed')} {fmt(s.amount)}</Tag> : null}
+      {s.amount ? (warn
+        ? <Tooltip title={warn.text}><Tag color="orange" bordered={false} data-testid="fixed-line-warn-tag">{t('固定线', 'Fixed')} {fmt(s.amount)}</Tag></Tooltip>
+        : <Tag bordered={false}>{t('固定线', 'Fixed')} {fmt(s.amount)}</Tag>) : null}
       {s.manual_gate ? <Tag color="warning" bordered={false}>{t('手动切换要确认', 'Manual gate')}</Tag> : null}
       {!own && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('（跟随默认）', '(default)')}</Typography.Text>}
     </Space>
@@ -21,7 +32,9 @@ export function SettingsTags({ s, own = true }) {
 
 // 四项表单（受控）。value = {auto_switch, threshold, amount, manual_gate}
 export function SettingsFields({ value, onChange, disabled }) {
-  const { t } = useApp();
+  const { t, lang } = useApp();
+  const accounts = usePoolAccounts();
+  const warn = fixedLineWarning(value.amount, accounts, lang);
   const set = (k, v) => onChange({ ...value, [k]: v });
   return (
     <Form layout="vertical" disabled={disabled}>
@@ -33,6 +46,7 @@ export function SettingsFields({ value, onChange, disabled }) {
       </Form.Item>
       <Form.Item label={t('固定用量线（已用点数，1 到 1,000,000；留空 = 不用）', 'Fixed usage line (credits 1 to 1,000,000, empty = off)')} extra={t('例如 9000：已用到 9000 就切，不看百分比', 'e.g. 9000: switch at 9,000 used regardless of %')}>
         <InputNumber min={1} max={1000000} style={{ width: 200 }} value={value.amount} onChange={(v) => set('amount', v)} placeholder="9000" data-testid="dev-settings-amount" />
+        {warn && <Alert type="warning" showIcon style={{ marginTop: 8 }} message={warn.text} data-testid="fixed-line-warn" />}
       </Form.Item>
       <Form.Item label={t('手动切换门禁', 'Manual-switch gate')} extra={t('开：在设备上手动切号要先确认', 'On: switching by hand on the device needs confirmation')}>
         <Switch checked={!!value.manual_gate} onChange={(v) => set('manual_gate', v)} data-testid="dev-settings-gate" />

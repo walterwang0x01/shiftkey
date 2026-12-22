@@ -1,7 +1,8 @@
 """报告页的趋势数据：每日用量曲线、本月对比上月同期、月底预测。
 
 用量来源有两份：
-  pool_reads：号池定时读额度时每天记的槽快照（slot_daily）。库里有任何快照、且没按人员筛选时用它：
+  pool_reads：号池定时读额度时每天记的槽快照（slot_daily）。库里有任何快照、且没按人员筛选时用它。
+    每个槽有史以来的第一份快照只当基线，不算当天用量；只有基线的日子不画点（全池用量卡仍含基线）。下面几行是旧口径的说明，基线以这条为准：
     某槽某天的用量 = 当天读数 - 上一次读数；读数变小（月初重置）取新读数；这个槽本月第一次读数取读数本身（月初重置，读数就是本月已用）；
     没读数的日子不记 0，那几天的增量落在下一次有读数的那天；这个槽第一次被读到时，之前已用的量算在那一天。
   device_reports：设备上报的 usage 表。按人员筛选时一定用它（快照没有人员维度）；库里没有任何快照时也用它。
@@ -64,8 +65,17 @@ def _day_key(year: int, month: int, d: int) -> str:
     return "%04d-%02d-%02d" % (year, month, d)
 
 
-def _snap_days(conn, year: int, month: int, account_id=None) -> dict:
-    """本月（北京月）每天的槽快照增量：{"2026-12-03": 增量}。只含有读数的日子。"""
+def first_snapshot_day(conn):
+    """库里最早的一份槽快照的北京日（"2026-12-22"）；一份都没有返回 None。曲线下面写「从这天开始每天记录」。"""
+    return conn.execute("SELECT MIN(day) FROM slot_daily").fetchone()[0]
+
+
+def _snap_days(conn, year: int, month: int, account_id=None, with_baseline=False) -> dict:
+    """本月（北京月）每天的槽快照增量：{"2026-12-03": 增量}。只含有读数的日子。
+    每个槽有史以来的第一份快照是基线：它是接入号池之前就已经用掉的量，不是那天的用量，
+    所以不计入（with_baseline=False）；只有基线的日子不出现在结果里，曲线上不画点。
+    with_baseline=True 是「本月累计」口径（全池用量卡），基线照算。"""
+    firsts = {(a, r): d for a, r, d in conn.execute("SELECT account_id, region, MIN(day) FROM slot_daily GROUP BY 1, 2")}
     lo, hi = _day_key(year, month, 1), _day_key(*_next(year, month), 1)
     sql, args = "", [lo, hi]
     if account_id:
@@ -77,6 +87,9 @@ def _snap_days(conn, year: int, month: int, account_id=None) -> dict:
         if (aid, region) != last_slot:
             last_slot, prev = (aid, region), None
         delta = used if prev is None or used < prev else used - prev
+        if not with_baseline and firsts.get((aid, region)) == day:
+            prev = used
+            continue
         out[day] = out.get(day, 0.0) + delta
         prev = used
     return out
@@ -195,6 +208,7 @@ def trend(conn, now: float, year: int, month: int, account_id=None, person_id=No
     return {"month": "%04d-%02d" % (year, month), "timezone": "Asia/Shanghai",
             "source": "pool_reads" if _use_reads(conn, person_id) else "device_reports",
             "daily": daily(conn, year, month, account_id, person_id, now),
+            "first_snapshot_day": first_snapshot_day(conn) if _use_reads(conn, person_id) else None,
             "compare": compare(conn, now, year, month, account_id, person_id),
             "forecast": forecast(conn, now) if (year, month) == (cy, cm) else None}
 
@@ -203,4 +217,4 @@ def snapshot_month_total(conn, year: int, month: int) -> float | None:
     """某北京月的全池用量（槽快照口径）；库里一份快照都没有时返回 None，调用方改用设备上报。"""
     if not _has_snapshots(conn):
         return None
-    return round(sum(_snap_days(conn, year, month).values()), 6)
+    return round(sum(_snap_days(conn, year, month, with_baseline=True).values()), 6)

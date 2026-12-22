@@ -478,6 +478,7 @@ class Upgrade(E2ECase):
         devs = self.people_devices()
         self.assertEqual((devs["mac-old"]["client_build"], devs["mac-old"]["client_outdated"]), (OLD_BUILD, True))
         self.assertEqual((devs["mac-new"]["client_build"], devs["mac-new"]["client_outdated"]), ("9.9.9+" + self.new_fp()[:12], False))
+        self.assertEqual(devs["mac-new"]["client_latest_build"], "9.9.9+" + self.new_fp()[:12])     # 页面悬停提示里和设备版本比
 
     def test_client_that_never_reports_a_version_counts_as_old(self):
         devs = self.people_devices()

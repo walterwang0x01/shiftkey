@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
-import { SettingsFields, SettingsTags, DeviceDrawer } from '../components/DeviceSettings.jsx';
+import { SettingsFields, SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
 import { ago } from '../lib/format.js';
 
 const pick = (s) => ({ auto_switch: !!s.auto_switch, threshold: s.threshold, amount: s.amount == null ? null : s.amount, manual_gate: !!s.manual_gate });
@@ -15,6 +15,7 @@ export default function DeviceSettings() {
   const { message, modal } = AntApp.useApp();
   const data = useLoad(() => api('/api/v1/admin/device-settings'), []);
   const d = data.data;
+  const accounts = usePoolAccounts();
   const [val, setVal] = useState(null);
   const [q, setQ] = useState('');
   const [drawer, setDrawer] = useState(null);
@@ -41,8 +42,8 @@ export default function DeviceSettings() {
   const cols = [
     { title: t('设备', 'Device'), dataIndex: 'name', sorter: (a, b) => a.name.localeCompare(b.name), render: (v, x) => <span><b>{v}</b> <Typography.Text type="secondary" style={{ fontSize: 12 }}>({x.os})</Typography.Text></span> },
     { title: t('负责人', 'Owner'), dataIndex: 'person_name', responsive: ['md'] },
-    { title: t('下发的设置', 'Sent settings'), key: 's', render: (_, x) => <SettingsTags s={x.settings} own={x.mode === 'own'} /> },
-    { title: t('设备自己报的', 'Reported by device'), key: 'r', responsive: ['xl'], render: (_, x) => (x.reported ? <SettingsTags s={x.reported} own /> : <Typography.Text type="secondary">{t('还没报过', 'Not yet')}</Typography.Text>) },
+    { title: t('下发的设置', 'Sent settings'), key: 's', render: (_, x) => <SettingsTags s={x.settings} own={x.mode === 'own'} accounts={accounts} /> },
+    { title: t('设备自己报的', 'Reported by device'), key: 'r', responsive: ['xl'], render: (_, x) => (x.reported ? <SettingsTags s={x.reported} own accounts={accounts} /> : <Typography.Text type="secondary">{t('还没报过', 'Not yet')}</Typography.Text>) },
     { title: t('下发状态', 'Delivery'), key: 'st', render: (_, x) => state(x) },
     ...(isAdmin ? [{ title: '', key: 'op', render: (_, x) => (
       <Space><Button size="small" data-testid={'devset-edit-' + x.device_id} onClick={() => setDrawer({ device_id: x.device_id, name: x.name, os: x.os, settings: x.settings ? { mode: x.mode, ...x.settings, reported: x.reported } : null })}>{t('修改', 'Edit')}</Button>

@@ -7,7 +7,7 @@ import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, ago } from '../lib/format.js';
 import { deviceLabel } from '../lib/devices.js';
-import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote } from '../lib/trend.js';
+import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote, startNote } from '../lib/trend.js';
 
 // 图表库只在这一页用到，进这一页才下载
 const Chart = React.lazy(() => import('../Chart.jsx'));
@@ -46,7 +46,7 @@ export default function Reports() {
       {d && (<>
         {none && <Card style={{ marginBottom: 16 }}><Empty description={<span data-testid="reports-empty">{t('这个月还没有数据', 'No data for this month yet')}</span>} /></Card>}
         <Row gutter={[16, 16]}>
-          <Col xs={12} md={6}><Stat testid="reports-total" title={t('全池用量', 'Pool usage')} value={fmt(d.pool_usage_total)} /></Col>
+          <Col xs={12} md={6}><Stat testid="reports-total" title={t('全池用量', 'Pool usage')} value={fmt(d.pool_usage_total)} note={t('本月累计，含接入号池之前的用量', 'Month to date, including usage before joining the pool')} /></Col>
           <Col xs={12} md={6}><Stat testid="reports-stop-count" title={t('停借次数', 'Stop events')} value={fmt(d.stop_count)} tone={d.stop_count ? 'warn' : ''} /></Col>
           <Col xs={12} md={6}><Stat title={t('参与人数', 'People')} value={fmt(d.per_person.length)} /></Col>
           <Col xs={12} md={6}><Stat title={t('闲置待复核', 'Idle to review')} value={fmt(d.review_list.length)} /></Col>
@@ -61,6 +61,7 @@ export default function Reports() {
             <React.Suspense fallback={<div style={{ height: 260 }} />}>
               <Chart option={line} dark={dark} height={260} />
             </React.Suspense>)}
+          {tr && startNote(tr.first_snapshot_day, lang) && <div><Typography.Text type="secondary" style={{ fontSize: 12 }} data-testid="reports-daily-start">{startNote(tr.first_snapshot_day, lang)}</Typography.Text></div>}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>{sourceNote(tr && tr.source, t)}</Typography.Text>
         </Card>
         {tr && (

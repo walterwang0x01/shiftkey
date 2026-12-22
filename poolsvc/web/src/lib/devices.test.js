@@ -67,11 +67,17 @@ test('接入时间按本地时区显示成 月-日 时:分，没有就是横线'
   assert.equal(joinedText('坏的'), '—');
 });
 
-test('客户端版本：旧的标出来，新的不标，没带字段或已吊销不显示', () => {
-  assert.deepEqual(clientText({ client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true }, 'zh'), { text: '1.9.3+aaaaaaaaaaaa', old: true });
-  assert.deepEqual(clientText({ client_build: '1.9.3+bbbbbbbbbbbb', client_outdated: false }, 'zh'), { text: '1.9.3+bbbbbbbbbbbb', old: false });
-  assert.deepEqual(clientText({ client_build: '', client_outdated: true }, 'zh'), { text: '旧版（没报版本）', old: true });
-  assert.deepEqual(clientText({ client_build: '', client_outdated: true }, 'en'), { text: 'Old (no version)', old: true });
-  assert.deepEqual(clientText({ revoked: true, client_build: 'x', client_outdated: true }, 'zh'), { text: '', old: false });
-  assert.deepEqual(clientText({ client_build: 'x' }, 'zh'), { text: '', old: false });
+test('客户端版本：主文字只有版本号，最新/可升级标签，指纹进悬停，老客户端提示重跑，没带字段或已吊销不显示', () => {
+  const none = { text: '', tag: null, tip: '' };
+  const old = clientText({ client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true, client_latest_build: '1.9.4+bbbbbbbbbbbb' }, 'zh');
+  assert.equal(old.text, '1.9.3');
+  assert.equal(old.tag, 'upgrade');
+  assert.ok(old.tip.includes('1.9.3+aaaaaaaaaaaa') && old.tip.includes('1.9.4+bbbbbbbbbbbb'));
+  assert.deepEqual(clientText({ client_build: '1.9.3+bbbbbbbbbbbb', client_outdated: false }, 'zh').tag, 'latest');
+  assert.equal(clientText({ client_build: '1.9.3+bbbbbbbbbbbb', client_outdated: false }, 'zh').text, '1.9.3');
+  assert.equal(clientText({ client_build: '', client_outdated: true }, 'zh').text, '旧版，需重跑接入命令');
+  assert.equal(clientText({ client_build: '', client_outdated: true }, 'zh').tag, null);
+  assert.equal(clientText({ client_build: '', client_outdated: true }, 'en').text, 'Old: rerun the connect command');
+  assert.deepEqual(clientText({ revoked: true, client_build: 'x', client_outdated: true }, 'zh'), none);
+  assert.deepEqual(clientText({ client_build: 'x' }, 'zh'), none);
 });

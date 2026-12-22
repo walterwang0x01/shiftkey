@@ -18,9 +18,15 @@ class SnapCase(T.TrendCase):
     def daily(self, q=""):
         return {x["day"]: x["credit"] for x in self.trend(q)["daily"]}
 
+    def base(self, *slots):
+        """每个槽有史以来第一份快照只当基线。这些测试要的是「后面的读数算用量」，先在 10 月给槽记一份基线。"""
+        for aid, region in slots:
+            self.snap(aid, region, 0, epoch(2026, 10, 1, 4))
+
 
 class SnapshotUsageTest(SnapCase):
     def test_pool_total_and_curve_come_from_pool_reads_when_devices_reported_nothing(self):
+        self.base(("acc1", "us-east-1"), ("acc2", "us-east-1"))
         self.snap("acc1", "us-east-1", 7654, epoch(2026, 12, 10, 4))       # 北京 12-10 12:00
         self.snap("acc2", "us-east-1", 100, epoch(2026, 12, 10, 4))
         self.snap("acc1", "us-east-1", 7754, epoch(2026, 12, 11, 4))
@@ -36,6 +42,7 @@ class SnapshotUsageTest(SnapCase):
         self.assertGreater(f["daily_avg"], 0)
 
     def test_days_after_today_are_none_not_zero_and_missing_days_are_none(self):
+        self.base(("acc1", "us-east-1"))
         self.snap("acc1", "us-east-1", 100, epoch(2026, 12, 3, 4))
         self.snap("acc1", "us-east-1", 400, epoch(2026, 12, 6, 4))         # 4、5 号没读数
         days = self.daily()
@@ -48,6 +55,7 @@ class SnapshotUsageTest(SnapCase):
         self.assertEqual(sum(v for v in days.values() if v is not None), 400)
 
     def test_month_start_reset_and_in_month_drop(self):
+        self.base(("acc1", "us-east-1"))
         self.snap("acc1", "us-east-1", 9000, epoch(2026, 11, 30, 4))
         self.snap("acc1", "us-east-1", 120, epoch(2026, 12, 1, 4))         # 新月第一次读数：读数本身是本月已用
         self.snap("acc1", "us-east-1", 200, epoch(2026, 12, 2, 4))
@@ -57,6 +65,7 @@ class SnapshotUsageTest(SnapCase):
         self.assertEqual(self.daily("?month=2026-11")["2026-11-30"], 9000)
 
     def test_compare_this_month_with_last_month_same_days(self):
+        self.base(("acc1", "us-east-1"))
         self.snap("acc1", "us-east-1", 300, epoch(2026, 11, 10, 4))
         self.snap("acc1", "us-east-1", 500, epoch(2026, 11, 16, 4))        # 上月 1-16 号共 500
         self.snap("acc1", "us-east-1", 900, epoch(2026, 11, 20, 4))        # 17 号之后不算同期
@@ -67,11 +76,13 @@ class SnapshotUsageTest(SnapCase):
         self.assertTrue(c["prev_has_data"])
 
     def test_last_month_without_reads_has_no_percent(self):
+        self.base(("acc1", "us-east-1"))
         self.snap("acc1", "us-east-1", 250, epoch(2026, 12, 5, 4))
         c = self.trend()["compare"]
         self.assertEqual((c["this_total"], c["prev_total"], c["prev_has_data"], c["pct"]), (250, 0, False, None))
 
     def test_account_filter_and_person_filter(self):
+        self.base(("acc1", "us-east-1"), ("acc2", "us-east-1"))
         self.use("u1", "pa", "acc1", 5, epoch(2026, 12, 10, 4))            # 设备上报
         self.snap("acc1", "us-east-1", 100, epoch(2026, 12, 10, 4))
         self.snap("acc2", "us-east-1", 40, epoch(2026, 12, 10, 4))
@@ -90,10 +101,30 @@ class SnapshotUsageTest(SnapCase):
         self.assertEqual(rep["pool_usage_total"], 5)
 
     def test_same_day_reread_keeps_last_reading(self):
+        self.base(("acc1", "us-east-1"))
         self.snap("acc1", "us-east-1", 100, epoch(2026, 12, 10, 1))
         self.snap("acc1", "us-east-1", 130, epoch(2026, 12, 10, 9))
         self.assertEqual(self.daily()["2026-12-10"], 130)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM slot_daily").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM slot_daily WHERE day >= '2026-12-01'").fetchone()[0], 1)
+
+    def test_first_snapshot_is_baseline_not_that_days_usage(self):
+        self.snap("acc1", "us-east-1", 39000, epoch(2026, 12, 15, 4))      # 接入号池时已用 39000：基线
+        d = self.trend()
+        self.assertIsNone(self.daily()["2026-12-15"])                      # 只有基线：不画点
+        self.assertEqual(d["first_snapshot_day"], "2026-12-15")
+        self.assertEqual(d["forecast"]["used_so_far"], 0)
+        self.assertEqual(d["compare"]["this_total"], 0)
+        st, rep, _ = self.get("/api/v1/web/reports?month=2026-12")
+        self.assertEqual(rep["pool_usage_total"], 39000)                   # 全池用量卡是本月累计，含基线
+        self.snap("acc1", "us-east-1", 39050, epoch(2026, 12, 16, 4))
+        self.assertEqual(self.daily()["2026-12-16"], 50)                   # 第二天 = 当天快照 - 前一天快照
+        self.assertIsNone(self.daily()["2026-12-15"])
+
+    def test_new_slot_baseline_does_not_hide_other_slots_usage(self):
+        self.base(("acc1", "us-east-1"))
+        self.snap("acc1", "us-east-1", 10, epoch(2026, 12, 10, 4))
+        self.snap("acc2", "us-east-1", 5000, epoch(2026, 12, 10, 4))       # 新号当天入池：基线
+        self.assertEqual(self.daily()["2026-12-10"], 10)
 
     def test_snapshot_day_is_beijing_day(self):
         self.snap("acc1", "us-east-1", 10, epoch(2026, 12, 9, 16, 30))     # 北京 12-10 00:30
@@ -143,6 +174,7 @@ class JobWritesSnapshotTest(SnapCase):
 class ForecastAlertFromReadsTest(T.A.AlertCase):
     def test_quota_forecast_alert_uses_snapshots(self):
         self.clock.set(T.NOW)
+        db.record_slot_daily(self.conn, "ok0", "us-east-1", 0, epoch(2026, 10, 1))          # 基线
         db.record_slot_daily(self.conn, "ok0", "us-east-1", 30000, epoch(2026, 12, 10))
         self.run_alerts()
         self.assertEqual([r[:2] for r in self.rows(alerts.QUOTA_FORECAST)], [("quota_forecast", "pool")])

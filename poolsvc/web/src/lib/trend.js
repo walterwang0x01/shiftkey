@@ -36,6 +36,13 @@ export function dailyAxes(daily) {
 
 // 曲线下面的来源说明。pool_reads = 号池定时读额度的每天快照；device_reports = 设备上报（按人员筛选时只能用这份）。
 export function sourceNote(source, t) {
-  if (source === 'pool_reads') return t('按北京时间每天合计，用的是号池定时读到的额度；没读到数的日子和今天之后不画点', 'Daily totals in Beijing time from the pool quota reads; days without a read and future days have no point');
+  if (source === 'pool_reads') return t('按北京时间每天合计，用的是号池定时读到的额度，每天用量 = 当天读数 - 前一天读数，第一份读数只当基线，没读到数的日子和今天之后不画点', 'Daily totals in Beijing time. A day = that day\'s read minus the previous read; the first read is only a baseline. Days without a read and future days have no point');
   return t('按北京时间每天合计，用的是设备上报的用量；今天之后不画点', 'Daily totals in Beijing time from device usage reports; future days have no point');
+}
+
+// 曲线下面的「从 MM-DD 开始每天记录」。first 是服务端给的最早快照日（"2026-12-22"）；没有（设备上报来源）返回 ''。
+export function startNote(first, lang) {
+  if (!first || !/^\d{4}-\d{2}-\d{2}$/.test(first)) return '';
+  const md = first.slice(5);
+  return lang === 'zh' ? `从 ${md} 开始每天记录` : `Recorded daily since ${md}`;
 }

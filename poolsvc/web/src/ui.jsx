@@ -28,7 +28,7 @@ export function Page({ title, desc, extra, loading, error, onRetry, children }) 
   );
 }
 
-export function Stat({ title, value, sub, tone, icon, testid }) {
+export function Stat({ title, value, sub, note, tone, icon, testid }) {
   const { token } = theme.useToken();
   const color = tone === 'bad' ? token.colorError : tone === 'warn' ? token.colorWarning : undefined;
   return (
@@ -37,6 +37,7 @@ export function Stat({ title, value, sub, tone, icon, testid }) {
         <Typography.Text type="secondary">{title}</Typography.Text>
         <span style={{ color: token.colorPrimary, fontSize: 18 }}>{icon}</span>
       </div>
+      {note && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{note}</Typography.Text></div>}
       <div style={{ fontSize: 28, fontWeight: 600, marginTop: 6, color }}>{value}</div>
       {sub && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{sub}</Typography.Text>}
     </Card>

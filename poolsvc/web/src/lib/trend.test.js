@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote } from './trend.js';
+import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote, startNote } from './trend.js';
 
 test('上月没有数据时不写 0%，也不除零', () => {
   assert.equal(compareText({ prev_has_data: false, pct: null }, 'zh'), '上月没有数据');
@@ -41,5 +41,13 @@ test('没读数的日子和今天之后的 credit 为 null，曲线上保持 nul
 test('曲线说明按来源换文字', () => {
   const t = (zh) => zh;
   assert.match(sourceNote('pool_reads', t), /号池定时读到/);
+  assert.match(sourceNote('pool_reads', t), /基线/);
   assert.match(sourceNote('device_reports', t), /设备上报/);
+});
+
+test('曲线下面写从哪天开始每天记录；没有快照日就不写', () => {
+  assert.equal(startNote('2026-12-22', 'zh'), '从 12-22 开始每天记录');
+  assert.equal(startNote('2026-12-22', 'en'), 'Recorded daily since 12-22');
+  assert.equal(startNote(null, 'zh'), '');
+  assert.equal(startNote('坏的', 'zh'), '');
 });

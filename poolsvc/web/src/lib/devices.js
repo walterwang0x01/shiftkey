@@ -48,12 +48,15 @@ export const installPausedText = (d, lang) => {
   return d.install_fail_reason ? head + '：' + d.install_fail_reason : head;
 };
 
-// 客户端程序版本：服务端算好 client_outdated（和号池要求的版本不同、或老客户端没报版本）；没带这个字段（老服务端）什么都不显示
+// 客户端程序版本：服务端算好 client_outdated（和号池要求的版本不同、或老客户端没报版本）；没带这个字段（老服务端）什么都不显示。
+// text 只放版本号（"1.9.3"，去掉 + 后面的指纹）；tag 是 'latest'（最新）、'upgrade'（可升级）或 null；
+// tip 是悬停提示：完整版本（含指纹）和号池现在提供的版本。老客户端没报版本：text 提示重跑接入命令，没有标签。
 export const clientText = (d, lang) => {
-  if (d.revoked || typeof d.client_outdated !== 'boolean') return { text: '', old: false };
+  if (d.revoked || typeof d.client_outdated !== 'boolean') return { text: '', tag: null, tip: '' };
   const zh = lang === 'zh';
-  const text = d.client_build || (zh ? '旧版（没报版本）' : 'Old (no version)');
-  return { text, old: d.client_outdated };
+  if (!d.client_build) return { text: zh ? '旧版，需重跑接入命令' : 'Old: rerun the connect command', tag: null, tip: zh ? '这台设备没报版本，是老客户端' : 'This device reported no version (old client)' };
+  const tip = (zh ? '完整版本：' : 'Full version: ') + d.client_build + (d.client_latest_build ? (zh ? '；号池现在提供：' : '; pool offers: ') + d.client_latest_build : '');
+  return { text: d.client_build.split('+')[0], tag: d.client_outdated ? 'upgrade' : 'latest', tip };
 };
 
 // 同一个人、同名设备重新接入：旧设备的吊销时间放在悬停提示里
