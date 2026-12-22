@@ -47,7 +47,7 @@ def own_source_files() -> list[str]:
     out += [os.path.join(WEB, "index.html"), os.path.join(WEB, "vite.config.js")]
     pub = os.path.join(WEB, "public")
     if os.path.isdir(pub):
-        out += [os.path.join(pub, f) for f in os.listdir(pub)]
+        out += [os.path.join(pub, f) for f in os.listdir(pub) if not f.endswith(".png")]   # 图标 PNG 不是文本
     return sorted(p for p in out if os.path.isfile(p))
 
 

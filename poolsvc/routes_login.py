@@ -36,9 +36,9 @@ def register(app):
 # 登录页文字。语言只由地址里的 ?lang=en 决定：不写 cookie，也不用 localStorage；刷新或换地址就回到中文。
 # 出错提示是服务端给的中文原话，不翻译（出错逻辑不动）。
 _TEXT = {
-    "zh": {"title": "登录 - ShiftKey 号池管理", "h1": "ShiftKey 号池管理", "sub": "管理号池、设备和额度", "user": "用户名",
+    "zh": {"title": "登录 · ShiftKey 号池", "h1": "ShiftKey 号池管理", "sub": "管理号池、设备和额度", "user": "用户名",
            "pw": "密码", "go": "登录", "or": "或", "feishu": "用飞书登录", "lang": "English", "theme": "切换亮色/暗色"},
-    "en": {"title": "Sign in - ShiftKey Pool Admin", "h1": "ShiftKey Pool Admin", "sub": "Manage accounts, devices and quota",
+    "en": {"title": "Sign in · ShiftKey Pool", "h1": "ShiftKey Pool Admin", "sub": "Manage accounts, devices and quota",
            "user": "Username", "pw": "Password", "go": "Sign in", "or": "or", "feishu": "Sign in with Feishu",
            "lang": "中文", "theme": "Switch light/dark"},
 }
@@ -63,7 +63,9 @@ def _form_page(req, status: int = 200, error: str = "", username: str = "") -> R
     err = '<div class="banner red" data-testid="login-error">%s</div>' % html.escape(error) if error else ""
     body = """<!doctype html>
 <html lang="%(htmllang)s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%(title)s</title><link rel="stylesheet" href="/web/login.css"></head>
+<title>%(title)s</title><link rel="stylesheet" href="/web/login.css">
+<link rel="icon" type="image/svg+xml" href="/web/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/web/favicon-32.png">
+<link rel="apple-touch-icon" href="/web/apple-touch-icon.png"></head>
 <body class="login-body">
 <input type="checkbox" id="flip-theme" class="flip" aria-label="%(theme)s">
 <div class="top">

@@ -12,6 +12,7 @@ import {
 import { api, setCsrf } from './api.js';
 import { useLoad } from './useLoad.js';
 import { AppProvider } from './ctx.jsx';
+import { docTitle } from './lib/title.js';
 
 const { Sider, Header, Content } = Layout;
 
@@ -80,6 +81,7 @@ function Shell({ dark, setDark, lang, setLang, session }) {
     onClick: ({ key }) => { if (key === 'password') go('password'); if (key === 'logout') logout(); },
   };
   const alertCount = ov.data ? ov.data.open_alerts.length : 0;
+  useEffect(() => { document.title = docTitle(lang === 'zh' ? cur.zh : cur.en, alertCount, lang); }, [cur, alertCount, lang]);   // 页签标题
   const line = dark ? '#303030' : '#f0f0f0';
 
   return (

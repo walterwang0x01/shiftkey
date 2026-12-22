@@ -22,7 +22,7 @@ READING_STALE_SECS = 2 * 3600   # shortcut: 约定没写读数多久算过期，
 _ROLE_OUT = {"user": "member"}      # 库里叫 user，接口约定叫 member
 _STATUS_OUT = {"relogin": "needs_relogin"}   # 库里叫 relogin，接口约定叫 needs_relogin
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-          ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon"}
+          ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png"}
 _BASE_CSP = "default-src 'self'; frame-ancestors 'none'"
 _STATIC_HEADERS = {"Content-Security-Policy": _BASE_CSP, "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
 NONCE_MARK = "__CSP_NONCE__"      # index.html 里的占位，每次请求换成新的随机值
