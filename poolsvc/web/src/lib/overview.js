@@ -15,6 +15,15 @@ export function hasUsage(points) {
   return points.some((x) => x.credit > 0);
 }
 
+// 每日曲线没有点时的空状态文字。first 是最早快照日（"2026-12-22"）：有就写「从 MM-DD 开始记录」，
+// 并说明本月累计已含之前的用量；没有（号上还没读数）才写「本月还没有用量」。
+export function dailyEmptyText(first, lang) {
+  const zh = lang === 'zh';
+  if (!first || !/^\d{4}-\d{2}-\d{2}$/.test(first)) return zh ? '本月还没有用量' : 'No usage this month yet';
+  const md = first.slice(5);
+  return zh ? `从 ${md} 开始记录每日用量；此前的用量已计入上面的本月累计` : `Daily usage is recorded from ${md}; earlier usage is already in the month total above`;
+}
+
 // 告警「对象」：有名字显示名字（已移出的号加「已移出」）；号或设备行已不在显示「已删除的号/设备（…后4位）」；
 // 池级告警（没有对象，或对象是 pool）显示「全池」
 export function alertTargetText(a, lang) {

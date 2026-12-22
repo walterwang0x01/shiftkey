@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beijingToday, dailyUpToToday, hasUsage, alertTargetText, usageCaption, overageText, tourLinkText } from './overview.js';
+import { beijingToday, dailyUpToToday, hasUsage, alertTargetText, usageCaption, overageText, tourLinkText, dailyEmptyText } from './overview.js';
 
 test('北京时间的今天：UTC 16:30 已经是第二天', () => {
   assert.equal(beijingToday(Date.UTC(2026, 11, 21, 16, 30)), '2026-12-22');
@@ -59,4 +59,11 @@ test('引导链接：中文不变，英文写清去哪', () => {
   assert.equal(tourLinkText('accounts', 'zh'), '去看看');
   assert.equal(tourLinkText('accounts', 'en'), 'Open Accounts');
   assert.equal(tourLinkText('device-settings', 'en'), 'Open Auto-switch');
+});
+
+test('每日曲线空状态：有起点日写从哪天开始记录，没有才写还没有用量', () => {
+  assert.equal(dailyEmptyText('2026-12-22', 'zh'), '从 12-22 开始记录每日用量；此前的用量已计入上面的本月累计');
+  assert.ok(dailyEmptyText('2026-12-22', 'en').includes('recorded from 12-22'));
+  assert.equal(dailyEmptyText(null, 'zh'), '本月还没有用量');
+  assert.equal(dailyEmptyText('坏的', 'en'), 'No usage this month yet');
 });

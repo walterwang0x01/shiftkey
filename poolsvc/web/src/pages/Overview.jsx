@@ -6,7 +6,7 @@ import { useLoad } from '../useLoad.js';
 import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, regionName, ago, alertMeta } from '../lib/format.js';
-import { beijingToday, dailyUpToToday, hasUsage, alertTargetText, usageCaption, overageText, tourLinkText } from '../lib/overview.js';
+import { beijingToday, dailyUpToToday, hasUsage, alertTargetText, usageCaption, overageText, tourLinkText, dailyEmptyText } from '../lib/overview.js';
 import { dailyAxes } from '../lib/trend.js';
 
 // 图表库按需下载，和报告页是同一份
@@ -109,7 +109,7 @@ export default function Overview() {
             <Card title={t('本月每日用量', 'Daily usage this month')} style={{ height: '100%' }} data-testid="overview-daily"
               extra={<a onClick={() => go('reports')} data-testid="overview-daily-go">{t('去报告页', 'Open Reports')}</a>}>
               {trend.error && <Typography.Text type="danger">{trend.error.message}</Typography.Text>}
-              {trend.data && !(line && hasUsage(pts)) && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span data-testid="overview-daily-empty">{t('本月还没有用量', 'No usage this month yet')}</span>} />}
+              {trend.data && !(line && hasUsage(pts)) && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span data-testid="overview-daily-empty">{dailyEmptyText(trend.data && trend.data.first_snapshot_day, lang)}</span>} />}
               {line && hasUsage(pts) && (
                 <div onClick={() => go('reports')} style={{ cursor: 'pointer' }} data-testid="overview-daily-chart">
                   <React.Suspense fallback={null}><Chart option={line} dark={dark} height={200} /></React.Suspense>

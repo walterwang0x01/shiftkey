@@ -135,7 +135,8 @@ class OverviewTest(WebBase):
         src = W_SRC.page("Overview")
         self.assertIn("/api/v1/web/reports/trend", src)
         self.assertIn("go('reports')", src)
-        self.assertIn("本月还没有用量", src)
+        self.assertIn("dailyEmptyText(", src)
+        self.assertIn("本月还没有用量", W_SRC.src("lib/overview.js"))
         self.assertNotIn("后端现在只有月合计", src)
         self.assertNotIn("<Pending need={t('按天用量的接口'", src)
 
