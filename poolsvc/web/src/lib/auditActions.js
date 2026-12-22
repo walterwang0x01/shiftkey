@@ -17,6 +17,7 @@ export const ACTION_ZH = {
   account_rename: '账号改名',
   account_skex_import: '导入账号文件',
   account_stop: '账号到停借线',
+  alerts_close: '自动关闭告警',
   config_update: '改配置',
   device_delete: '删除设备记录',
   device_install_failed: '设备装号失败',
