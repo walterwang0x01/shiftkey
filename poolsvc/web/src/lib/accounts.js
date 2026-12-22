@@ -1,0 +1,54 @@
+// 纯函数：账号页的状态、排序、顶部摘要。不碰 DOM，node --test 能直接跑。
+import { pctOf } from './format.js';
+
+// 借号按区域停：每个已开的区域各算各的。全停才算整行停借，停了一部分算「部分停借」
+export const openSlots = (a) => a.slots.filter((s) => s.region || s.reading_at);
+export const stoppedSlots = (a) => openSlots(a).filter((s) => s.block_reason === 'stop_line');
+export const partlyStopped = (a) => a.status === 'available' && stoppedSlots(a).length > 0 && stoppedSlots(a).length < openSlots(a).length;
+export const fullyStopped = (a) => a.status === 'available' && stoppedSlots(a).length > 0 && !partlyStopped(a);
+export const stOf = (a) => (a.removed ? 'removed' : partlyStopped(a) ? 'partial' : fullyStopped(a) ? 'stopped' : a.status);
+
+// 默认排序：在借的号在前，然后可借，停借和其余借不了的放最后；同组内按名字
+export const sortRank = (a) => {
+  const st = stOf(a);
+  if (st !== 'available' && st !== 'partial') return 2;
+  return a.device_count > 0 ? 0 : 1;
+};
+export const sortAccounts = (list) => list.slice().sort((x, y) => sortRank(x) - sortRank(y) || x.alias.localeCompare(y.alias));
+
+// 超出额度的百分比：5110 / 10000 = 51
+export const overPct = (s) => (s.limit > 0 ? Math.round((s.overage / s.limit) * 100) : 0);
+
+// 停借的原因只在状态列说一次。返回 [中文, 英文]；没有要说的返回 null
+export function stopReason(a, regionLabel) {
+  const st = stOf(a);
+  if (st === 'stopped') {
+    const n = stoppedSlots(a).length;
+    if (n === 1) return ['已用到停借线', 'At the stop line'];
+    return [n === 2 ? '两个区都到停借线' : `${n} 个区都到停借线`, n === 2 ? 'Both regions at the stop line' : `All ${n} regions at the stop line`];
+  }
+  if (st === 'partial') {
+    const names = stoppedSlots(a).map((s) => regionLabel(s.region));
+    return [names.join('、') + ' 到停借线', names.join(', ') + ': at the stop line'];
+  }
+  if (st === 'available') {
+    const s = openSlots(a).find((x) => !x.lendable && x.block_reason !== 'stop_line' && x.block_reason !== 'devices_full' && x.why_text);
+    if (s) return [s.why_text, s.why_text];
+  }
+  return null;
+}
+
+// 顶部一行摘要：可借几个号、停借几个、在借设备几台，以及超额点名
+export function summarize(items) {
+  const live = items.filter((a) => !a.removed);
+  const over = [];
+  for (const a of live) for (const s of a.slots) if (s.reading_at && s.overage > 0) over.push({ alias: a.alias, region: s.region, pct: Math.round(pctOf(s)), overage: s.overage });
+  over.sort((x, y) => y.overage - x.overage);
+  return {
+    lendable: live.filter((a) => ['available', 'partial'].includes(stOf(a))).length,
+    stopped: live.filter((a) => stOf(a) === 'stopped').length,
+    devices: live.reduce((n, a) => n + (a.device_count || 0), 0),
+    over,
+    stale: live.filter((a) => a.slots.some((s) => s.reading_stale)).length,
+  };
+}

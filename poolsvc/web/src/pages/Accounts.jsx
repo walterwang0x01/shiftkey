@@ -7,22 +7,26 @@ import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import AddAccountModal from '../components/AddAccount.jsx';
 import { fmt, pctOf, regionName, ago, labelsValid, noReading } from '../lib/format.js';
+import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason } from '../lib/accounts.js';
+import { leaseEndText } from '../lib/lease.js';
+
+const FAINT = '#bfbfbf';
 
 const BASE = '/api/v1/admin/accounts/';
 
 function SlotCell({ s, t, unread }) {
-  if (!s) return <Typography.Text type="secondary">{unread ? t('还没读到', 'Not read yet') : t('没开', 'Not enabled')}</Typography.Text>;
+  if (!s) return unread ? <Typography.Text type="secondary">{t('还没读到', 'Not read yet')}</Typography.Text>
+    : <Tooltip title={t('这个区没开通', 'Not enabled in this region')}><span style={{ color: FAINT }}>--</span></Tooltip>;
   if (!s.reading_at) return <Typography.Text type="secondary">{t('读不到额度', 'No reading')}</Typography.Text>;
   const over = s.overage > 0;
   const p = pctOf(s);
   return (
     <div style={{ minWidth: 150 }} data-testid={'accounts-slot-' + (s.region || 'none')}>
-      <Progress percent={Math.min(100, p)} size="small" showInfo={false} status={over ? 'exception' : 'normal'} strokeColor={over ? undefined : p >= 90 ? '#faad14' : undefined} />
+      <Progress percent={over ? 100 : Math.min(100, p)} size="small" showInfo={false} status={over ? 'exception' : 'normal'} strokeColor={over ? undefined : p >= 90 ? '#faad14' : undefined} />
       <div style={{ fontSize: 12 }}>
-        {over ? <Typography.Text type="danger">{t('超额', 'Over')} +{fmt(s.overage)}</Typography.Text> : <span>{p}% · {t('剩', 'left')} {fmt(Math.max(0, s.limit - s.used))}</span>}
+        {over ? <Typography.Text type="danger">{t('超', 'Over')} {overPct(s)}% · +{fmt(s.overage)}</Typography.Text> : <span>{p}% · {t('剩', 'left')} {fmt(Math.max(0, s.limit - s.used))}</span>}
         {s.reading_stale && <Tag color="warning" bordered={false} style={{ marginLeft: 6 }}>{t('读数过期', 'Stale')}</Tag>}
       </div>
-      {!s.lendable && <Tag color={s.block_reason === 'stop_line' || s.block_reason === 'needs_relogin' ? 'error' : 'warning'} bordered={false}>{t('不借：', 'Not lent: ') + s.why_text}</Tag>}
     </div>
   );
 }
@@ -45,26 +49,18 @@ export default function Accounts() {
   const [deleteFor, setDeleteFor] = useState(null);
   const [reading, setReading] = useState(false);
 
-  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已停用', 'Disabled'), 'default'], partial: [t('部分停借', 'Partly stopped'), 'warning'], removed: [t('已移出', 'Removed'), 'default'] };
-  // 借号按区域停：每个已开的区域各算各的（后端 lend_state 按「号 + 区域」的槽判断）。全停才算整行停借，停了一部分算「部分停借」
-  const openSlots = (a) => a.slots.filter((s) => s.region || s.reading_at);
-  const stoppedSlots = (a) => openSlots(a).filter((s) => s.block_reason === 'stop_line');
-  const partlyStopped = (a) => a.status === 'available' && stoppedSlots(a).length > 0 && stoppedSlots(a).length < openSlots(a).length;
-  const stOf = (a) => (a.removed ? 'removed' : partlyStopped(a) ? 'partial' : a.status);
+  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已停用', 'Disabled'), 'default'], partial: [t('部分停借', 'Partly stopped'), 'warning'], stopped: [t('停借', 'Stopped'), 'error'], removed: [t('已移出', 'Removed'), 'default'] };
+  // 区域怎么停、整行怎么算、怎么排序，都在 lib/accounts.js（纯函数，有单测）
   const allLabels = [...new Set(items.flatMap((a) => a.labels))];
   // 区域为空的旧数据：有读数才占一列；没读数的在账号名下写「额度未读到」
   const regions = useMemo(() => [...new Set(items.flatMap((a) => a.slots.filter((s) => s.region || s.reading_at).map((s) => s.region)))]
     .sort((x, y) => (x === '') - (y === '') || (y === 'us-east-1') - (x === 'us-east-1') || x.localeCompare(y)), [items]);
-  const rows = useMemo(() => (status === 'removed' ? all : items).filter((a) => (status === 'all' || stOf(a) === status) && (label === 'all' || a.labels.includes(label))
-    && a.alias.toLowerCase().includes(q.trim().toLowerCase())), [all, items, q, status, label]);
+  const rows = useMemo(() => sortAccounts((status === 'removed' ? all : items).filter((a) => (status === 'all' || stOf(a) === status) && (label === 'all' || a.labels.includes(label))
+    && a.alias.toLowerCase().includes(q.trim().toLowerCase()))), [all, items, q, status, label]);
   const slot = (a, r) => a.slots.find((s) => s.region === r);
 
-  // 顶部摘要和两张大卡
-  const slots = items.flatMap((a) => a.slots.filter((s) => s.reading_at).map((s) => ({ a, s })));
-  const top = slots.slice().sort((x, y) => pctOf(y.s) - pctOf(x.s))[0];
-  const worst = slots.filter((x) => x.s.overage > 0).sort((x, y) => y.s.overage - x.s.overage)[0];
-  const overCount = slots.filter((x) => x.s.overage > 0).length;
-  const staleCount = items.filter((a) => a.slots.some((s) => s.reading_stale)).length;
+  // 顶部一行摘要
+  const sum = useMemo(() => summarize(items), [items]);
 
   // 改动：成功就刷新列表，失败把服务端的话原样弹出来
   const act = async (fn, okText) => {
@@ -112,17 +108,25 @@ export default function Accounts() {
           {a.in_review && <Tag color="warning" bordered={false}>{t('闲置复核', 'Idle review')}</Tag>}
           {!a.removed && a.slots.some((s) => !s.region && !s.reading_at) && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('额度未读到', 'Quota not read yet')}</Typography.Text>}
         </div></div>) },
-    { title: t('状态', 'Status'), dataIndex: 'status', width: 120, sorter: (a, b) => stOf(a).localeCompare(stOf(b)), render: (v, a) => {
+    { title: t('状态', 'Status'), dataIndex: 'status', width: 150, sorter: (a, b) => stOf(a).localeCompare(stOf(b)), render: (v, a) => {
       if (a.removed) return <Tag>{STATUS.removed[0]}</Tag>;
-      if (partlyStopped(a)) return <Tooltip title={t('停借的区域：', 'Stopped regions: ') + stoppedSlots(a).map((s) => regionName(s.region, lang)).join('、')}><Tag color="orange" data-testid={'accounts-partial-' + a.account_id}>{STATUS.partial[0]}</Tag></Tooltip>;
-      const stopped = v === 'available' && stoppedSlots(a).length > 0;
-      const st = STATUS[v] || [v, 'default'];
-      return stopped ? <Tag color="error">{t('停借', 'Stopped')}</Tag> : <Tag color={st[1]}>{st[0]}</Tag>; } },
+      const st = stOf(a);
+      const why = stopReason(a, (r) => regionName(r, lang));
+      const [text, color] = STATUS[st] || [st, 'default'];
+      return (
+        <div>
+          <Tag color={color} data-testid={st === 'partial' ? 'accounts-partial-' + a.account_id : undefined}>{text}</Tag>
+          {why && <div style={{ fontSize: 12, color: 'rgba(0,0,0,.45)', marginTop: 2 }}>{t(why[0], why[1])}</div>}
+        </div>); } },
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
       sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
-    { title: t('设备', 'Devices'), key: 'dev', width: 100, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => (
-      <span data-testid={'accounts-lend-' + a.account_id}>{a.device_count} / {a.max_devices}{a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}</span>) },
-    { title: t('上次借出', 'Last lent out'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => <Tooltip title={t('上次把这个号借给设备的时间，不代表现在还在借', 'When this account was last lent to a device. It does not mean it is still lent')}><span>{ago(v, lang, t('从未', 'Never'))}</span></Tooltip> },
+    { title: t('设备', 'Devices'), key: 'dev', width: 110, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => (
+      <Tooltip title={t(`每个号最多 ${a.max_devices} 台`, `At most ${a.max_devices} devices per account`)}>
+        <span data-testid={'accounts-lend-' + a.account_id} style={{ display: 'inline-block', minWidth: 48 }}>
+          {a.device_count > 0 ? t(`${a.device_count} 台在用`, `${a.device_count} in use`) : ''}
+          {a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}
+        </span></Tooltip>) },
+    { title: t('上次借出', 'Last lent out'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => <Tooltip title={t('上次把这个号借给设备的时间，不代表现在还在借', 'When this account was last lent to a device. It does not mean it is still lent')}>{v ? <span>{ago(v, lang)}</span> : <span style={{ color: FAINT }}>--</span>}</Tooltip> },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, fixed: mobile ? undefined : 'right', render: (_, a) => (
       <Dropdown trigger={['click']} menu={{ items: a.removed ? [
         { key: 'delete', icon: <CloseCircleOutlined />, danger: true, label: t('彻底删除', 'Delete for good') },
@@ -169,16 +173,6 @@ export default function Accounts() {
     );
   };
 
-  const bigCard = (x, title, over, id) => x && (
-    <Card size="small" data-testid={id}><div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-      <Progress type="circle" size={72} percent={Math.min(100, pctOf(x.s))} status={over ? 'exception' : 'normal'} />
-      <div>
-        <Typography.Text type="secondary">{title} · {regionName(x.s.region, lang)}</Typography.Text>
-        <div style={{ fontWeight: 600, fontSize: 16 }}>{x.a.alias}{x.s.users.length > 0 && <Tag color="blue" bordered={false} style={{ marginLeft: 8 }}>{t(`${x.s.users.length} 人在用`, `${x.s.users.length} in use`)}</Tag>}</div>
-        <Typography.Text type={over ? 'danger' : 'secondary'}>{over ? `${t('超额', 'Overage')} +${fmt(x.s.overage)}` : `${t('已用', 'Used')} ${fmt(x.s.used)} / ${fmt(x.s.limit)}`}</Typography.Text>
-      </div></div></Card>
-  );
-
   const filtered = q || status !== 'all' || label !== 'all';
   return (
     <Page title={t('账号', 'Accounts')} desc={t('池里每个号、每个区域各自的额度，谁在用', 'Quota of every account per region, and who is using it')}
@@ -187,14 +181,14 @@ export default function Accounts() {
         <Pending icon={<DownloadOutlined />} need={t('导出 CSV 的接口（数据量大时要后端导出）', 'a CSV export endpoint')}>{t('导出 CSV', 'Export CSV')}</Pending>
         {isAdmin && <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)} data-testid="accounts-add-button">{t('入池新账号', 'Add account')}</Button>}
       </>}>
-      {(staleCount > 0 || overCount > 0) && (
-        <Alert type="warning" showIcon style={{ marginBottom: 16 }} data-testid="accounts-summary" message={[
-          overCount ? t(`超额 ${overCount} 格`, `${overCount} slot(s) over quota`) : '',
-          staleCount ? t(`${staleCount} 个号读数已过期（超过 2 小时）`, `${staleCount} account(s) have stale readings (> 2 h)`) : ''].filter(Boolean).join(' · ')} />)}
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={24} md={12}>{bigCard(top, t('用得最多的号', 'Most used'), false, 'accounts-big-top')}</Col>
-        <Col xs={24} md={12}>{bigCard(worst, t('超额最多', 'Most overage'), true, 'accounts-big-over')}</Col>
-      </Row>
+      <Alert type={sum.over.length ? 'warning' : 'info'} showIcon style={{ marginBottom: 16 }} data-testid="accounts-summary"
+        message={t(`可借 ${sum.lendable} 个号 · 停借 ${sum.stopped} 个 · 在借设备 ${sum.devices} 台`, `${sum.lendable} lendable · ${sum.stopped} stopped · ${sum.devices} device(s) in use`)}
+        description={(sum.over.length > 0 || sum.stale > 0) ? (
+          <div>
+            {sum.over.slice(0, 3).map((o) => <div key={o.alias + o.region} data-testid="accounts-summary-over">{t(`${o.alias} · ${regionName(o.region, lang)} 用到 ${o.pct}%，超 ${fmt(o.overage)}`, `${o.alias} · ${regionName(o.region, lang)} at ${o.pct}%, over by ${fmt(o.overage)}`)}</div>)}
+            {sum.over.length > 3 && <div>{t(`还有 ${sum.over.length - 3} 格超额`, `${sum.over.length - 3} more slot(s) over quota`)}</div>}
+            {sum.stale > 0 && <div>{t(`${sum.stale} 个号读数已过期（超过 2 小时）`, `${sum.stale} account(s) have stale readings (> 2 h)`)}</div>}
+          </div>) : null} />
       <Card styles={{ body: { padding: mobile ? 12 : 16 } }}>
         <Space wrap style={{ marginBottom: 16 }}>
           <Input allowClear prefix={<SearchOutlined />} placeholder={t('搜索账号名', 'Search alias')} style={{ width: 220 }} value={q} onChange={(e) => setQ(e.target.value)} data-testid="accounts-search" />
