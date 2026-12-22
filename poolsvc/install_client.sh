@@ -193,6 +193,8 @@ join_pool() {
 }
 
 write_unit() {   # write_unit <路径> <用户行> <WantedBy>
+    # 服务拿到的 PATH 要和脚本找到 kiro-cli 时的一样，不然服务里找不到 kiro-cli，借号后读不到登录
+    unit_path=$(printf '%s' "$PATH" | sed 's/%/%%/g; s/"/\\"/g')
     cat > "$1" <<EOF
 [Unit]
 Description=ShiftKey pool watch
@@ -201,6 +203,7 @@ Wants=network-online.target
 
 [Service]
 $2Environment=HOME=$HOME
+Environment="PATH=$unit_path"
 Environment=PYTHONUNBUFFERED=1
 ExecStart=$PY $DIR/backend/cli.py watch
 Restart=on-failure
@@ -306,6 +309,16 @@ uninstall_iso() {
 }
 
 # ---- 本机已经装了 ShiftKey：原地升级 ----
+# 号池自己的系统服务（SERVICE）正在跑的进程不算「手动启动的 watch」：按 systemd 记的主进程号剔掉
+drop_own_pids() {
+    own=""
+    if [ "$OS" = Linux ] && command -v systemctl >/dev/null 2>&1; then
+        own=$( { systemctl show -p MainPID --value "$SERVICE.service" 2>/dev/null
+                 systemctl --user show -p MainPID --value "$SERVICE.service" 2>/dev/null; } | grep -E '^[1-9][0-9]*$' | tr '\n' ' ' || true)
+    fi
+    awk -v own="$own" 'BEGIN { n = split(own, a, " "); for (i = 1; i <= n; i++) skip[a[i]] = 1 } !($1 in skip)'
+}
+
 cli_dir_from() {   # 从一段文字（ExecStart 行、plist、进程命令行）里取出 .../backend/cli.py 所在的程序目录
     awk '{ n = split($0, a, /[ \t<>"]+/); for (i = 1; i <= n; i++) print a[i] }' | grep '/backend/cli\.py$' | head -n 1 | sed 's,/backend/cli\.py$,,'
 }
@@ -341,7 +354,7 @@ find_program() {
             done ;;
     esac
     if [ -z "$cand" ] && command -v pgrep >/dev/null 2>&1; then
-        cand=$(pgrep -fl 'cli.py watch' 2>/dev/null | grep -v -F "$DIR/backend/cli.py" | cli_dir_from || true)
+        cand=$(pgrep -fl 'cli.py watch' 2>/dev/null | grep -v -F "$DIR/backend/cli.py" | drop_own_pids | cli_dir_from || true)
     fi
     case "$cand" in
         "$REAL_HOME"/.kiro/crew/apps/*)
@@ -510,7 +523,7 @@ find_old_services() {
             done ;;
     esac
     if [ -z "$OLD" ] && command -v pgrep >/dev/null 2>&1; then
-        if pgrep -fl 'cli.py watch' 2>/dev/null | grep -v -F "$DIR/backend/cli.py" | grep -q .; then
+        if pgrep -fl 'cli.py watch' 2>/dev/null | grep -v -F "$DIR/backend/cli.py" | drop_own_pids | grep -q .; then
             say "有手动启动的 cli.py watch 在运行，脚本不知道怎么停它。请先自己停掉，再重新运行。没有改动任何东西。"
             exit 3
         fi
@@ -567,6 +580,10 @@ restore_backup() {
     BK=$RESTORE_DIR
     [ -f "$BK/.shiftkey-replace-backup" ] || die 1 "$BK 不是 --replace 建的备份目录，什么都没改"
     stamp=$(date +%Y%m%d-%H%M%S)
+    # 号池期间装的程序可能在原来的程序目录里；先用这台设备的凭据告诉号池「我走了」（连不上也照常恢复），再卸服务、放回原样
+    pd=$(sed -n 's/^dir=//p' "$BK/program" 2>/dev/null || true)
+    if [ -n "$pd" ] && [ -f "$pd/backend/cli.py" ]; then DIR=$pd; fi
+    tell_pool_leave
     remove_service
     aside="$HOME/.shiftkey-pool-after-$stamp"
     [ ! -e "$aside" ] || die 1 "$aside 已存在，请过一秒再运行"
@@ -594,7 +611,7 @@ restore_backup() {
         get_priv
         while read -r kind name; do
             case "$kind" in
-                system) if [ "${priv:-none}" = none ]; then bad=1; say "没有权限开回系统服务 $name，请用有权限的账号运行：systemctl enable --now $name"; else $priv systemctl enable --now "$name" || bad=1; fi ;;
+                system) if [ "$priv" = none ]; then bad=1; say "没有权限开回系统服务 $name，请用有权限的账号运行：systemctl enable --now $name"; else $priv systemctl enable --now "$name" || bad=1; fi ;;
                 user) systemctl --user enable --now "$name" || bad=1 ;;
                 launchd)
                     launchctl enable "gui/$uid/$name" || bad=1

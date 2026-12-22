@@ -35,6 +35,7 @@ STATE_FILE = "pool-agent.json"
 CURSOR_FILE = "pool-usage-cursor.json"
 NAME_PREFIX = "pool-"
 DROP_REPORT_CODES = frozenset({"invalid_request", "account_not_leased"})   # 带用量包时收到这两种拒绝，丢掉待发包
+INSTALL_TRIES = 3     # 一个周期里最多试装几个号（含第一个）；都装不上就停在原来的登录上，下个周期再试
 KEEP_SEGMENTS = 50     # shortcut: 换号时间段只留最近这些，老于它的轮次已在更早的周期报完；要更稳就按游标时间清理
 
 
@@ -320,7 +321,7 @@ class _Tick:
         if not self.settle(res):
             return
         self.committed()
-        if not self.grant(res.data or {}, "pool.agent_borrowed"):
+        if not self.grant(res.data or {}, "pool.agent_borrowed") and not self.retry_install():
             return
         quota = _quota(self.read_quota, self.clock)    # 借到后立即读一次真实额度
         if quota is None:
@@ -341,7 +342,25 @@ class _Tick:
         if not self.settle(res):
             return
         self.committed()
-        self.grant(res.data or {}, "pool.agent_switched")
+        if not self.grant(res.data or {}, "pool.agent_switched") and not install_error:
+            self.retry_install()
+
+    def retry_install(self):
+        """借来的号装不上（切完核对不过）：当场把号还回去换下一个，最多 INSTALL_TRIES 次。
+        每次失败都已照留底换回原来的登录；全失败就停在原来的登录上，下个周期再说。
+        服务端按连续装号失败次数暂停借号并发设备告警（relogin_guard）。返回最后装上了没有。"""
+        for _ in range(INSTALL_TRIES - 1):
+            lease = self.state["lease"] or {}
+            if not lease.get("lease_id") or lease.get("local_name"):
+                return bool(lease.get("local_name"))
+            kind = "login_failed" if self.state["login_failed"] else "manual"
+            res = self.call(pool_client.lease_switch, lease["lease_id"], kind, quota=None,
+                            install_error={"kind": "install_failed"})
+            if not self.settle(res) or not isinstance((res.data or {}).get("lease"), dict):
+                return False        # 没换成或服务没给新号：停在原来的登录上，下个周期再说
+            if self.grant(res.data, "pool.agent_switched"):
+                return True
+        return False
 
     def my_settings(self):
         """本机现在的四项自动切换设置，续租时报给服务端，页面上能看到。"""
@@ -424,7 +443,12 @@ class _Tick:
                 data.get("reason"), "quota_line")      # 号没问题、只是本机装不上：照手动换号走，号池不再把号标失效
             self.switch(reason, quota)
             return
-        if isinstance(data.get("credential"), dict) and lease.get("local_name"):
+        if not lease.get("local_name"):
+            # 这个号一直没装上（装的时候读不到登录），服务端也没让换：本机自己申请换一个，不能停在没登录上还报续租成功
+            self.switch("manual", quota, install_error={"kind": "install_failed"})
+            return
+        written = False
+        if isinstance(data.get("credential"), dict):
             # 服务端令牌更新了：覆盖本机这一份；该写回登录的时候再切过去
             lease["cred_version"] = data["credential"].get("version", lease.get("cred_version"))
             files = _unpack(data["credential"])
@@ -433,7 +457,13 @@ class _Tick:
                 # 登录行没了（过期被 kiro-cli 删掉）或现在登的就是这个号：整行写回/换新令牌。
                 # 用户中途手动切到别的号：只更新本机备份，不切回来。
                 if lost or on_borrowed:
-                    manual_switch.use_account_checked(self.store, lease["local_name"])
+                    written = manual_switch.use_account_checked(self.store, lease["local_name"])[0]
+        if lost and not written:
+            # 登录行没了又没写回去：kiro-cli 现在是未登录。不报续租成功，下个周期申请换号
+            self.state["install_failed"] = True
+            save_state(self.state, self.root)
+            self.say("pool.agent_install_failed", why=i18n.t("switch_check.why_no_whoami"))
+            return
         self.state["login_failed"] = False
         save_state(self.state, self.root)
         self.say("pool.agent_keep", alias=lease.get("alias", ""))

@@ -56,13 +56,13 @@ class ScriptCase(unittest.TestCase):
                          '*"status --porcelain"*) echo "${GIT_DIRTY:-}";; esac\n'
                          'if [ "$1" = clone ]; then for a; do d=$a; done; mkdir -p "$d/backend" "$d/.git"; '
                          'cp "%s" "$d/backend/cli.py"; fi\n' % self.stub)
-        self.fake("systemctl", 'echo "systemctl $*" >> "$LOG"\ncase "$*" in *is-active*) exit "${ACTIVE:-1}";; esac\n')
+        self.fake("systemctl", 'echo "systemctl $*" >> "$LOG"\ncase "$*" in *is-active*) exit "${ACTIVE:-1}";; *"show -p MainPID"*) echo "${MAINPID:-0}";; esac\n')
         self.fake("launchctl", 'echo "launchctl $*" >> "$LOG"\nif [ "$1" = list ]; then echo "${LAUNCH_LIST:-}"; fi\n')
         self.fake("sudo", 'echo "sudo $*" >> "$LOG"\nif [ "$1" = -n ]; then shift; fi\nexec "$@"\n')
         self.fake("kiro-cli", 'echo "kiro-cli $*" >> "$LOG"\n')
         self.fake("pgrep", 'echo "${PGREP_OUT:-}"\n[ -n "${PGREP_OUT:-}" ]\n')
         self.fake("uname", 'echo "${FAKE_OS:-Linux}"\n')
-        self.fake("id", 'case "$1" in -u) echo 1000;; -un) echo tester;; esac\n')
+        self.fake("id", 'case "$1" in -u) echo "${FAKE_UID:-1000}";; -un) echo tester;; esac\n')
         self.unit_dir = os.path.join(self.tmp, "units")
         os.makedirs(self.unit_dir)
 
@@ -113,6 +113,12 @@ class StepsTests(ScriptCase):
         self.assertNotIn("shiftkey-watch", "".join(c for c in self.calls() if "stop" in c or "disable" in c))
         self.assertEqual(os.listdir(self.home), [])             # 不动 HOME（~/.shiftkey 由客户端自己管）
         self.assertNotIn(CODE, r.stdout + r.stderr)             # 码不回显
+
+    def test_unit_carries_the_path_the_script_found_kiro_cli_with(self):
+        r = self.good()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        unit = self.read(os.path.join(self.unit_dir, "shiftkey-pool-watch.service"))
+        self.assertIn('Environment="PATH=%s:/usr/bin:/bin"' % self.bin, unit)
 
     def test_mac_installs_launch_agent(self):
         r = self.good(FAKE_OS="Darwin")
@@ -226,6 +232,16 @@ class RefusalTests(ScriptCase):
     def test_own_running_service_does_not_block_reinstall(self):
         r = self.good(PGREP_OUT="999 python3 %s/backend/cli.py watch" % self.dir)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_c_pool_service_process_started_from_another_dir_is_not_a_manual_watch(self):
+        """C：号池自己的系统服务（原地升级后跑的是旧程序目录里的 cli.py）不能被当成手动启动的 watch。"""
+        other = "4242 /usr/bin/python3 /root/old/shiftkey/backend/cli.py watch"
+        r = self.good(PGREP_OUT=other, MAINPID="4242")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("手动启动", r.stdout)
+        r = self.good(PGREP_OUT=other, MAINPID="4243")         # 主进程号对不上：还是手动启动的
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("手动启动", r.stdout)
 
     def test_missing_cryptography_stops_before_download(self):
         fake_py = os.path.join(self.bin, "py")

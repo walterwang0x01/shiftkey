@@ -215,6 +215,28 @@ class ApplyTests(SwitchCase):
         self.assertEqual(self.files(), before)
 
 
+class LoggedOutTests(SwitchCase):
+    """Linux：短期令牌过期后 kiro-cli 把 auth_kv 删光。这时切号失败要退回「未登录」，不能留半截登录。"""
+
+    def test_a_logged_out_database_is_still_taken_and_a_failed_switch_goes_back_to_logged_out(self):
+        subprocess.run(["sqlite3", self.db, "DELETE FROM auth_kv;"], check=True)
+        self.assertEqual(read_kv(self.db), {})
+        self.who["TOKEN-B"] = whoami_text(UNKNOWN, US_ARN)      # 切完 whoami 是别人：核对不过
+        self.store.cli_runner = cli_from_db(self.db, self.who)
+
+        ok, msg, reverted = __import__("manual_switch").use_account_checked(self.store, "b")
+
+        self.assertFalse(ok)
+        self.assertTrue(reverted)
+        self.assertEqual(read_kv(self.db), {})
+
+    def test_an_unreadable_database_is_not_taken_so_it_is_never_wiped_on_the_way_back(self):
+        def broken(args, inp=None):
+            return Proc(1, "")
+        self.store.sql_runner = broken
+        self.assertIsNone(switch_check.take(self.store))
+
+
 class LinuxReadTests(SwitchCase):
     """Linux 上令牌从库里的 auth_kv 读：留底后没动要判没变，换了令牌要判变了。"""
 

@@ -53,10 +53,11 @@ def outcome(kind, where, why):
 
 
 def take(store):
-    """切之前留底，只放在内存里。读不到 auth_kv 一行（或者根本读不了）返回 None。"""
+    """切之前留底，只放在内存里。读不了 auth_kv 返回 None；表读得了但一行都没有（已经是未登录，
+    例如短期令牌过期被 kiro-cli 删光）照样留底，失败时才能退回「未登录」，不留半截登录。"""
     try:
         kv, st = store._db_rows()
-        if not kv:
+        if not kv and not _table_empty(store):
             return None
         runner = getattr(store, "keychain_runner", None)
         token = keychain.read_secret(keychain.SERVICE_TOKEN, runner, kv_rows=kv)
@@ -67,6 +68,12 @@ def take(store):
                 "last_switch": _read_last_switch(store)}
     except Exception:
         return None
+
+
+def _table_empty(store):
+    """auth_kv 表确实读到了、而且里面 0 行（和「读不出来」分开：读不出来时不能当成未登录去清库）。"""
+    ok, out = store._sqlite_ok("SELECT count(*) FROM auth_kv;")
+    return bool(ok and out.strip() == "0")
 
 
 def changed(store, snap):

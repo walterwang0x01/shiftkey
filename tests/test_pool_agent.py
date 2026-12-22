@@ -227,6 +227,34 @@ class BorrowTests(AgentCase):
         self.tick()
         self.assertEqual(json.loads(self.calls(RENEW1)[0]["body"])["login_error"], {"kind": "login_failed"})
 
+    def test_failed_check_returns_the_account_and_tries_the_next_one_in_the_same_tick(self):
+        """Loop 执行机实测：借来的号切完核对不过。当场还号换下一个，不停在未登录上，也不等下个周期。"""
+        self.who["TOKEN-A"] = whoami_text("someone.else@example.com", US_ARN)     # A 切过去读到的不是 A：核对不过
+        self.store.cli_runner = cli_from_db(self.db, self.who)
+        self.pool.responses[ACQUIRE] = self.grant("srcA")
+        self.pool.responses[SWITCH1] = self.grant("srcB", lease_id="L2")
+        self.tick()
+        self.assertEqual(len(self.calls(SWITCH1)), 1)
+        body = json.loads(self.calls(SWITCH1)[0]["body"])
+        self.assertEqual(body["install_error"], {"kind": "install_failed"})
+        st = pool_agent.load_state()
+        self.assertEqual(st["lease"]["lease_id"], "L2")
+        self.assertFalse(st["install_failed"])
+        self.assertEqual(self.store.current()["email"], EMAIL_B)
+
+    def test_when_every_account_fails_the_original_login_stays(self):
+        self.who["TOKEN-A"] = whoami_text("someone.else@example.com", US_ARN)
+        self.store.cli_runner = cli_from_db(self.db, self.who)
+        before, who_before = read_kv(self.db), self.store.current()["email"]
+        self.pool.responses[ACQUIRE] = self.grant("srcA")
+        self.pool.responses[SWITCH1] = self.grant("srcA")             # 换来换去都是装不上的号
+        self.tick()
+        self.assertEqual(len(self.calls(SWITCH1)), pool_agent.INSTALL_TRIES - 1)   # 有上限，不死循环
+        self.assertEqual(read_kv(self.db), before)                    # 原来的登录原样还在
+        self.assertEqual(self.store.current()["email"], who_before)
+        self.assertTrue(pool_agent.load_state()["install_failed"])
+        self.assertTrue(any("失败" in x or "Could not" in x for x in self.lines), self.lines)
+
     def test_own_account_with_the_same_name_is_never_overwritten(self):
         name = pool_agent._local_name(self.store, {"borrowed": []}, "a", "acct_aaaaaa111111")
         self.add(name, "TOKEN-OWN", EMAIL_MINE)

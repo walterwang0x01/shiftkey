@@ -440,6 +440,37 @@ class RestoreTests(UpgradeCase):
         self.assertEqual(self.snapshot(), self.snap)
         self.assertEqual(self.calls(), [])
 
+    def test_restore_tells_the_pool_leave_first_and_still_restores_when_it_cannot(self):
+        """--restore 和 --uninstall 一样：卸号池服务前先用本机设备凭证告诉号池「我走了」；没送达也照常恢复。"""
+        for fail in ("", "1"):
+            with self.subTest(fail=fail):
+                self.setUp()
+                self.make_machine(2)
+                self.make_prog()
+                self.old_unit()
+                self.assertEqual(self.go("pool", ACTIVE="0").returncode, 0)
+                open(self.log, "w").close()
+                r = self.run_script("--restore", self.backups()[0], FAIL_LEAVE=fail)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                calls = self.calls()
+                self.assertIn("sk pool leave", calls)
+                self.assertLess(calls.index("sk pool leave"), calls.index("systemctl disable --now shiftkey-pool-watch.service"))
+                self.assertEqual("手动吊销" in r.stdout, bool(fail))
+                self.assertEqual(self.snapshot(), self.snap)
+
+    def test_b_root_enables_the_old_system_service_without_sudo(self):
+        """B：root 没有 sudo 也能开回旧系统服务，不能报「没有权限」。"""
+        self.make_machine(2)
+        self.old_unit()
+        self.assertEqual(self.go("backup", ACTIVE="0").returncode, 0)
+        self.fake("sudo", "exit 1\n")
+        open(self.log, "w").close()
+        r = self.run_script("--restore", self.backups()[0], FAKE_UID="0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("没有权限", r.stdout)
+        self.assertIn("systemctl enable --now shiftkey-watch.service", self.calls())
+        self.assertFalse(any(c.startswith("sudo") for c in self.calls()))
+
     def test_restore_reports_failure_when_old_system_service_cannot_be_enabled(self):
         self.make_machine(2)
         self.old_unit()
