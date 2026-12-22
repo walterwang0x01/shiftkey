@@ -210,9 +210,11 @@ class AccountsPageSourceTest(unittest.TestCase):
         self.assertIn("'/remove', { method: 'POST' }", self.src)
         self.assertIn("'/overage', { method: 'POST'", self.src)
 
-    def test_most_overage_card_shows_even_when_it_is_the_most_used_account(self):
-        self.assertIn("bigCard(worst, t('超额最多'", self.src)
-        self.assertNotIn("worst !== top", self.src)
+    def test_summary_line_names_every_over_quota_slot_with_the_real_percent(self):
+        # 原来的两张大卡（用得最多、超额最多）合成顶部一行摘要；超额点名来自 summarize（有单测：号 kiro-02 用了 151%）
+        self.assertIn("summarize(items)", self.src)
+        self.assertIn("sum.over.slice(0, 3)", self.src)
+        self.assertNotIn("bigCard", self.src)
 
     def test_remove_needs_the_typed_alias(self):
         self.assertIn("disabled: !removeFor || confirmText !== removeFor.alias", self.src)
