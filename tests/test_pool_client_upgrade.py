@@ -168,14 +168,17 @@ class Upgrade(E2ECase):
 
     # —— 限制：http 和地址 ——
     def test_http_pool_address_is_refused_and_nothing_is_fetched(self):
-        self.dev.set_pool_url("http://127.0.0.1:%d" % self.server.port)
+        # settings 自己也不收 http 地址，所以这里直接换掉读设置的函数，专门测 pool_client 那一道
+        http_cfg = {"pool_url": "http://127.0.0.1:%d" % self.server.port, "pool_sync": True}
         seen = []
-        with mock.patch("http.client.HTTPSConnection", side_effect=lambda *a, **k: seen.append(a) or 1 / 0), \
+        with mock.patch.object(settings, "pool_load", return_value=http_cfg), \
+                mock.patch("http.client.HTTPSConnection", side_effect=lambda *a, **k: seen.append(a) or 1 / 0), \
                 mock.patch("http.client.HTTPConnection", side_effect=lambda *a, **k: seen.append(a) or 1 / 0):
             self.go()
-            with self.assertRaises(pool_client.PoolClientError):
-                with self.dev.active():
-                    pool_client.download("/api/v1/client/package/" + self.new_fp(), root=self.dev.root, context=self.ctx)
+            for call in (lambda: pool_client.download("/api/v1/client/package/" + self.new_fp(), root=self.dev.root, context=self.ctx),
+                         lambda: pool_client.client_latest(root=self.dev.root, context=self.ctx)):
+                with self.assertRaises(pool_client.PoolClientError):
+                    call()
         self.assertEqual(seen, [])
         self.assertEqual(self.prog_fp(), pool_build.fingerprint(self.old_files))
 
@@ -200,7 +203,7 @@ class Upgrade(E2ECase):
             offer = dict(good, path=bad)
             calls = []
             with mock.patch.object(pool_client, "client_latest", return_value=pool_client.Result(pool_client.OK, 200, None, offer)), \
-                    mock.patch.object(pool_client, "download", side_effect=lambda *a, **k: calls.append(a)):
+                    mock.patch.object(pool_client, "download", side_effect=lambda *a, **k: calls.append(a) or pool_client.Result(pool_client.UNREACHABLE)):
                 pool_upgrade.save_state({}, self.dev.root)
                 self.go()
             self.assertEqual(calls, [], bad)
