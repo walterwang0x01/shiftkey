@@ -1,4 +1,6 @@
 *
 !poolsvc
 !loopprobe
+!backend
+!app.json
 **/__pycache__
