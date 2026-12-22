@@ -661,7 +661,21 @@ main() {
     iso_tail
 }
 
+# 小代理记在 pool-agent.json 里、本机现在借着的号（名字）；没借着、记录读不出、号文件不在都返回空
+borrowed_now() {
+    st="$HOME/.shiftkey/pool-agent.json"
+    [ -f "$st" ] || return 0
+    name=$("$PY" -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+n = (d.get("lease") or {}).get("local_name") or ""
+print(n if n in (d.get("borrowed") or []) else "")' "$st" 2>/dev/null || true)
+    printf '%s' "$name" | grep -Eq '^[A-Za-z0-9._-]{1,80}$' || return 0
+    [ -e "$HOME/.shiftkey/accounts/$name" ] && printf '%s' "$name"
+    return 0
+}
+
 # 服务一启动就会借号；最多等 $SHIFTKEY_WAIT 秒（默认 60）看借到了哪个号
+# 重跑接入命令时，号在安装前就借着了（不是新出现的账号文件）：认小代理记下的借着的号，不用等
 report_borrowed() {
     n=0; got=""
     while :; do
@@ -670,11 +684,12 @@ report_borrowed() {
             [ -e "$f" ] || continue
             printf '%s\n' "$BEFORE" | grep -Fxq -- "${f##*/}" || { got=${f##*/}; break; }
         done
+        [ -n "$got" ] || got=$(borrowed_now)
         [ -n "$got" ] || [ "$n" -ge "${SHIFTKEY_WAIT:-60}" ] && break
         sleep 3; n=$((n + 3))
     done
     if [ -n "$got" ]; then
-        say "已加入并在后台运行，借到了号 $got。管理页：$POOL_URL/#/people"
+        say "已加入并在后台运行，借到了号 ${got}。管理页：$POOL_URL/#/people"
     else
         say "已加入并在后台运行，暂时还没借到号（池里可能没有空号，服务会继续试）。管理页：$POOL_URL/#/people"
     fi

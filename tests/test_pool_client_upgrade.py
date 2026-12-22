@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import types
 import unittest
@@ -631,6 +632,60 @@ class InstallScriptAfterAutoUpgrade(unittest.TestCase):
             f.write("x\n")
         res = self.sh(body)
         self.assertEqual(res.stdout.strip(), self.dir)
+
+
+class ReportBorrowedOnRerun(unittest.TestCase):
+    """重跑接入命令时本机已经借着号：结尾要报「借到了号」，不能报「没借到」。"""
+
+    SCRIPT = os.path.join(REPO, "poolsvc", "install_client.sh")
+
+    def setUp(self):
+        self.home = H.S.make_tmp_dir()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts"))
+
+    def account(self, name):
+        os.makedirs(os.path.join(self.home, ".shiftkey", "accounts", name))
+
+    def state(self, lease, borrowed):
+        with open(os.path.join(self.home, ".shiftkey", "pool-agent.json"), "w", encoding="utf-8") as f:
+            json.dump({"lease": lease, "borrowed": borrowed}, f)
+
+    def report(self, before=""):
+        script = '. "%s"\nPY="%s"; POOL_URL=https://pool.example.test; BEFORE="%s"\nreport_borrowed\n' % (
+            self.SCRIPT, sys.executable, before)
+        res = subprocess.run(["sh", "-c", script], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=60, env=dict(os.environ, HOME=self.home, SHIFTKEY_INSTALL_NO_MAIN="1", SHIFTKEY_WAIT="0"))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def test_already_borrowed_before_the_rerun_is_reported(self):
+        self.account("pool-loopool-02-abc123")
+        self.state({"lease_id": "7", "local_name": "pool-loopool-02-abc123"}, ["pool-loopool-02-abc123"])
+        out = self.report(before="pool-loopool-02-abc123")
+        self.assertIn("借到了号 pool-loopool-02-abc123", out)
+        self.assertNotIn("还没借到号", out)
+
+    def test_really_no_lease_still_says_not_borrowed(self):
+        self.account("mine")
+        self.assertIn("还没借到号", self.report(before="mine"))
+        self.state(None, [])
+        self.assertIn("还没借到号", self.report(before="mine"))
+
+    def test_lease_that_never_installed_or_missing_account_is_not_borrowed(self):
+        self.account("mine")
+        self.state({"lease_id": "7", "local_name": ""}, [])
+        self.assertIn("还没借到号", self.report(before="mine"))
+        self.state({"lease_id": "7", "local_name": "pool-gone"}, ["pool-gone"])      # 记录里有、号文件不在
+        self.assertIn("还没借到号", self.report(before="mine"))
+
+    def test_broken_state_file_is_ignored_and_new_account_still_wins(self):
+        self.account("mine")
+        with open(os.path.join(self.home, ".shiftkey", "pool-agent.json"), "w") as f:
+            f.write("{not json")
+        self.assertIn("还没借到号", self.report(before="mine"))
+        self.account("pool-new-1")
+        self.assertIn("借到了号 pool-new-1", self.report(before="mine"))
 
 
 if __name__ == "__main__":
