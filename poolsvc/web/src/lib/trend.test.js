@@ -61,8 +61,8 @@ test('本月对比写明从哪天开始记录，不含之前', () => {
 });
 
 test('设备上报为 0 时差额表上方写一行，不为 0 不写', () => {
-  assert.equal(reconZeroNote(0, 'zh'), '设备还没有上报用量，下面的差额不可信');
-  assert.equal(reconZeroNote(0, 'en'), 'Devices have not reported any usage yet, so the gaps below are not reliable');
+  assert.equal(reconZeroNote(0, 'zh'), '设备还没有上报用量，下面「没人认领的用量」不可信');
+  assert.equal(reconZeroNote(0, 'en'), 'Devices have not reported any usage yet, so the unclaimed usage below is not reliable');
   assert.equal(reconZeroNote(12.5, 'zh'), '');
   assert.equal(reconZeroNote(undefined, 'zh'), '');
 });

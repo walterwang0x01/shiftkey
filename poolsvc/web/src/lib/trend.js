@@ -54,10 +54,10 @@ export function compareSince(first, lang) {
   return lang === 'zh' ? `从 ${Number(m[1])} 月 ${Number(m[2])} 日开始记录，不含之前` : `Recorded since ${m[1]}-${m[2]}; nothing before that is counted`;
 }
 
-// 设备上报合计为 0 时，差额表上方的提醒；不为 0 返回 ''。
+// 设备上报合计为 0 时，「没人认领的用量」表上方的提醒；不为 0 返回 ''。
 export function reconZeroNote(reported, lang) {
   if (reported !== 0) return '';
-  return lang === 'zh' ? '设备还没有上报用量，下面的差额不可信' : 'Devices have not reported any usage yet, so the gaps below are not reliable';
+  return lang === 'zh' ? '设备还没有上报用量，下面「没人认领的用量」不可信' : 'Devices have not reported any usage yet, so the unclaimed usage below is not reliable';
 }
 
 // 曲线上「今天」那个点的标注：{idx, value, text}。今天不在这个月、或今天没有点，返回 null。
