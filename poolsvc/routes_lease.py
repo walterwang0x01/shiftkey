@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, device_settings, relogin_guard, routes_device_self, scheduler, short_token
+from . import audit, auth, config, db, device_settings, relogin_guard, routes_device_self, scheduler, short_token, usage_probe
 from .auth import ApiError
 from .http_app import log, rfc3339
 
@@ -334,6 +334,7 @@ def renew(req):
         account_id = row["account_id"]
         _apply_quota(req, who, row, quota, cfg)
         _hand_usage(req, who, report)
+        usage_probe.store(conn, who.device_id, body.get("usage_probe"), req.now)      # 老客户端不带；带了也不合格就忽略，不让续租失败
         device_failed, give_up = False, False
         if login_dead:
             acct = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()

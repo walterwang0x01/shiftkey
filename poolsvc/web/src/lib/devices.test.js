@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText } from './devices.js';
+import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText, probeText } from './devices.js';
 
 const person = { name: '张三', person_id: 'p1' };
 const live = { device_id: 'a', name: 'ip-1', revoked: false, lease: { alias: 'x' }, person };
@@ -80,4 +80,23 @@ test('客户端版本：主文字只有版本号，最新/可升级标签，指�
   assert.equal(clientText({ client_build: '', client_outdated: true }, 'en').text, 'Old: rerun the connect command');
   assert.deepEqual(clientText({ revoked: true, client_build: 'x', client_outdated: true }, 'zh'), none);
   assert.deepEqual(clientText({ client_build: 'x' }, 'zh'), none);
+});
+
+test('用量读取：五种情况和老客户端', () => {
+  const at = new Date(2026, 11, 23, 10, 2).toISOString();
+  const base = { v: 1, home: '/root', v2_db: false, v3_dir: true, sessions: 3, rows: 5, v2_turns: 0, dropped: 0, last_turn_at: at, error: '' };
+  const z = (p, extra = {}) => probeText({ usage_probe: p, ...extra }, 'zh');
+  assert.equal(z(base).text, '读到 3 个会话，最近一轮 10:02');
+  assert.equal(z(base).level, 'ok');
+  assert.equal(z({ ...base, v3_dir: false, sessions: 0, rows: 0 }).text, '没找到 /root/.kiro/sessions');
+  assert.equal(z({ ...base, sessions: 0, rows: 0 }).text, '/root/.kiro/sessions 里没有会话');
+  assert.equal(z({ ...base, rows: 0 }).text, '读到 3 个会话，但没有用量记录');
+  assert.equal(z({ ...base, dropped: 5 }).text, '读到会话但都归不到号（5 轮）');
+  assert.equal(z({ ...base, dropped: 2 }).text, '读到 3 个会话，最近一轮 10:02，2 轮归不到号');
+  assert.equal(z({ ...base, error: 'PermissionError' }).text, '读取出错（PermissionError）');
+  assert.deepEqual(z(null), { text: '客户端太旧，不报读取情况', level: 'old' });
+  assert.equal(probeText({ usage_probe: null }, 'en').text, 'Client too old: no read report');
+  assert.equal(probeText({ usage_probe: base }, 'en').text, 'Read 3 session(s), last turn 10:02');
+  assert.equal(probeText({ usage_probe: { ...base, dropped: 5 } }, 'en').text, 'Read sessions but none belong to an account (5 turns)');
+  assert.equal(z(null, { revoked: true }).text, '');
 });

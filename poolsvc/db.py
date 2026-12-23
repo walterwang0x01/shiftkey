@@ -266,6 +266,8 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "devices", "client_build", "TEXT NOT NULL DEFAULT ''")             # 客户端程序版本（请求头 X-Client-Build）；老客户端不报，为空
     _add_col(conn, "devices", "upgrade_fail_at", "REAL")                              # 最近一次客户端自动升级失败的时刻；成功后清空
     _add_col(conn, "devices", "upgrade_fail_reason", "TEXT NOT NULL DEFAULT ''")      # 失败原因（一句话）
+    _add_col(conn, "devices", "usage_probe", "TEXT")                                  # 最近一次续租带来的 usage_probe（客户端读本机用量读到了什么，JSON）；老客户端不报，为空
+    _add_col(conn, "devices", "usage_probe_at", "REAL")                               # 收到它的时刻
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")

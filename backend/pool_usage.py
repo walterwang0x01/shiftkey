@@ -20,6 +20,7 @@ report_id）；上报成功后调 commit() 才前移游标。只读打开库，�
 """
 from __future__ import annotations
 
+import getpass
 import hashlib
 import json
 import os
@@ -141,6 +142,7 @@ def read_v3_turns(sessions, since_ms=0, stats=None):
     stats = stats if stats is not None else {}
     stats.setdefault("skipped", 0)
     stats.setdefault("sessions", 0)
+    stats.setdefault("rows", 0)
     if not sessions or not os.path.isdir(sessions):
         return []
     out = []
@@ -173,6 +175,7 @@ def read_v3_turns(sessions, since_ms=0, stats=None):
                     stats["skipped"] += 1
                     continue
                 tid, at, credit = got
+                stats["rows"] += 1
                 if at >= since_ms and credit > 0:
                     out.append(("v3|%s|%s|%s" % (h, sid, tid), at, credit))
     out.sort(key=lambda t: t[1])
@@ -284,3 +287,29 @@ def commit(cursor_path, report_id):
     cur["since"], cur["turns"], cur["pending"] = pend["next_since"], pend["next_turns"], None
     _save_cursor(cursor_path, cur)
     return True
+
+
+def probe(db, sessions, segments, home=None, error=""):
+    """usage_probe：续租时告诉号池「本机读用量读到了什么」，读不到时能看出卡在哪一步。
+    只放路径、用户名、计数、时间和出错的类型名，不放令牌、对话内容、文件内容。
+    每次都整库、整个会话目录扫一遍（不看游标），所以和「有没有新用量」无关。
+    shortcut: 会话很多时扫一遍较慢，真机上嫌慢就改成按文件时间只扫最近的 N 个、或隔几次续租再扫。"""
+    home = home if home is not None else os.path.expanduser("~")
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = "?"
+    stats = {}
+    turns = []
+    try:
+        v3 = read_v3_turns(sessions, 0, stats)
+        v2 = read_turns(db, 0)
+        turns = v3 + v2
+    except Exception as exc:
+        v3, v2 = [], []
+        error = error or type(exc).__name__
+    dropped = sum(1 for _tid, at, _c in turns if account_at(segments or [], at) is None)
+    last = max((at for _tid, at, _c in turns), default=None)
+    return {"v": 1, "home": home, "user": user, "v2_db": bool(db), "v3_dir": bool(sessions),
+            "sessions": stats.get("sessions", 0), "rows": stats.get("rows", 0), "v2_turns": len(v2),
+            "dropped": dropped, "last_turn_at": _iso(last) if last is not None else None, "error": error}

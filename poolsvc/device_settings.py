@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+from . import usage_probe
 from .http_app import rfc3339
 
 KEYS = ("auto_switch", "threshold", "amount", "manual_gate")
@@ -139,7 +140,7 @@ def _items(conn):
 
 
 def device_view(conn, device_id: str, now: float) -> dict:
-    """页面给每台设备带的两样：现在借的号和区域（lease），自动切换设置（settings）。"""
+    """页面给每台设备带的三样：现在借的号和区域（lease），自动切换设置（settings），客户端报的读用量情况（usage_probe，老客户端为 None）。"""
     lease = conn.execute(
         "SELECT l.account_id, a.alias, l.region FROM leases l JOIN accounts a ON a.id = l.account_id "
         "WHERE l.device_id=? AND l.revoked_at IS NULL AND l.expires_at > ? ORDER BY l.id DESC LIMIT 1",
@@ -149,4 +150,5 @@ def device_view(conn, device_id: str, now: float) -> dict:
     eff = own or pool_default(conn)
     return {"lease": {"account_id": lease[0], "alias": lease[1], "region": lease[2] or ""} if lease else None,
             "settings": {"mode": "own" if own else "default", **(eff or BUILTIN),
-                         "configured": eff is not None, "reported": _loads(r[2]) if r else None}}
+                         "configured": eff is not None, "reported": _loads(r[2]) if r else None},
+            "usage_probe": usage_probe.view(conn, device_id)}

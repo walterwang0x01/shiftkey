@@ -8,7 +8,7 @@ import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
 import { fmt, regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
-import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, personLabel } from '../lib/devices.js';
+import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, personLabel } from '../lib/devices.js';
 import { setFocus } from '../lib/focus.js';
 
 export default function People() {
@@ -65,6 +65,10 @@ export default function People() {
           {d.lease.alias} · {regionName(d.lease.region, lang)}</Tag></Tooltip>); } },
     { title: t('最后续借', 'Last renewal'), dataIndex: 'last_renew_at', sorter: (a, b) => Date.parse(a.last_renew_at || 0) - Date.parse(b.last_renew_at || 0), render: (v, d) => <span data-testid={'people-renew-' + d.device_id}>{ago(v, lang, t('从没接上', 'Never'))}</span> },
     { title: t('最后上报', 'Last report'), dataIndex: 'last_report_at', sorter: (a, b) => Date.parse(a.last_report_at || 0) - Date.parse(b.last_report_at || 0), render: (v) => ago(v, lang, t('没有上报', 'Never')) },
+    { title: t('用量读取', 'Usage read'), key: 'pr', render: (_, d) => {
+      const x = probeText(d, lang);
+      if (!x.text) return null;
+      return <Typography.Text type={x.level === 'ok' ? 'secondary' : 'warning'} style={{ fontSize: 12 }} data-testid={'people-probe-' + d.device_id}>{x.text}</Typography.Text>; } },
     { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} accounts={accounts} />) },
     { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => a.usage - b.usage, render: (_, d) => fmt(Math.round(d.usage * 100) / 100) },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, render: (_, d) => (!d.revoked ? (

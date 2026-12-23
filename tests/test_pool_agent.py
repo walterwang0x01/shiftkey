@@ -544,6 +544,26 @@ class UsageTests(AgentCase):
         self.tick()
         self.assertEqual(json.loads(self.calls(RENEW1)[1]["body"])["usage_report"]["report_id"], first["report_id"])
 
+    def test_t100_renew_carries_usage_probe_even_when_nothing_is_readable(self):
+        self.borrow()
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease()})
+        self.tick()
+        probe = json.loads(self.calls(RENEW1)[0]["body"]).get("usage_probe")
+        self.assertIsInstance(probe, dict)
+        self.assertFalse(probe["v3_dir"])
+        self.assertFalse(probe["v2_db"])
+        self.assertEqual(probe["sessions"], 0)
+        self.assertNotIn("token", json.dumps(probe).lower())
+
+    def test_t100_probe_sees_the_usage_db_and_the_dropped_turns(self):
+        self.borrow()
+        self.with_usage_db()
+        self.respond(RENEW1, 200, {"action": "keep", "lease": lease()})
+        self.tick()     # state["segments"] 没有覆盖这一轮的时刻：读到了，但归不到号
+        probe = json.loads(self.calls(RENEW1)[0]["body"]).get("usage_probe")
+        self.assertTrue(probe["v2_db"])
+        self.assertEqual(probe["v2_turns"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,10 +8,12 @@ import { setFocus, takeFocus } from './focus.js';
 const slot = (region, used, users = [], extra = {}) => ({ region, used, limit: 10000, overage: Math.max(0, used - 10000), reading_at: 'x', lendable: used < 10000, block_reason: used >= 10000 ? 'stop_line' : null, users, ...extra });
 const acct = (alias, slots, extra = {}) => ({ alias, status: 'available', removed: false, device_count: 0, slots, ...extra });
 
-test('设备列写出谁在用，同一人只写一次，悬停给设备名', () => {
+test('设备列写「设备名（人名）」，同一台设备只写一次，一个人两台设备分开写', () => {
   const a = acct('k', [slot('us', 1, [{ person_id: 'p1', person_name: '尚凯阔', devices: ['mac-1'] }]), slot('eu', 1, [{ person_id: 'p1', person_name: '尚凯阔', devices: ['mac-1', 'mac-2'] }])], { device_count: 2 });
-  assert.deepEqual(deviceUsers(a, 'zh'), { text: '2 台：尚凯阔', tip: 'mac-1、mac-2' });
-  assert.equal(deviceUsers(a, 'en').text, '2 in use: 尚凯阔');
+  assert.deepEqual(deviceUsers(a, 'zh'), { text: '2 台：mac-1（尚凯阔）、mac-2（尚凯阔）', tip: 'mac-1、mac-2' });
+  assert.equal(deviceUsers(a, 'en').text, '2 in use: mac-1 (尚凯阔), mac-2 (尚凯阔)');
+  const two = acct('k', [slot('us', 1, [{ person_id: 'p1', person_name: '尚凯阔', devices: ['depoly01'] }, { person_id: 'p2', person_name: '王蕴', devices: [] }])], { device_count: 2 });
+  assert.equal(deviceUsers(two, 'zh').text, '2 台：depoly01（尚凯阔）、王蕴');
 });
 
 test('设备列：没人在用是空，有数但没名字不报错', () => {

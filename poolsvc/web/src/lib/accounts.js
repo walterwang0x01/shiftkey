@@ -54,7 +54,7 @@ export function summarize(items) {
   };
 }
 
-// 「设备」列：谁在用。1 台：尚凯阔；悬停显示设备名。借用人来自各区域的 users（人名加设备名），同一个人只写一次
+// 「设备」列：谁在用。每台写「设备名（人名）」，同一台设备只写一次；某人没有设备名就只写人名。悬停给设备名清单
 export function deviceUsers(a, lang) {
   const zh = lang === 'zh';
   const people = new Map();
@@ -65,10 +65,12 @@ export function deviceUsers(a, lang) {
   }
   const n = a.device_count || 0;
   if (n <= 0) return { text: '', tip: '' };
-  const names = [...people.values()].map((p) => p.name);
-  const text = zh ? `${n} 台` + (names.length ? '：' + names.join('、') : '在用') : `${n} in use` + (names.length ? ': ' + names.join(', ') : '');
+  const paren = (d, name) => (zh ? `${d}（${name}）` : `${d} (${name})`);
+  const names = [...people.values()].flatMap((p) => (p.devices.length ? p.devices.map((d) => paren(d, p.name)) : [p.name]));
+  const sep = zh ? '、' : ', ';
+  const text = zh ? `${n} 台` + (names.length ? '：' + names.join(sep) : '在用') : `${n} in use` + (names.length ? ': ' + names.join(sep) : '');
   const devs = [...people.values()].flatMap((p) => p.devices);
-  return { text, tip: devs.join(zh ? '、' : ', ') };
+  return { text, tip: devs.join(sep) };
 }
 
 // 顶部摘要只在超额或有号到停借线时变黄，平时是蓝色

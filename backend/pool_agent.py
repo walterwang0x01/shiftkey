@@ -262,6 +262,7 @@ class _Tick:
         self.state = load_state(root)
         self.cursor = os.path.join(_root(root), CURSOR_FILE)
         self.report = None
+        self.probe = None
 
     def say(self, key, **params):
         self.out(i18n.t(key, time=time.strftime("%H:%M:%S", time.localtime(self.clock())), **params))
@@ -303,15 +304,25 @@ class _Tick:
         return True
 
     def collect(self):
-        """本机新增用量的上报包；没有库、没有新用量、读不了都返回 None，不影响续租。"""
+        """本机新增用量的上报包；没有库、没有新用量、读不了都返回 None，不影响续租。
+        同时把「读到了什么」放进 self.probe（续租时作为 usage_probe 带给号池）。"""
         db = pool_usage.db_path()
         sessions = pool_usage.sessions_dir()
-        if not db and not sessions:
-            return None
+        err = ""
+        report = None
+        if db or sessions:
+            try:
+                report = pool_usage.collect(db, self.cursor, self.state["segments"], sessions)
+            except Exception as exc:
+                err = type(exc).__name__
+                self.say("pool.agent_usage_error", kind=err)      # 只说类型名，不带内容
         try:
-            return pool_usage.collect(db, self.cursor, self.state["segments"], sessions)
-        except Exception:
-            return None
+            self.probe = pool_usage.probe(db, sessions, self.state["segments"], error=err)
+        except Exception as exc:
+            self.probe = None
+            if not err:
+                self.say("pool.agent_usage_error", kind=type(exc).__name__)
+        return report
 
     def committed(self):
         if self.report:
@@ -462,7 +473,7 @@ class _Tick:
             quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
         login_error = {"kind": "login_failed"} if self.state["login_failed"] else None
         res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
-                        login_error=login_error,
+                        usage_probe=self.probe, login_error=login_error,
                         credential_version=0 if lost else lease.get("cred_version"),
                         device_settings=self.my_settings(), settings_version=self.state.get("settings_version"))
         if not self.settle(res):

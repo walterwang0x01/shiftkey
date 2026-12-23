@@ -59,6 +59,25 @@ export const clientText = (d, lang) => {
   return { text: d.client_build.split('+')[0], tag: d.client_outdated ? 'upgrade' : 'latest', tip };
 };
 
+// 「用量读取」：客户端每次续租带 usage_probe，说它读本机用量读到了什么。没带（老客户端）写「客户端太旧」。
+// level：ok 读到了，warn 读到但有问题或读不到，old 老客户端。已吊销的设备不显示。
+export const probeText = (d, lang) => {
+  if (d.revoked) return { text: '', level: null };
+  const zh = lang === 'zh';
+  const p = d.usage_probe;
+  if (!p) return { text: zh ? '客户端太旧，不报读取情况' : 'Client too old: no read report', level: 'old' };
+  const dir = (p.home || '~') + '/.kiro/sessions';
+  const turns = (p.rows || 0) + (p.v2_turns || 0);
+  if (p.error) return { text: zh ? `读取出错（${p.error}）` : `Read failed (${p.error})`, level: 'warn' };
+  if (!p.v3_dir && !p.v2_db) return { text: zh ? `没找到 ${dir}` : `Not found: ${dir}`, level: 'warn' };
+  if (!p.sessions && !p.v2_turns) return { text: zh ? `${dir} 里没有会话` : `No sessions in ${dir}`, level: 'warn' };
+  if (!turns) return { text: zh ? `读到 ${p.sessions} 个会话，但没有用量记录` : `Read ${p.sessions} session(s), but no usage records`, level: 'warn' };
+  if (p.dropped >= turns) return { text: zh ? `读到会话但都归不到号（${p.dropped} 轮）` : `Read sessions but none belong to an account (${p.dropped} turns)`, level: 'warn' };
+  const at = joinedText(p.last_turn_at).slice(-5);
+  const lost = p.dropped > 0 ? (zh ? `，${p.dropped} 轮归不到号` : `, ${p.dropped} turn(s) not matched`) : '';
+  return { text: (zh ? `读到 ${p.sessions} 个会话，最近一轮 ${at}` : `Read ${p.sessions} session(s), last turn ${at}`) + lost, level: 'ok' };
+};
+
 // 同一个人、同名设备重新接入：旧设备的吊销时间放在悬停提示里
 export const replacedTip = (d, lang) => {
   const zh = lang === 'zh';

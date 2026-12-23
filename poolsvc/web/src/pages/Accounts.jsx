@@ -122,7 +122,7 @@ export default function Accounts() {
         </div>); } },
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
       sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
-    { title: t('设备', 'Devices'), key: 'dev', width: 170, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => { const du = deviceUsers(a, lang); return (
+    { title: t('设备', 'Devices'), key: 'dev', width: 240, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => { const du = deviceUsers(a, lang); return (
       <Tooltip title={(du.tip ? du.tip + ' · ' : '') + t(`每个号最多 ${a.max_devices} 台`, `At most ${a.max_devices} devices per account`)}>
         <span data-testid={'accounts-lend-' + a.account_id} style={{ display: 'inline-block', minWidth: 48 }}>
           {du.text}
