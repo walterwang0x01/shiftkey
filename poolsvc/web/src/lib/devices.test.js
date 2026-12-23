@@ -125,3 +125,16 @@ test('本月用量：这台设备自己的数；没有上报写 --', () => {
   assert.equal(monthCreditText({ month_credit: null }), '--');
   assert.equal(monthCreditText({}), '--');
 });
+
+test('用量读取：Loop 等其他目录的读取情况', () => {
+  const at = new Date(2026, 11, 23, 10, 2).toISOString();
+  const base = { v: 1, home: '/root', v2_db: false, v3_dir: true, sessions: 0, rows: 0, v2_turns: 0, dropped: 0, last_turn_at: at, error: '' };
+  const extra = { homes: 243, homes_read: 40, sessions: 90, rows: 120, by_fp: 100, by_segment: 15, dropped: 5, roots: [] };
+  const r = probeText({ usage_probe: { ...base, extra } }, 'zh');
+  assert.equal(r.text, '/root/.kiro/sessions 里没有会话；另有 243 个目录（Loop 等），近 24 小时读到 120 轮：按令牌 100、按时间 15，5 轮归不到号');
+  assert.equal(r.level, 'ok');
+  assert.equal(probeText({ usage_probe: { ...base, extra: { ...extra, rows: 0 } } }, 'zh').level, 'warn');
+  assert.equal(probeText({ usage_probe: { ...base, extra: { homes: 3, error: 'OSError' } } }, 'en').text,
+    "No sessions in /root/.kiro/sessions; other roots failed (OSError)");
+  assert.equal(probeText({ usage_probe: base }, 'zh').text, '/root/.kiro/sessions 里没有会话');
+});

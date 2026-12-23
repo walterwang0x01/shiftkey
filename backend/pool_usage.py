@@ -21,6 +21,7 @@ report_id）；上报成功后调 commit() 才前移游标。只读打开库，�
 from __future__ import annotations
 
 import getpass
+import glob
 import hashlib
 import json
 import os
@@ -49,6 +50,120 @@ def sessions_dir(home=None):
     home = home if home is not None else os.path.expanduser("~")
     path = os.path.join(home, ".kiro", "sessions")
     return path if os.path.isdir(path) else None
+
+
+# —— 其他 kiro 会话根（LoopForge 等给每个 agent 单独 HOME 的程序）——
+# 默认只认 LoopForge 的两种目录；环境变量 SHIFTKEY_POOL_EXTRA_HOMES 用 os.pathsep 分隔的 glob 列表替换默认值，
+# 设成空串就是不扫。每个匹配到的目录当一个 HOME：读 <HOME>/.kiro/sessions，登录读 <HOME>/.local/share/kiro-cli/data.sqlite3。
+EXTRA_ENV = "SHIFTKEY_POOL_EXTRA_HOMES"
+DEFAULT_EXTRA_GLOBS = (
+    "/root/projects/LoopForge/.data/conversations/shared/*/home",
+    "/root/projects/LoopForge/.data/workspaces/run-*/.agentflow/private-home/*",
+)
+PROBE_WINDOW_MS = 86_400_000      # shortcut: 状态页的读取情况只扫最近 24 小时改过的会话文件，省得每次续租扫几百个目录；要看更早的就加大
+TOKEN_ROW = "kirocli:odic:token"
+
+
+def extra_globs(env=None):
+    env = os.environ if env is None else env
+    raw = env.get(EXTRA_ENV)
+    if raw is None:
+        return list(DEFAULT_EXTRA_GLOBS)
+    return [g for g in raw.split(os.pathsep) if g.strip()]
+
+
+def find_extra_homes(globs=None, home=None):
+    """按 glob 找额外的 HOME（目录下有 .kiro/sessions）。返回 [(glob, HOME)]；本机没有这些目录就是空列表。
+    本机自己的 HOME（home，默认 ~）不算，免得读两遍。"""
+    globs = extra_globs() if globs is None else globs
+    me = os.path.realpath(home if home is not None else os.path.expanduser("~"))
+    out, seen = [], set()
+    for g in globs:
+        try:
+            hits = sorted(glob.glob(g))
+        except Exception:
+            continue
+        for h in hits:
+            real = os.path.realpath(h)
+            if real == me or real in seen or not os.path.isdir(os.path.join(h, ".kiro", "sessions")):
+                continue
+            seen.add(real)
+            out.append((g, h))
+    return out
+
+
+def token_fp(raw):
+    """令牌行 -> 访问令牌 sha256 前 12 位；空返回 None。行不是 JSON 对象就取整行原文（同诊断脚本）。"""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = bytes(raw).decode("utf-8", "replace")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        tok = json.loads(raw)
+    except ValueError:
+        tok = None
+    val = tok.get("access_token") if isinstance(tok, dict) else (None if tok is not None else raw)
+    if not isinstance(val, str) or not val:
+        return None
+    return hashlib.sha256(val.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def home_fp(home):
+    """这个 HOME 的 kiro-cli 登录现在的访问令牌指纹。只读打开（mode=ro），不写、不跑 kiro-cli；
+    库不在、打不开、没有令牌返回 None。"""
+    path = os.path.join(home, ".local", "share", "kiro-cli", "data.sqlite3")
+    if not os.path.isfile(path):
+        return None
+    try:
+        conn = sqlite3.connect("file:%s?mode=ro" % path.replace("%", "%25").replace("?", "%3f").replace("#", "%23"),
+                               uri=True, timeout=3)
+    except sqlite3.Error:
+        return None
+    try:
+        row = conn.execute("SELECT value FROM auth_kv WHERE key=?", (TOKEN_ROW,)).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    return token_fp(row[0]) if row else None
+
+
+def read_extra_turns(homes, since_ms=0, stats=None, skip_ids=()):
+    """读额外 HOME 里的轮，返回 [(turn_id, at_ms, credit, HOME)]。
+    轮的身份和本机 HOME 的格式一样（v3|目录|会话|轮），同一个会话被拷到几个 HOME 里只算一次；skip_ids 里已有的也不再算。"""
+    stats = stats if stats is not None else {}
+    stats.setdefault("homes_read", 0)
+    seen = set(skip_ids)
+    out = []
+    for h in homes:
+        sub = {}
+        got = read_v3_turns(os.path.join(h, ".kiro", "sessions"), since_ms, sub)
+        for k in ("sessions", "rows", "skipped"):
+            stats[k] = stats.get(k, 0) + sub.get(k, 0)
+        if sub.get("sessions"):
+            stats["homes_read"] += 1
+        for tid, at, credit in got:
+            if tid not in seen:
+                seen.add(tid)
+                out.append((tid, at, credit, h))
+    out.sort(key=lambda t: t[1])
+    return out
+
+
+def attribute_extra(turns, fps, segments):
+    """额外 HOME 的轮归号。fps 是 {令牌指纹: account_id}。
+    HOME 的登录指纹在 fps 里：归那个号（rule=fp）；不在或读不出：按换号时间段（rule=segment）。
+    返回 [(turn_id, at_ms, credit, account_id 或 None, rule)]，每个 HOME 只读一次登录库。"""
+    cache, out = {}, []
+    for tid, at, credit, h in turns:
+        if h not in cache:
+            cache[h] = home_fp(h)
+        acc = fps.get(cache[h]) if cache[h] else None
+        if acc:
+            out.append((tid, at, credit, acc, "fp"))
+        else:
+            out.append((tid, at, credit, account_at(segments, at), "segment"))
+    return out
 
 
 def _iso(ms):
@@ -224,10 +339,9 @@ def _save_cursor(path, cur):
 
 
 def _build(deltas, segments):
-    """deltas: [(turn_id, at_ms, delta_credit, total_credit)] → (包或 None, 归不到号而跳过的数量)。"""
+    """deltas: [(turn_id, at_ms, delta_credit, total_credit, account_id 或 None)] → 包或 None；归不到号的轮次跳过。"""
     per = {}
-    for _tid, at, delta, _total in deltas:
-        acc = account_at(segments, at)
+    for _tid, at, delta, _total, acc in deltas:
         if acc is None:
             continue
         it = per.setdefault(acc, {"account_id": acc, "lo": at, "hi": at, "credit": 0.0, "turns": 0})
@@ -238,31 +352,39 @@ def _build(deltas, segments):
         return None
     items = [{"account_id": a, "start_at": _iso(v["lo"]), "end_at": _iso(v["hi"]),
               "credit": round(v["credit"], 6), "turns": v["turns"]} for a, v in sorted(per.items())]
-    seed = json.dumps([[t, round(d, 6), account_at(segments, at)] for t, at, d, _ in deltas], sort_keys=True)
+    seed = json.dumps([[t, round(d, 6), acc] for t, at, d, _, acc in deltas], sort_keys=True)
     return {"report_id": "u" + hashlib.sha256(seed.encode()).hexdigest()[:32],
             "period_start": min(i["start_at"] for i in items),
             "period_end": max(i["end_at"] for i in items),
             "items": items}
 
 
-def collect(db, cursor_path, segments, sessions=None):
+def collect(db, cursor_path, segments, sessions=None, extra=None):
     """返回上报包（接口约定 4.7）或 None（没有新用量）。
 
     上一个包还没 commit，就原样再返回它（同一个 report_id，服务端去重），
-    新轮次等它成功后下一轮再带。"""
+    新轮次等它成功后下一轮再带。
+
+    extra = {"homes": [HOME...], "fps": {令牌指纹: account_id}}：这些 HOME 里的轮也读，
+    按各 HOME 登录的令牌指纹归号，认不出指纹的按换号时间段归（见 attribute_extra）。"""
     cur = load_cursor(cursor_path)
     if cur["pending"]:
         return cur["pending"]["report"]
     deltas = []
     next_turns = dict(cur["turns"])
     next_since = cur["since"]
-    turns = read_turns(db, cur["since"]) + read_v3_turns(sessions, cur["since"])
-    for tid, at, credit in sorted(turns, key=lambda t: t[1]):
+    own = read_turns(db, cur["since"]) + read_v3_turns(sessions, cur["since"])
+    turns = [(tid, at, credit, account_at(segments, at)) for tid, at, credit in own]
+    if extra and extra.get("homes"):
+        more = read_extra_turns(extra["homes"], cur["since"], skip_ids={t[0] for t in own})
+        turns += [(tid, at, credit, acc) for tid, at, credit, acc, _r in
+                  attribute_extra(more, extra.get("fps") or {}, segments)]
+    for tid, at, credit, acc in sorted(turns, key=lambda t: t[1]):
         next_since = max(next_since, at)
         done = float(cur["turns"].get(tid, {}).get("credit", 0.0))
         next_turns[tid] = {"credit": max(credit, done), "at": at}
         if credit - done > 1e-9:
-            deltas.append((tid, at, credit - done, credit))
+            deltas.append((tid, at, credit - done, credit, acc))
     if len(next_turns) > KEEP_TURNS:
         keep = sorted(next_turns.items(), key=lambda kv: kv[1]["at"])[-KEEP_TURNS:]
         next_turns = dict(keep)
@@ -302,7 +424,26 @@ def commit(cursor_path, report_id):
     return True
 
 
-def probe(db, sessions, segments, home=None, error=""):
+def _extra_probe(extra, segments, now_ms):
+    """额外 HOME 读到了什么：找到几个 HOME、读了几个会话和轮、按令牌指纹 / 按时间段各归了几轮、归不到号几轮。
+    只数最近 24 小时改过的会话。没有额外 HOME 返回 None。"""
+    homes = extra.get("homes") or []
+    if not homes:
+        return None
+    stats = {}
+    turns = read_extra_turns(homes, now_ms - PROBE_WINDOW_MS, stats)
+    rules = {"fp": 0, "segment": 0, "dropped": 0}
+    for _tid, _at, _c, acc, rule in attribute_extra(turns, extra.get("fps") or {}, segments):
+        rules[rule if acc else "dropped"] += 1
+    roots = {}
+    for g in extra.get("globs") or []:
+        roots[g] = roots.get(g, 0) + 1
+    return {"homes": len(homes), "homes_read": stats.get("homes_read", 0), "sessions": stats.get("sessions", 0),
+            "rows": len(turns), "by_fp": rules["fp"], "by_segment": rules["segment"], "dropped": rules["dropped"],
+            "roots": [{"glob": g[:120], "homes": n} for g, n in sorted(roots.items())[:6]]}
+
+
+def probe(db, sessions, segments, home=None, error="", extra=None, now_ms=None):
     """usage_probe：续租时告诉号池「本机读用量读到了什么」，读不到时能看出卡在哪一步。
     只放路径、用户名、计数、时间和出错的类型名，不放令牌、对话内容、文件内容。
     每次都整库、整个会话目录扫一遍（不看游标），所以和「有没有新用量」无关。
@@ -323,6 +464,14 @@ def probe(db, sessions, segments, home=None, error=""):
         error = error or type(exc).__name__
     dropped = sum(1 for _tid, at, _c in turns if account_at(segments or [], at) is None)
     last = max((at for _tid, at, _c in turns), default=None)
-    return {"v": 1, "home": home, "user": user, "v2_db": bool(db), "v3_dir": bool(sessions),
-            "sessions": stats.get("sessions", 0), "rows": stats.get("rows", 0), "v2_turns": len(v2),
-            "dropped": dropped, "last_turn_at": _iso(last) if last is not None else None, "error": error}
+    out = {"v": 1, "home": home, "user": user, "v2_db": bool(db), "v3_dir": bool(sessions),
+           "sessions": stats.get("sessions", 0), "rows": stats.get("rows", 0), "v2_turns": len(v2),
+           "dropped": dropped, "last_turn_at": _iso(last) if last is not None else None, "error": error}
+    if extra and extra.get("homes"):
+        try:
+            ex = _extra_probe(extra, segments or [], int(time.time() * 1000) if now_ms is None else now_ms)
+        except Exception as exc:
+            ex = {"homes": len(extra["homes"]), "error": type(exc).__name__}
+        if ex:
+            out["extra"] = ex
+    return out

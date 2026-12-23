@@ -38,6 +38,7 @@ CURSOR_FILE = "pool-usage-cursor.json"
 NAME_PREFIX = "pool-"
 DROP_REPORT_CODES = frozenset({"invalid_request", "account_not_leased"})   # 带用量包时收到这两种拒绝，丢掉待发包
 INSTALL_TRIES = 3     # 一个周期里最多试装几个号（含第一个）；都装不上就停在原来的登录上，下个周期再试
+KEEP_FPS = 100        # shortcut: 记下的令牌指纹只留最近这些；老令牌早已过期，对应的 HOME 轮次也早报完了
 KEEP_SEGMENTS = 50     # shortcut: 换号时间段只留最近这些，老于它的轮次已在更早的周期报完；要更稳就按游标时间清理
 
 
@@ -61,7 +62,7 @@ def _root(root):
 
 
 def _blank():
-    return {"lease": None, "borrowed": [], "segments": [], "login_failed": False, "install_failed": False}
+    return {"lease": None, "borrowed": [], "segments": [], "fps": [], "login_failed": False, "install_failed": False}
 
 
 def load_state(root=None):
@@ -78,6 +79,8 @@ def load_state(root=None):
             out["borrowed"] = [n for n in data["borrowed"] if isinstance(n, str)]
         if isinstance(data.get("segments"), list):
             out["segments"] = [s for s in data["segments"] if isinstance(s, list) and len(s) == 2]
+        if isinstance(data.get("fps"), list):       # [[令牌指纹, account_id], ...]，装过的每个访问令牌一条
+            out["fps"] = [f for f in data["fps"] if isinstance(f, list) and len(f) == 2 and all(isinstance(x, str) for x in f)]
         out["login_failed"] = bool(data.get("login_failed"))
         out["install_failed"] = bool(data.get("install_failed"))
         if isinstance(data.get("settings_version"), str):      # 服务端下发的设置，本机写入的最后一版
@@ -211,6 +214,22 @@ def _drop_borrowed(store, state, root, keep=None):
     state["borrowed"] = left
 
 
+def _note_fp(store, state, name, account_id):
+    """记下备份 name 里访问令牌的指纹（sha256 前 12 位），指纹 -> 号，给读 Loop 等其他 HOME 的用量时归号用。
+    只存指纹，不存令牌。读不出来就不记（那些 HOME 的轮改按换号时间段归）。"""
+    if not account_id:
+        return
+    try:
+        fp = pool_usage.token_fp(store.login_rows(name).get(keychain_token_row))
+    except Exception:
+        return
+    if not fp:
+        return
+    fps = [f for f in state.setdefault("fps", []) if f[0] != fp]
+    fps.append([fp, account_id])
+    state["fps"] = fps[-KEEP_FPS:]
+
+
 def _install(store, state, root, grant, now_ms):
     """把服务给的号落地：写备份、切过去、核对、删旧副本。成功返回 (True, 空)，失败返回 (False, 原因)。"""
     lease, cred = grant.get("lease"), grant.get("credential")
@@ -247,6 +266,7 @@ def _install(store, state, root, grant, now_ms):
         state["lease"]["region"] = lease["region"]
     state["login_failed"] = False
     state["install_failed"] = False
+    _note_fp(store, state, name, lease.get("account_id", ""))
     state["segments"].append([now_ms, lease.get("account_id", "")])
     state["segments"] = state["segments"][-KEEP_SEGMENTS:]
     return True, ""
@@ -330,21 +350,40 @@ class _Tick:
         save_state(self.state, self.root)
         return True
 
+    def extra_roots(self):
+        """其他 kiro 会话根（Loop 给每个 agent 单独的 HOME）：{"homes", "globs", "fps"}；本机没有这些目录返回 None。"""
+        try:
+            found = pool_usage.find_extra_homes()
+        except Exception:
+            return None
+        if not found:
+            return None
+        lease = self.state.get("lease") or {}
+        if lease.get("local_name") and lease.get("account_id") and [f for f in self.state.get("fps") or [] if f[1] == lease["account_id"]] == []:
+            # 升级前借的号：令牌指纹还没记，补记一次（只在这个号一条指纹都没有时）
+            _note_fp(self.store, self.state, lease["local_name"], lease["account_id"])
+            save_state(self.state, self.root)
+        return {"homes": [h for _g, h in found], "globs": [g for g, _h in found],
+                "fps": {f[0]: f[1] for f in self.state.get("fps") or []}}
+
     def collect(self):
         """本机新增用量的上报包；没有库、没有新用量、读不了都返回 None，不影响续租。
         同时把「读到了什么」放进 self.probe（续租时作为 usage_probe 带给号池）。"""
         db = pool_usage.db_path()
         sessions = pool_usage.sessions_dir()
+        extra = self.extra_roots()
         err = ""
         report = None
-        if (db or sessions) and self.ensure_segment():
+        if (db or sessions or extra) and self.ensure_segment():
             try:
-                report = pool_usage.collect(db, self.cursor, self.state["segments"], sessions)
+                kw = {"extra": extra} if extra else {}
+                report = pool_usage.collect(db, self.cursor, self.state["segments"], sessions, **kw)
             except Exception as exc:
                 err = type(exc).__name__
                 self.say("pool.agent_usage_error", kind=err)      # 只说类型名，不带内容
         try:
-            self.probe = pool_usage.probe(db, sessions, self.state["segments"], error=err)
+            kw = {"extra": extra} if extra else {}
+            self.probe = pool_usage.probe(db, sessions, self.state["segments"], error=err, **kw)
         except Exception as exc:
             self.probe = None
             if not err:
@@ -532,6 +571,7 @@ class _Tick:
             files = _unpack(data["credential"])
             on_borrowed = self.live_is_borrowed(lease)       # 要在覆盖备份之前问
             if files and export_import._write_account(self.store, lease["local_name"], files):
+                _note_fp(self.store, self.state, lease["local_name"], lease.get("account_id", ""))
                 # 登录行没了（过期被 kiro-cli 删掉）或现在登的就是这个号：整行写回/换新令牌。
                 # 用户中途手动切到别的号：只更新本机备份，不切回来。
                 if lost or on_borrowed:
