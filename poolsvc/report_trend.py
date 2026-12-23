@@ -222,7 +222,8 @@ def forecast(conn, now: float, cfg=None) -> dict:
     recorded = max((now - win_start) / 86400, 1e-9) if first is not None else 0.0
     if reads:
         got = _snap_days(conn, year, month)
-        used, rows = sum(got.values()), len(got)
+        # 已用含接入号池之前的用量（和报告页「本月已用」同口径）；日均只看接入后的增量（got）。
+        used, rows = sum(_snap_days(conn, year, month, with_baseline=True).values()), len(got)
         win_used = sum(v for k, v in got.items() if k >= datetime.fromtimestamp(win_start, BEIJING).strftime("%Y-%m-%d"))
     else:
         used, rows = _sum(conn, lo, min(hi, now + 1))

@@ -112,7 +112,7 @@ class SnapshotUsageTest(SnapCase):
         d = self.trend()
         self.assertIsNone(self.daily()["2026-12-15"])                      # 只有基线：不画点
         self.assertEqual(d["first_snapshot_day"], "2026-12-15")
-        self.assertEqual(d["forecast"]["used_so_far"], 0)
+        self.assertEqual(d["forecast"]["used_so_far"], 39000)              # T110：预测的已用含基线，和全池用量卡同口径
         self.assertEqual(d["compare"]["this_total"], 0)
         st, rep, _ = self.get("/api/v1/web/reports?month=2026-12")
         self.assertEqual(rep["pool_usage_total"], 39000)                   # 全池用量卡是本月累计，含基线

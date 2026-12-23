@@ -64,8 +64,8 @@ class ForecastTest(Live):
         """剩余可借约 5,694，近 7 天日均约 755，到月底还有约 8.6 天：要用约 6,477，不够。旧算法拿 45,000 比，说「够」。"""
         self.snapshots()
         f = self.fc()
-        self.assertAlmostEqual(f["used_so_far"], 1069.06, places=2)
-        self.assertAlmostEqual(f["daily_avg"], 1069.06 / (34 / 24), places=2)
+        self.assertAlmostEqual(f["used_so_far"], 44415.59, places=2)            # T110：已用含接入前用量（基线），和页面头部同口径
+        self.assertAlmostEqual(f["daily_avg"], 1069.06 / (34 / 24), places=2)    # 日均仍只算接入后的增量
         self.assertTrue(f["will_run_out"])
         self.assertEqual(f["exhaust_date"], "2026-12-30")
         self.assertAlmostEqual(f["predicted_month_total"], f["used_so_far"] + f["daily_avg"] * f["days_left"], places=1)
