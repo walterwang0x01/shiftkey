@@ -1,0 +1,45 @@
+/* 登录页（服务端直接出的 HTML，不是 React 页面）。外观对齐管理页和原型：渐变背景、蓝色主色 #1668dc、6px 圆角、带图标的输入框。
+   只用外部样式表：CSP 不允许内联样式。亮、暗色跟随系统；右上角的开关是纯 CSS 的复选框，只翻转当前这一页的亮暗，
+   不写 cookie 和浏览器存储，刷新后回到系统的设置。语言切换是 /login?lang=en 这样的链接，同样不存任何东西。 */
+:root { --bg-image: linear-gradient(160deg, #e6f0ff 0%, #f5f5f5 60%); --card: #fff; --text: rgba(0,0,0,.88); --muted: rgba(0,0,0,.45); --line: #d9d9d9; --primary: #1668dc; --primary-hover: #4096ff; --err-bg: #fff2f0; --err-line: #ffccc7; --err-text: #cf1322; --track: rgba(0,0,0,.25); }
+@media (prefers-color-scheme: dark) {
+  :root { --bg-image: #000; --card: #141414; --text: rgba(255,255,255,.85); --muted: rgba(255,255,255,.45); --line: #424242; --primary-hover: #3c89e8; --err-bg: #2a1215; --err-line: #58181c; --err-text: #ff7875; --track: rgba(255,255,255,.3); }
+  :root:has(#flip-theme:checked) { --bg-image: linear-gradient(160deg, #e6f0ff 0%, #f5f5f5 60%); --card: #fff; --text: rgba(0,0,0,.88); --muted: rgba(0,0,0,.45); --line: #d9d9d9; --primary-hover: #4096ff; --err-bg: #fff2f0; --err-line: #ffccc7; --err-text: #cf1322; --track: rgba(0,0,0,.25); }
+}
+@media (prefers-color-scheme: light) {
+  :root:has(#flip-theme:checked) { --bg-image: #000; --card: #141414; --text: rgba(255,255,255,.85); --muted: rgba(255,255,255,.45); --line: #424242; --primary-hover: #3c89e8; --err-bg: #2a1215; --err-line: #58181c; --err-text: #ff7875; --track: rgba(255,255,255,.3); }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg-image); min-height: 100%; }
+body.login-body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg-image); color: var(--text);
+  font: 14px/1.5714 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif; }
+.flip { position: absolute; opacity: 0; pointer-events: none; }
+.top { position: absolute; top: 16px; right: 16px; display: flex; align-items: center; gap: 12px; }
+.lang { color: var(--text); text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+.lang:hover { background: rgba(127,127,127,.15); }
+.theme { position: relative; display: inline-block; width: 44px; height: 22px; border-radius: 11px; background: var(--track); cursor: pointer; }
+.theme .knob { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .2s; font-size: 11px; line-height: 18px; text-align: center; }
+.theme .knob::after { content: "\2600"; color: #faad14; }
+:root:has(#flip-theme:checked) .theme { background: var(--primary); }
+:root:has(#flip-theme:checked) .theme .knob { left: 24px; }
+:root:has(#flip-theme:checked) .theme .knob::after { content: "\263E"; color: #1668dc; }
+.flip:focus-visible ~ .top .theme { outline: 2px solid var(--primary); outline-offset: 2px; }
+.login-box { width: 100%; max-width: 400px; background: var(--card); border-radius: 8px; padding: 32px; box-shadow: 0 1px 2px rgba(0,0,0,.03), 0 1px 6px -1px rgba(0,0,0,.02), 0 2px 4px rgba(0,0,0,.02); text-align: center; }
+.logo { width: 48px; height: 48px; margin: 0 auto 4px; border-radius: 12px; background: var(--primary); color: #fff; font-weight: 700; font-size: 24px; display: flex; align-items: center; justify-content: center; }
+.login-box h1 { margin: 12px 0 0; font-size: 20px; font-weight: 600; line-height: 1.4; }
+.mut { margin: 0 0 24px; color: var(--muted); }
+.login-box form { text-align: left; }
+.login-box label { display: block; margin-bottom: 20px; }
+.lbl { display: block; margin-bottom: 8px; }
+.lbl::before { content: "* "; color: #ff4d4f; }
+.field { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 11px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
+.field:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(22,104,220,.2); }
+.field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+.btn { display: block; width: 100%; height: 40px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: inherit; cursor: pointer; text-align: center; text-decoration: none; line-height: 38px; }
+.btn.sec { background: var(--primary); border-color: var(--primary); color: #fff; letter-spacing: 2px; }
+.btn.sec:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn.ghost { background: var(--card); }
+.btn.ghost:hover { border-color: var(--primary-hover); color: var(--primary-hover); }
+.or { display: flex; align-items: center; gap: 16px; margin: 20px 0; color: var(--muted); font-size: 12px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); opacity: .6; }
+.banner.red { margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--err-line); border-radius: 6px; background: var(--err-bg); color: var(--err-text); text-align: left; }

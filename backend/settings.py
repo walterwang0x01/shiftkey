@@ -89,6 +89,12 @@ def _is_pinned_tools(value):
     return isinstance(value, list) and all(isinstance(x, str) and x in TOOL_IDS for x in value)
 
 
+def _is_pool_url(value):
+    """pool_url：空串（没设）或 https 开头、无空白、不超过 300 字符的地址。"""
+    return isinstance(value, str) and (value == "" or (
+        value.startswith("https://") and len(value) <= MAX_KEY_LEN and not any(c.isspace() for c in value)))
+
+
 def _is_feishu(value):
     """feishu：dict，键只有 webhook / secret，值是字符串。webhook 可空（还没设）。"""
     if not isinstance(value, dict) or not set(value) <= {"webhook", "secret"}:
@@ -115,6 +121,54 @@ _VALIDATORS = {
 }
 
 
+# 号池两项设置。故意不放进 defaults() 和 load()：页面设置接口和关着时的 settings.json
+# 都要和 1.9.3 一样，所以这两项只有设过才写进文件，读写走下面单独的函数。
+POOL_DEFAULTS = {"pool_sync": False, "pool_url": ""}
+_POOL_VALIDATORS = {"pool_sync": _is_bool, "pool_url": _is_pool_url}
+# 客户端自动升级开关：默认开，不放进 pool_load 的结果（它的返回值保持原样），只有关过才写进文件
+_POOL_EXTRA_VALIDATORS = {"pool_auto_upgrade": _is_bool}
+
+
+def pool_auto_upgrade(root=None):
+    """客户端自动升级开关；没设过、文件坏了、值不合格都算开。"""
+    try:
+        with open(_path(root), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(data, dict) and data.get("pool_auto_upgrade") is False)
+
+
+def pool_load(root=None):
+    """读号池两项设置；文件不在、坏了、单项不合格都用默认值（关、空）。"""
+    out = dict(POOL_DEFAULTS)
+    try:
+        with open(_path(root), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return out
+    if isinstance(data, dict):
+        for key, check in _POOL_VALIDATORS.items():
+            if key in data and check(data[key]):
+                out[key] = data[key]
+    return out
+
+
+def pool_validate(updates):
+    """检查 sk set pool-sync / pool-url 的输入。返回 (合法的字段 dict, 第一个错误说明)。"""
+    import i18n
+    rules = (("pool_sync", _is_bool, i18n.t("pool.sync_rule")),
+             ("pool_url", _is_pool_url, i18n.t("pool.url_rule")),
+             ("pool_auto_upgrade", _is_bool, i18n.t("pool.upgrade_rule")))
+    out = {}
+    for key, check, msg in rules:
+        if key in updates:
+            if not check(updates[key]):
+                return {}, msg
+            out[key] = updates[key]
+    return out, ""
+
+
 def load(root=None):
     """读设置。每一项单独校验：哪一项不合格，那一项用默认值，别的照用。"""
     out = defaults()
@@ -132,10 +186,24 @@ def load(root=None):
     return out
 
 
+def _stored_pool(root=None):
+    """文件里真存过的号池项（没存过的不返回，关着时写回的文件才和 1.9.3 一样）。"""
+    try:
+        with open(_path(root), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: data[k] for k, check in {**_POOL_VALIDATORS, **_POOL_EXTRA_VALIDATORS}.items()
+            if k in data and check(data[k])}
+
+
 def save(updates, root=None):
     """把 updates 并进现有设置再写回。返回写完的设置。updates 不做校验。"""
     with _lock:
         data = load(root)
+        data.update(_stored_pool(root))     # load 不认号池两项，写回时要带上，不能丢
         data.update(updates)
         account_store.ensure_private_dir(root or ROOT)
         account_store._replace_file(_path(root), json.dumps(data, ensure_ascii=False))

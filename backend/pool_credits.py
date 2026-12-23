@@ -153,6 +153,8 @@ class PoolCredits:
         # 回包里带了邮箱，就核对它真是 kiro-cli 现在这个账号的
         if got and got.lower() != email.lower():
             return False, ErrorText(i18n.t("pool_credits.other_account", got=got), "other"), None
+        if isinstance(reading, dict) and profile_picker.region_of(arn):
+            reading = dict(reading, region=profile_picker.region_of(arn))   # 账号池按「账号 + 区域」记额度
         return True, "", reading
 
     def start(self, interval=INTERVAL, first_delay=5):

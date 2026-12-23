@@ -18,6 +18,28 @@ except ImportError:      # 文案还没拆出来时，直接用下面的兜底�
     pass
 
 
+# 号池文案表：键都以 "pool." 开头，第一次要用到时才导入，号池关着时一个都不加载。
+# 每对表各归一个任务（见执行计划第 3 节），表文件缺了不报错。
+_POOL_TABLES = ("seam", "client", "join", "agent", "guard", "admin", "upgrade")
+_POOL = {"loaded": False}
+
+
+def _load_pool():
+    """把 i18n_pool_*_zh / _en 合进当前表（合成新字典，不改 i18n_zh / i18n_en 里的原表）。"""
+    global _ZH, _EN
+    _POOL["loaded"] = True
+    import importlib
+    zh, en = dict(_ZH), dict(_EN)
+    for name in _POOL_TABLES:
+        for lang, table in (("zh", zh), ("en", en)):
+            try:
+                mod = importlib.import_module(f"i18n_pool_{name}_{lang}")
+            except ImportError:
+                continue
+            table.update(getattr(mod, lang.upper(), {}))
+    _ZH, _EN = zh, en
+
+
 def set_ui_lang(lang):
     """后台回复和提醒用的语言；只认 zh / en，别的当中文。"""
     _LANG["ui_lang"] = "en" if lang == "en" else "zh"
@@ -33,6 +55,8 @@ def t(key, /, **params):
 
     key 只能按位置传：文案里的 {key} 由调用方用 key= 塞进 params，不被首个参数吃掉。
     """
+    if not _POOL["loaded"] and key.startswith("pool."):
+        _load_pool()
     if _LANG["ui_lang"] == "en":
         text = _EN.get(key)
         if text is None:

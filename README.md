@@ -382,6 +382,10 @@ same `kiro-cli` login.
 
 Settings from the command line: `python3 backend/cli.py settings` prints the auto switch, threshold, manual switch gate and hidden accounts. `set auto-switch on|off`, `set threshold <10-99>` and `set manual-gate on|off` change them. A bad value exits with 1, wrong usage with 2.
 
+## Account pool (optional)
+
+ShiftKey can optionally borrow accounts from a shared account pool server. The feature is off by default. With it off, ShiftKey behaves as before: it does not contact any pool, does not write pool settings, and prints nothing extra. Most users never need it. The pool server code lives in `poolsvc/`, the client code in `backend/pool_*.py`, and the tests in `tests/test_pool_*.py` and `tests/test_poolsvc_*.py`. See the section on the pool admin page in the Chinese part below for the web page build and CI checks.
+
 ## Development
 
 The tests need the `cryptography` package, which encrypts export files. The
@@ -706,6 +710,10 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 
 命令行改设置：`python3 backend/cli.py settings` 打印自动切换、阈值、手动切换门禁和隐藏的账号。`set auto-switch on|off`、`set threshold <10-99>`、`set manual-gate on|off` 修改它们。值不对退出码 1，用法不对退出码 2。
 
+## 号池（可选）
+
+ShiftKey 可以从共享的号池服务器借账号。这个功能默认关闭，关闭时 ShiftKey 和以前一样：不连任何号池，不写号池设置，也不多打印任何内容。多数用户用不到。号池服务端代码在 `poolsvc/`，客户端代码在 `backend/pool_*.py`，测试在 `tests/test_pool_*.py` 和 `tests/test_poolsvc_*.py`。
+
 ## 开发
 
 测试要用到 `cryptography` 包（导出文件用它加密）。Kiro Crew 自带的 Python 里有
@@ -722,3 +730,20 @@ Linux 上用只装了 `cryptography` 的 venv，同一条命令跑测试，不�
 ```
 for f in ui/dist/*.mjs; do node --check "$f"; done
 ```
+
+### 号池管理页（`poolsvc/web`）
+
+管理页是 React + Ant Design 5 + Vite。源码在 `poolsvc/web/src/`，打包产物在 `poolsvc/web/dist/`，**dist 要提交**：部署用 `git archive`，服务器上没有 node。依赖版本固定，锁文件 `package-lock.json` 也提交。
+
+```
+cd poolsvc/web
+npm ci --ignore-scripts
+npm test           # 纯函数的单元测试（node 自带的测试器，不加依赖）
+npm run build      # 改了源码后重新打包，把 dist 一起提交
+```
+
+**dist 是本机打的就行**：同一份源码在不同系统上（甚至两次打包）压缩后的变量名和文件名哈希可能不同，功能一样，所以 CI 不逐字节比 dist。`npm run build` 会把源码哈希写进 `dist/source-hash.txt`，CI 的 `npm run check-dist` 重新算源码哈希对比，改了源码没重新打包就失败。
+
+CI（`.github/workflows/pool-tests.yml`）在 ubuntu 上跑 `tests/test_poolsvc_*.py`，也会检查提交的 dist 是用现在的源码打的，并确认能打包。号池的 Python 测试在 Windows 上跑不了（文件没有 0600 权限位），以 CI 为准。
+
+页面的安全约定：脚本里不用 `innerHTML`、`eval`，不写 `localStorage`、`document.cookie`；`index.html` 由服务端每次请求换一个 nonce，写进 CSP 的 `style-src 'self' 'nonce-…'`（不放 `unsafe-inline`），Ant Design 用同一个 nonce 插样式。后端还没有接口的功能（每日曲线、强制收回单台设备、导出 CSV、批量操作、告警忽略）在页面里是灰色按钮并标「待后端」。

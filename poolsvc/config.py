@@ -1,0 +1,133 @@
+"""池服务配置。
+
+来源（后者盖前者）：代码默认值 -> JSON 配置文件 -> 环境变量 POOL_<大写名>。
+可在线调的项（TUNABLE）另有一层：数据库 config 表（T12 的接口读写），用 get / set_value 读写，
+值在表里存 JSON 文本。其余项只在启动时读一次。
+密钥类字段（飞书应用密钥、告警机器人地址）不进 repr，也不进日志。
+飞书参数、公网地址、告警机器人地址还可以在管理网页「敏感参数」页设置（sensitive.py），
+那里设的值加密存库，服务启动和保存时写进 Config，优先于上面几层。
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+from dataclasses import dataclass, field
+
+POOL_VERSION = "0.1.0"
+
+
+@dataclass
+class Config:
+    # ---- 路径和监听 ----
+    data_dir: str = "/var/lib/shiftkey-pool"
+    db_path: str = ""        # 空 = <data_dir>/pool.db
+    key_path: str = ""       # 空 = <data_dir>/pool.key（0600，只在 init 生成）
+    host: str = "0.0.0.0"
+    port: int = 8443
+    cert_file: str = ""      # HTTPS 证书和私钥，serve 必须配
+    key_file: str = ""
+    max_body_bytes: int = 64 * 1024
+    web_session_secs: int = 8 * 3600
+    # ---- 可在线调的项（v8 第 6、7、8 节）----
+    pool_switch_at: float = 9500.0      # 已用到这条线，续租时返回「请换号」
+    pool_stop_at: float = 10000.0       # 到这条线停借
+    pool_max_users: int = 3             # 一个号同时在用设备数上限（所有区域合计）
+    lease_ttl_secs: int = 7200          # 租约 2 小时
+    grace_secs: int = 1800              # 到期后宽限 30 分钟才放名额
+    alert_pool_low_threshold: int = 3   # 可借号少于这个数告警（alerts.py 读）
+    alert_recon_ratio: float = 0.3      # 近 7 天对账差额占已用增量超过这个比例告警
+    alert_offline_secs: int = 7200      # 持有租约的设备这么久没续租告警
+    idle_review_days: int = 30          # 多少天没人借进复核名单
+    revoked_device_keep_days: int = 90  # 设备吊销满这么多天，每天一次的清理任务自动删记录（软删除，用量保留）
+    quota_read_secs: int = 3600         # 号池自己读每个号额度的间隔（jobs_quota 读，启动时读一次）
+    # ---- 外部服务（T04 T05 T10 T11 读；密钥类放环境变量）----
+    public_url: str = ""
+    feishu_app_id: str = ""
+    feishu_app_secret: str = field(default="", repr=False)
+    feishu_admin_group: str = ""
+    feishu_viewer_group: str = ""
+    alert_webhook: str = field(default="", repr=False)
+    # 配置文件里不认识的键放这里，不报错
+    extra: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        if not self.db_path:
+            self.db_path = os.path.join(self.data_dir, "pool.db")
+        if not self.key_path:
+            self.key_path = os.path.join(self.data_dir, "pool.key")
+
+    def validate(self) -> None:
+        if not (0 < self.pool_switch_at < self.pool_stop_at):
+            raise ValueError("pool_switch_at 必须大于 0 且小于 pool_stop_at")
+        if self.pool_max_users < 1:
+            raise ValueError("pool_max_users 至少为 1")
+        if self.lease_ttl_secs <= 0 or self.grace_secs < 0:
+            raise ValueError("lease_ttl_secs 要大于 0，grace_secs 不能为负")
+        if self.quota_read_secs < 60:
+            raise ValueError("quota_read_secs 至少 60")
+        if not (0 <= self.port <= 65535):
+            raise ValueError("port 超出范围")
+
+
+TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "lease_ttl_secs", "grace_secs",
+           "alert_pool_low_threshold", "alert_recon_ratio", "alert_offline_secs",
+           "idle_review_days", "revoked_device_keep_days")
+
+_FIELDS = {f.name: f for f in dataclasses.fields(Config) if f.name != "extra"}
+_DEFAULTS = Config()
+
+
+def _coerce(name: str, raw):
+    kind = type(getattr(_DEFAULTS, name))
+    if kind is bool:
+        return raw if isinstance(raw, bool) else str(raw).lower() in ("1", "true", "yes", "on")
+    if kind is int:
+        return int(float(raw))
+    if kind is float:
+        return float(raw)
+    return str(raw)
+
+
+def load(config_file: str | None = None, env=None, overrides: dict | None = None) -> Config:
+    """默认值 -> JSON 文件 -> 环境变量 -> overrides（测试用）。"""
+    env = os.environ if env is None else env
+    data: dict = {}
+    if config_file:
+        with open(config_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("配置文件必须是 JSON 对象")
+    known = {k: _coerce(k, v) for k, v in data.items() if k in _FIELDS}
+    extra = {k: v for k, v in data.items() if k not in _FIELDS}
+    for name in _FIELDS:
+        v = env.get("POOL_" + name.upper())
+        if v not in (None, ""):
+            known[name] = _coerce(name, v)
+    for k, v in (overrides or {}).items():
+        known[k] = _coerce(k, v)
+    cfg = Config(extra=extra, **known)
+    cfg.validate()
+    return cfg
+
+
+def get(conn, cfg: Config, name: str):
+    """读一个配置项：可调项先看 config 表，没有就用启动配置。"""
+    if name in TUNABLE:
+        row = conn.execute("SELECT value FROM config WHERE key=?", (name,)).fetchone()
+        if row is not None:
+            return _coerce(name, json.loads(row[0]))
+    return getattr(cfg, name)
+
+
+def set_value(conn, name: str, value) -> None:
+    """写一个可调项到 config 表（不校验大小关系，校验是 T12 的事）。"""
+    if name not in TUNABLE:
+        raise KeyError(name)
+    conn.execute("INSERT INTO config(key, value) VALUES(?,?) "
+                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (name, json.dumps(_coerce(name, value))))
+
+
+def snapshot(conn, cfg: Config) -> dict:
+    return {n: get(conn, cfg, n) for n in TUNABLE}
