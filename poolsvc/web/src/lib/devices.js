@@ -74,11 +74,18 @@ export const probeText = (d, lang) => {
   if (!p.v3_dir && !p.v2_db) return { text: zh ? `没找到 ${dir}` : `Not found: ${dir}`, level: 'warn' };
   if (!p.sessions && !p.v2_turns) return { text: zh ? `${dir} 里没有会话` : `No sessions in ${dir}`, level: 'warn' };
   if (!turns) return { text: zh ? `读到 ${p.sessions} 个会话，但没有用量记录` : `Read ${p.sessions} session(s), but no usage records`, level: 'warn' };
+  // 归不到号的轮次全在第一次借号之前（或从没借过号）：是借号前的老对话，不算。服务端没带 first_lease_at（老服务端）就保留原提示。
+  if (p.dropped >= turns && 'first_lease_at' in d && (!d.first_lease_at || (p.last_turn_at && p.last_turn_at < d.first_lease_at))) {
+    return { text: zh ? `${p.dropped} 轮都是借号前的对话，不算` : `All ${p.dropped} turns are from before borrowing; not counted`, level: 'ok' };
+  }
   if (p.dropped >= turns) return { text: zh ? `读到会话但都归不到号（${p.dropped} 轮）` : `Read sessions but none belong to an account (${p.dropped} turns)`, level: 'warn' };
   const at = joinedText(p.last_turn_at).slice(-5);
   const lost = p.dropped > 0 ? (zh ? `，${p.dropped} 轮归不到号` : `, ${p.dropped} turn(s) not matched`) : '';
   return { text: (zh ? `读到 ${p.sessions} 个会话，最近一轮 ${at}` : `Read ${p.sessions} session(s), last turn ${at}`) + lost, level: 'ok' };
 };
+
+// 「本月用量」：这台设备自己上报的合计；没有上报写 --（不是 0）
+export const monthCreditText = (d) => (typeof d.month_credit === 'number' ? (Math.round(d.month_credit * 100) / 100).toLocaleString('en-US') : '--');
 
 // 同一个人、同名设备重新接入：旧设备的吊销时间放在悬停提示里
 export const replacedTip = (d, lang) => {

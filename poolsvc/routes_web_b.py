@@ -44,6 +44,14 @@ def _month_bounds(year: int, month: int) -> tuple[float, float]:
 
 # ---------- 人员和设备 ----------
 
+def _device_month(conn, device_id, start, end):
+    """(这台设备本月上报的用量合计，没有上报为 None; 这台设备最早一条租约的时间，从没借过为 None)。"""
+    credit, n = conn.execute("SELECT SUM(credit), COUNT(*) FROM usage WHERE device_id=? AND period_end >= ? AND period_end < ?",
+                             (device_id, start, end)).fetchone()
+    first = conn.execute("SELECT MIN(created_at) FROM leases WHERE device_id=?", (device_id,)).fetchone()[0]
+    return (round(credit, 6) if n else None), _ts(first)
+
+
 def people(req):
     conn, now = req.conn, req.now
     limit = _paging(req)
@@ -77,6 +85,8 @@ def people(req):
                        "AND o.name=d.name AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at), "
                        "d.last_renew_at, d.client_build "
                        "FROM devices d WHERE d.person_id=? AND d.deleted_at IS NULL ORDER BY d.id", (pid,))]
+        for dv in devices:      # 本月用量按这台设备自己的上报算；没有上报是 None（页面写 --），不是 0
+            dv["month_credit"], dv["first_lease_at"] = _device_month(conn, dv["device_id"], start, end)
         month_usage = [{"account_id": aid, "alias": alias or aid, "credit": round(credit, 6)}
                        for aid, alias, credit in conn.execute(
                            "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u "

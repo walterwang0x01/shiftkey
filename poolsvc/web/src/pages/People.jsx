@@ -6,9 +6,9 @@ import { useLoad } from '../useLoad.js';
 import { Page, Pending, SHOW_PENDING } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
-import { fmt, regionName, ago } from '../lib/format.js';
+import { regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
-import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, personLabel } from '../lib/devices.js';
+import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, monthCreditText, personLabel } from '../lib/devices.js';
 import { setFocus } from '../lib/focus.js';
 
 export default function People() {
@@ -28,7 +28,7 @@ export default function People() {
   const [typed, setTyped] = useState('');
 
   // 一行一台设备；没有设备的人单独列在下面
-  const all = useMemo(() => people.flatMap((p) => p.devices.map((d) => ({ ...d, person: p, usage: p.month_usage.reduce((s, u) => s + u.credit, 0) }))), [people]);
+  const all = useMemo(() => people.flatMap((p) => p.devices.map((d) => ({ ...d, person: p }))), [people]);
   const rows = useMemo(() => filterDevices(all, view, q), [all, q, view]);
   const noDevice = people.filter((p) => p.person_id !== 'server-pool' && p.devices.length === 0);
 
@@ -70,7 +70,7 @@ export default function People() {
       if (!x.text) return null;
       return <Typography.Text type={x.level === 'ok' ? 'secondary' : 'warning'} style={{ fontSize: 12 }} data-testid={'people-probe-' + d.device_id}>{x.text}</Typography.Text>; } },
     { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} accounts={accounts} />) },
-    { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => a.usage - b.usage, render: (_, d) => fmt(Math.round(d.usage * 100) / 100) },
+    { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => (a.month_credit ?? -1) - (b.month_credit ?? -1), render: (_, d) => monthCreditText(d) },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, render: (_, d) => (!d.revoked ? (
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
