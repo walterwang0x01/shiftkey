@@ -68,6 +68,8 @@ class ColorAndButtonTest(CardCase):
         day = time_day(self.clock.now())
         self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES (?,?,?,?,?)",
                           (day, "ok0", 100, 40, 60))
+        self.conn.execute("INSERT INTO usage(report_id, period_start, period_end, person_id, device_id, account_id, credit) "
+                          "VALUES ('u1', ?, ?, 'pa', 'd1', 'ok1', 5)", (self.clock.now() - 100, self.clock.now() - 50))
         self.run_alerts()
         self.check("orange", "reports", "对账差额", "去报告页")
 

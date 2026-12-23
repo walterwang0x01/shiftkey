@@ -33,9 +33,11 @@ class RemovedAccountTest(A.AlertCase):
     def test_deleted_account_alerts_close_without_recovery_card_across_days(self):
         self.stop_account("s1", "alpha-one")
         self.stop_account("s2", "beta-two")
-        for _ in range(3):                      # 停借告警按天各记一行
-            self.run_alerts()
-            self.clock.advance(DAY)
+        self.run_alerts()
+        for aid in ("s1", "s2"):                # 老的每天一行的重复行
+            for d in (1, 2):
+                self.conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)",
+                                  (alerts.ACCOUNT_STOP, aid + "|us-east-1", self.clock.now() - d * DAY))
         self.assertEqual(len(self.rows(alerts.ACCOUNT_STOP)), 6)
         self.sent.clear()
         self.drop_accounts("s1", "s2")          # 直接删掉号，告警行还留着
@@ -46,8 +48,8 @@ class RemovedAccountTest(A.AlertCase):
     def test_close_account_alerts_writes_one_audit_row(self):
         self.stop_account("s1", "alpha-one")
         self.run_alerts()
-        self.clock.advance(DAY)
-        self.run_alerts()
+        self.conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)",
+                          (alerts.ACCOUNT_STOP, "s1|us-east-1", self.clock.now() - DAY))      # 老的重复行
         n = alerts.close_account_alerts(self.conn, "s1", self.clock.now(), "pa")
         self.assertEqual(n, 2)
         rows = self.conn.execute("SELECT actor, action, target FROM audit WHERE action='alerts_close'").fetchall()
@@ -113,12 +115,12 @@ class StopRegionTest(A.AlertCase):
 
 
 class CollapseScopeTest(A.AlertCase):
-    def test_collapse_only_covers_open_once_types_so_daily_stop_rows_stay_separate(self):
+    def test_collapse_only_covers_open_once_types_so_daily_token_rows_stay_separate(self):
         for d in range(3):
             self.conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)",
-                              (alerts.ACCOUNT_STOP, "s1", 1000 + d * DAY))
+                              (alerts.TOKEN_INVALID, "s1", 1000 + d * DAY))
         self.assertEqual(alerts.collapse_open_duplicates(self.conn), 0)
-        self.assertEqual(len(self.rows(alerts.ACCOUNT_STOP)), 3)
+        self.assertEqual(len(self.rows(alerts.TOKEN_INVALID)), 3)
 
 
 class RemoveRouteTest(A.AlertCase):

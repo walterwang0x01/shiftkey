@@ -323,7 +323,10 @@ class Stage6(E2ECase):
         day = datetime.datetime.fromtimestamp(self.clock.now(), datetime.timezone.utc).strftime("%Y-%m-%d")
         conn = self.server.conn()
         try:
-            recon.reconcile_day(conn, day, {a.id: 100.0})     # 号涨了 100，设备一点没报：差额 100%
+            now = self.clock.now()                            # 池里别的号有上报（全池没上报时不发差额告警）
+            conn.execute("INSERT INTO usage(report_id, period_start, period_end, person_id, device_id, account_id, credit) "
+                         "VALUES ('x1', ?, ?, 'p', 'd', 'other', 5)", (now - 100, now - 50))
+            recon.reconcile_day(conn, day, {a.id: 100.0})     # 号涨了 100，这个号设备一点没报：差额 100%
         finally:
             conn.close()
         self.server.runner.run_now("alerts")

@@ -154,6 +154,8 @@ class FiveAlertsTest(AlertCase):
         self.run_alerts()
         self.assertEqual(self.rows(), [])
         self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES ('2023-11-14','ok0',1000,0,1000)")   # 1500/3000 = 50%
+        self.conn.execute("INSERT INTO usage(report_id, period_start, period_end, person_id, device_id, account_id, credit) "
+                          "VALUES ('u1', ?, ?, 'pa', 'd1', 'ok1', 5)", (self.clock.now() - 100, self.clock.now() - 50))   # 池里有上报才算差额
         self.run_alerts()
         self.assertEqual(self.rows(), [(alerts.RECON_DIFF, "ok0", 1, 0)])
         self.assertEqual(len(self.sent), 1)
@@ -226,12 +228,12 @@ class DedupAndRecoverTest(AlertCase):
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(len(self.rows(alerts.ACCOUNT_STOP)), 1)
 
-    def test_next_day_sends_again_while_unresolved(self):
+    def test_next_day_does_not_send_again_while_unresolved(self):
         self.stop_account(10000)
         self.run_alerts()
         self.clock.advance(DAY)
         self.run_alerts()
-        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(len(self.sent), 1)
 
     def test_recovered_when_condition_clears(self):
         self.stop_account(10000)
@@ -333,12 +335,11 @@ class OpenOnceTest(AlertCase):
         self.assertEqual(self.rows(alerts.POOL_LOW), [(alerts.POOL_LOW, "pool", 1, 0)])
 
     def test_other_types_still_once_per_day(self):
-        db.update_account_usage(self.conn, "ok0", used=10000, quota_limit=10000, overage=0,
-                                reset_day=None, read_at=self.clock.now())
+        db.set_account_status(self.conn, "ok1", "relogin", now=self.clock.now())
         self.run_alerts()
         self.clock.advance(DAY)
         self.run_alerts()
-        self.assertEqual(len(self.rows(alerts.ACCOUNT_STOP)), 2)
+        self.assertEqual(len(self.rows(alerts.TOKEN_INVALID)), 2)
 
 
 class CollapseDuplicatesTest(AlertCase):
@@ -358,8 +359,8 @@ class CollapseDuplicatesTest(AlertCase):
         self.assertEqual(len(ids), 6)                        # 不删行
 
     def test_nothing_to_collapse_and_other_types_untouched(self):
-        self.add(alerts.ACCOUNT_STOP, "ok0")
-        self.add(alerts.ACCOUNT_STOP, "ok0")
+        self.add(alerts.TOKEN_INVALID, "ok0")
+        self.add(alerts.TOKEN_INVALID, "ok0")
         self.add(alerts.DEVICE_OFFLINE, "dev1", handled=1)
         self.add(alerts.DEVICE_OFFLINE, "dev1", handled=1)
         self.assertEqual(alerts.collapse_open_duplicates(self.conn), 0)

@@ -43,7 +43,7 @@ CARD_META = {
     QUOTA_FORECAST: ("月底前额度会用完", notify.ORANGE, "到报告页看每日用量和预测，必要时到账号页加入新号", "reports"),
     ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "sensitive"),
 }
-OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED)   # 这几类：同一对象只要还有一条未处理就不再新记、不再重发
+OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED, ACCOUNT_STOP, RECON_DIFF)   # 这几类：同一对象只要还有一条未处理就不再新记、不再重发
 BEIJING = timezone(timedelta(hours=8))
 
 
@@ -241,10 +241,13 @@ def _conditions(conn, cfg, now: float) -> dict:
         out[(typ, target)] = EXTERNAL_TEXT[typ]
     ratio = config.get(conn, cfg, "alert_recon_ratio")
     since = (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=RECON_WINDOW_DAYS)).strftime("%Y-%m-%d")
+    reported = conn.execute("SELECT COALESCE(SUM(credit), 0) FROM usage WHERE period_end >= ?",
+                            (now - RECON_WINDOW_DAYS * 86400,)).fetchone()[0]
     for aid, alias, delta, diff in conn.execute(
             "SELECT r.account_id, COALESCE(a.alias, r.account_id), SUM(r.account_delta), SUM(r.diff) "
             "FROM recon r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.day >= ? "
-            "GROUP BY r.account_id", (since,)):
+            "AND NOT COALESCE(" + db.REMOVED_SQL + ", 0) "
+            "GROUP BY r.account_id", (since,)) if reported > 0 else ():
         if delta > 0 and abs(diff) / delta > ratio:
             out[(RECON_DIFF, aid)] = _c("号 %s 近 %d 天对账差额 %g，占已用增量 %d%%（阈值 %d%%）" % (
                 alias, RECON_WINDOW_DAYS, diff, round(abs(diff) / delta * 100), round(ratio * 100)),
@@ -401,7 +404,7 @@ def _headlines(items: list) -> list:
 def _alert_card(app, color: str, items: list, now: float) -> dict:
     """告警卡：标题说事，每条一行，怎么处理放底部一次（相同的办法合并），灰色备注发出时间，按钮直达页面。"""
     heads = _headlines(items)
-    title = heads[0] if len(heads) == 1 else ("号池 %d 项要处理" % len(heads), "%d items need attention in the pool" % len(heads))
+    title = heads[0] if len(heads) == 1 else ("号池 %d 项要处理" % len(items), "%d items need attention in the pool" % len(items))
     body = [e for typ, text in items for e in _alert_row(typ, text)]
     fixes = []
     for typ, _ in items:
