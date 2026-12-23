@@ -8,7 +8,7 @@ import { useApp } from '../ctx.jsx';
 import { fmt, ago } from '../lib/format.js';
 import { deviceLabel } from '../lib/devices.js';
 import { usageCaption } from '../lib/overview.js';
-import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote, startNote } from '../lib/trend.js';
+import { compareText, compareRange, forecastVerdict, dailyAxes, sourceNote, startNote, compareSince, reconZeroNote, todayMark, forecastNote } from '../lib/trend.js';
 
 // 图表库只在这一页用到，进这一页才下载
 const Chart = React.lazy(() => import('../Chart.jsx'));
@@ -32,9 +32,11 @@ export default function Reports() {
   const line = useMemo(() => {
     if (!tr) return null;
     const ax = dailyAxes(tr.daily);
+    const mark = todayMark(tr.daily, tr.today, tr.as_of, lang);
+    const markPoint = mark ? { symbol: 'circle', symbolSize: 9, itemStyle: { color: '#fa8c16' }, label: { show: true, position: 'top', color: dark ? '#ccc' : '#555', formatter: mark.text }, data: [{ coord: [mark.idx, mark.value] }] } : undefined;
     return { grid: { left: 50, right: 24, top: 16, bottom: 28 }, tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: ax.days, boundaryGap: false }, yAxis: { type: 'value', splitLine: { lineStyle: { color: grid } } },
-      series: [{ type: 'line', data: ax.values, smooth: false, symbol: 'circle', symbolSize: 5, itemStyle: { color: '#1668dc' }, areaStyle: { opacity: 0.08 } }] };
-  }, [tr, grid]);
+      series: [{ type: 'line', data: ax.values, smooth: false, symbol: 'circle', symbolSize: 5, itemStyle: { color: '#1668dc' }, areaStyle: { opacity: 0.08 }, markPoint }] };
+  }, [tr, grid, lang, dark]);
   const none = d && d.per_person.length === 0 && d.per_account.length === 0 && d.recon.length === 0;
 
   return (
@@ -75,6 +77,7 @@ export default function Reports() {
                 <Tag color={!tr.compare.prev_has_data ? 'default' : tr.compare.pct > 0 ? 'warning' : 'success'} data-testid="reports-compare-pct">{compareText(tr.compare, lang)}</Tag>
               </Space>
               <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{compareRange(tr.compare, lang)}</Typography.Text></div>
+              {compareSince(tr.first_snapshot_day, lang) && <div><Typography.Text type="secondary" style={{ fontSize: 12 }} data-testid="reports-compare-since">{compareSince(tr.first_snapshot_day, lang)}</Typography.Text></div>}
             </Card></Col>
             <Col xs={24} xl={12}><Card title={t('月底预测', 'Month-end forecast')} data-testid="reports-forecast">
               {tr.forecast ? (<>
@@ -82,9 +85,10 @@ export default function Reports() {
                   <Typography.Text>{t('日均', 'Daily avg')} <b>{fmt(Math.round(tr.forecast.daily_avg))}</b></Typography.Text>
                   <Typography.Text>{t('预计月底共用', 'Month-end total')} <b data-testid="reports-forecast-total">{fmt(Math.round(tr.forecast.predicted_month_total))}</b></Typography.Text>
                   <Typography.Text>{t('号池总额度', 'Pool quota')} <b>{fmt(tr.forecast.quota_total)}</b></Typography.Text>
+                  <Typography.Text>{t('还能借', 'Can still lend')} <b data-testid="reports-forecast-remaining">{fmt(Math.round(tr.forecast.remaining_quota))}</b></Typography.Text>
                 </Space>
                 <div style={{ marginTop: 8 }}><Tag color={verdict.tone === 'warn' ? 'warning' : verdict.tone === 'ok' ? 'success' : 'default'} data-testid="reports-forecast-verdict">{verdict.text}</Tag></div>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('按本月到现在的日均速度直线估，不算周末和节假日；额度每月 1 号重置', 'A straight-line estimate from the average so far this month; ignores weekends and holidays. Quota resets on the 1st')}</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>{forecastNote(t)}</Typography.Text>
               </>) : <Typography.Text type="secondary">{t('只预测当前这个月', 'Only the current month is forecast')}</Typography.Text>}
             </Card></Col>
           </Row>)}
@@ -109,7 +113,8 @@ export default function Reports() {
               { title: t('人员', 'Person'), dataIndex: 'person_name' },
               { title: t('用量', 'Usage'), dataIndex: 'credit', sorter: (a, b) => a.credit - b.credit, defaultSortOrder: 'descend', width: 100, render: fmt }]} />
         </Card>
-        <Card title={t('每号差额', 'Reconciliation gap')} extra={<Typography.Text type="secondary">{t('号上涨的点数减去设备上报之和，不摊给个人', 'Account increase minus device reports; not charged to people')}</Typography.Text>} style={{ marginTop: 16 }} data-testid="reports-recon">
+        <Card title={t('每号差额', 'Reconciliation gap') + '（' + (m === dayjs().format('YYYY-MM') ? t('本月', 'this month') : m) + '）'} extra={<Typography.Text type="secondary">{t('号上涨的点数减去设备上报之和，不摊给个人；不含已移出的号', 'Account increase minus device reports; not charged to people; removed accounts excluded')}</Typography.Text>} style={{ marginTop: 16 }} data-testid="reports-recon">
+          {reconZeroNote(d.pool_usage_reported, lang) && <Typography.Text type="warning" style={{ display: 'block', marginBottom: 8 }} data-testid="reports-recon-zero">{reconZeroNote(d.pool_usage_reported, lang)}</Typography.Text>}
           <Table size="middle" rowKey="account_id" dataSource={d.recon} pagination={false} scroll={{ x: 520 }} columns={[
             { title: t('账号', 'Account'), dataIndex: 'alias' },
             { title: t('号上涨', 'Account delta'), dataIndex: 'used_delta', render: fmt },

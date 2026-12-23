@@ -74,10 +74,11 @@ class MonthlyReportTest(ReportCase):
         self.assertAlmostEqual(rec[0]["diff_ratio"], 0.25)
 
     def test_stop_count(self):
-        for ts, typ in ((T0, alerts.ACCOUNT_STOP), (T0 + DAY, alerts.ACCOUNT_STOP),
-                        (T0 + 2 * DAY, alerts.TOKEN_INVALID), (T0 + 30 * DAY, alerts.ACCOUNT_STOP)):
-            self.conn.execute("INSERT INTO alerts(type,target,created_at) VALUES (?,?,?)", (typ, "acc1", ts))
-        self.assertEqual(self.report()["stop_count"], 2)
+        for ts, typ, target in ((T0, alerts.ACCOUNT_STOP, "acc1|us-east-1"), (T0 + DAY, alerts.ACCOUNT_STOP, "acc1|us-east-1"),
+                                (T0 + DAY, alerts.ACCOUNT_STOP, "acc1|eu-central-1"),
+                                (T0 + 2 * DAY, alerts.TOKEN_INVALID, "acc1"), (T0 + 30 * DAY, alerts.ACCOUNT_STOP, "acc2|us-east-1")):
+            self.conn.execute("INSERT INTO alerts(type,target,created_at) VALUES (?,?,?)", (typ, target, ts))
+        self.assertEqual(self.report()["stop_count"], 2)         # 同号同区每天重记不重复数；别的类型和别的月不算
 
     def test_monthly_job_reports_previous_month_and_pushes(self):
         self.usage("pa", "acc1", 70, T0)

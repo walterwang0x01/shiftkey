@@ -7,7 +7,7 @@ import { Page, Stat, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { fmt, regionName, ago, alertMeta } from '../lib/format.js';
 import { beijingToday, dailyUpToToday, hasUsage, alertTargetText, usageCaption, overageText, tourLinkText, dailyEmptyText } from '../lib/overview.js';
-import { dailyAxes } from '../lib/trend.js';
+import { dailyAxes, todayMark } from '../lib/trend.js';
 
 // 图表库按需下载，和报告页是同一份
 const Chart = React.lazy(() => import('../Chart.jsx'));
@@ -64,10 +64,12 @@ export default function Overview() {
   const line = useMemo(() => {
     if (!pts.length) return null;
     const ax = dailyAxes(pts);
+    const mark = trend.data ? todayMark(pts, trend.data.today, trend.data.as_of, lang) : null;
+    const markPoint = mark ? { symbol: 'circle', symbolSize: 8, itemStyle: { color: '#fa8c16' }, label: { show: true, position: 'top', color: dark ? '#ccc' : '#555', formatter: mark.text }, data: [{ coord: [mark.idx, mark.value] }] } : undefined;
     const grid = dark ? '#303030' : '#f0f0f0';
     return { grid: { left: 50, right: 24, top: 12, bottom: 24 }, tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: ax.days, boundaryGap: false }, yAxis: { type: 'value', splitLine: { lineStyle: { color: grid } } },
-      series: [{ type: 'line', data: ax.values, symbol: 'circle', symbolSize: 4, itemStyle: { color: '#1668dc' }, areaStyle: { opacity: 0.08 } }] };
-  }, [pts, dark]);
+      series: [{ type: 'line', data: ax.values, symbol: 'circle', symbolSize: 4, itemStyle: { color: '#1668dc' }, areaStyle: { opacity: 0.08 }, markPoint }] };
+  }, [pts, dark, lang, trend.data]);
 
   const cols = [
     { title: t('类型', 'Type'), dataIndex: 'type', render: (v) => { const a = alertMeta(v); return <Tag color={a[2]} bordered={false}>{lang === 'zh' ? a[0] : a[1]}</Tag>; } },

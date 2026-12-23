@@ -2,7 +2,8 @@
 
 build_report 的返回值字段见 api-contract 8.6（T14 的报告页直接调用）。
 月按 UTC 切；用量按上报包 period_end 落在哪个月算。
-shortcut: 停借次数按本月 account_stopped 告警记录数算（同号同天一条），没有单独的停借事件表；要精确再加表。
+停借次数 = 本月 alerts 表里 account_stopped 的「号|区」去重个数（设备上报越线和服务器自己读额度越线都会记告警）。
+shortcut: 同一个号区一个月内停借、恢复、再停借只算 1 次；要数每一次得有单独的停借事件表。
 """
 from __future__ import annotations
 
@@ -22,6 +23,12 @@ def month_bounds(month: str) -> tuple[float, float]:
 def prev_month(now: float) -> str:
     cur = datetime.fromtimestamp(now, timezone.utc)
     return "%04d-12" % (cur.year - 1) if cur.month == 1 else "%04d-%02d" % (cur.year, cur.month - 1)
+
+
+def stop_count(conn, lo: float, hi: float) -> int:
+    """[lo, hi) 内停借过的「号|区」个数（去重）。告警每天会重记一条，不能按行数数。"""
+    return conn.execute("SELECT COUNT(DISTINCT target) FROM alerts WHERE type=? AND created_at >= ? AND created_at < ?",
+                        (alerts.ACCOUNT_STOP, lo, hi)).fetchone()[0]
 
 
 def review_list(conn, cfg, now: float) -> list[dict]:
@@ -65,8 +72,7 @@ def build_report(conn, cfg, month: str, now: float) -> dict:
             "WHERE r.day >= ? AND r.day < ? GROUP BY r.account_id ORDER BY r.account_id", (d0, d1)):
         recon.append({"account_id": aid, "alias": alias, "used_delta": delta, "reported_sum": rsum,
                       "diff": diff, "diff_ratio": (diff / delta) if delta else 0.0})
-    stops = conn.execute("SELECT COUNT(*) FROM alerts WHERE type=? AND created_at >= ? AND created_at < ?",
-                         (alerts.ACCOUNT_STOP, lo, hi)).fetchone()[0]
+    stops = stop_count(conn, lo, hi)
     return {"month": month, "pool_usage_total": total, "per_person": per_person, "per_account": per_account,
             "recon": recon, "stop_count": stops, "review_list": review_list(conn, cfg, now)}
 

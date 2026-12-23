@@ -133,33 +133,36 @@ class CompareTest(TrendCase):
 
 
 class ForecastTest(TrendCase):
+    """设备上报来源（库里没有槽快照）：近 7 天日均 x 到月底剩余天数，对比没停借的槽还能借的额度。"""
+
     def setUp(self):
         super().setUp()
-        self.use("u1", "pu", "acc1", 10, epoch(2026, 12, 1, 16, 30))
-        self.use("u2", "pa", "acc2", 12, epoch(2026, 12, 2, 3))
+        self.use("u1", "pu", "acc1", 10, epoch(2026, 12, 12, 4))     # 北京 12-12 12:00，这是有记录的第一天
+        self.use("u2", "pa", "acc2", 12, epoch(2026, 12, 14, 4))
 
     def test_enough_quota(self):
         self.limit("acc1", 100)
         f = self.trend()["forecast"]
-        self.assertEqual(f["method"], "linear_daily_average")
+        self.assertEqual(f["method"], "recent_avg_vs_remaining_quota")
         self.assertEqual(f["used_so_far"], 22)
-        self.assertAlmostEqual(f["daily_avg"], 22 / (15 + 20 / 24), places=4)     # 12-01 北京 0 点到 12-16 北京 20 点
-        self.assertAlmostEqual(f["predicted_month_total"], f["daily_avg"] * 31, places=3)
-        self.assertEqual(f["quota_total"], 100)
+        self.assertAlmostEqual(f["recorded_days"], 4 + 20 / 24, places=3)         # 12-12 0 点到 12-16 20 点，不是从 1 号算
+        self.assertAlmostEqual(f["daily_avg"], 22 / (4 + 20 / 24), places=4)
+        self.assertAlmostEqual(f["predicted_month_total"], 22 + f["daily_avg"] * (15 + 4 / 24), places=2)
+        self.assertEqual((f["quota_total"], f["remaining_quota"]), (100, 100))
         self.assertFalse(f["will_run_out"])
         self.assertEqual(f["resets_on"], "2027-01-01")
 
     def test_runs_out_before_month_end(self):
-        self.limit("acc1", 30)
+        self.limit("acc1", 30, used=22)
         f = self.trend()["forecast"]
         self.assertTrue(f["will_run_out"])
-        self.assertEqual(f["exhaust_date"], "2026-12-22")             # 还剩 8，日均约 1.39，约 5.8 天后
+        self.assertEqual(f["exhaust_date"], "2026-12-18")             # 还能借 8，日均约 4.55，约 1.8 天后
         self.assertTrue(f["enough_data"])
 
     def test_already_over_quota_exhausts_today(self):
-        self.limit("acc1", 20)
+        self.limit("acc1", 20, used=22)                                # 到停借线：还能借 0
         f = self.trend()["forecast"]
-        self.assertEqual((f["will_run_out"], f["exhaust_date"]), (True, "2026-12-16"))
+        self.assertEqual((f["will_run_out"], f["exhaust_date"], f["remaining_quota"]), (True, "2026-12-16", 0))
 
     def test_unknown_or_disabled_accounts_do_not_count(self):
         self.limit("acc1", 0)                                        # 上限未知
@@ -182,13 +185,13 @@ class ForecastAlertTest(A.AlertCase):
 
     def test_orange_alert_once_per_day_then_again_next_day(self):
         self.clock.set(NOW)
-        self.use("u1", 30000, epoch(2026, 12, 10))                    # 总额度 4 x 10000，日均约 1895，约 12-22 用完
+        self.use("u1", 30000, epoch(2026, 12, 12))                    # 还能借 4 x 10000，近 7 天日均约 6200，约 12-23 用完
         self.run_alerts()
         self.run_alerts()
         self.assertEqual([r[:2] for r in self.rows(alerts.QUOTA_FORECAST)], [("quota_forecast", "pool")])
         self.assertEqual(alerts.CARD_META[alerts.QUOTA_FORECAST][1], alerts.notify.ORANGE)
         self.assertIn("月底前额度会用完", str(self.sent))
-        self.assertIn("2026-12-22", str(self.sent))
+        self.assertIn("2026-12-23", str(self.sent))
         self.clock.set(NOW + A.DAY)
         self.run_alerts()
         self.assertEqual(len(self.rows(alerts.QUOTA_FORECAST)), 2)

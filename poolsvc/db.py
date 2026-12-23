@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS slot_daily (     -- 号池定时读额度时每天记
   region TEXT NOT NULL,
   used REAL NOT NULL,
   read_at REAL NOT NULL,
+  first_used REAL,                          -- 当天第一次读数；老行为空（槽第一天的用量 = used - first_used，为空就当只有基线）
   PRIMARY KEY (day, account_id, region)
 );
 CREATE TABLE IF NOT EXISTS handoffs (       -- 一起换号：同一个号上的设备换号时先试这个目标号（只是偏好，不占位）
@@ -256,6 +257,7 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
     _add_col(conn, "accounts", "overage_set_at", "REAL")
     _add_col(conn, "account_slots", "read_source", "TEXT")
+    _add_col(conn, "slot_daily", "first_used", "REAL")
     _add_col(conn, "accounts", "token_expires_at", "REAL")      # 访问令牌过期时刻（短期令牌，挑号时用）；未知为空
     _add_col(conn, "devices", "install_fail_count", "INTEGER NOT NULL DEFAULT 0")   # 连续装号失败次数（relogin_guard）
     _add_col(conn, "devices", "install_fail_at", "REAL")                              # 最近一次装号失败的时刻
@@ -472,11 +474,14 @@ def update_account_usage(conn, account_id: str, *, used: float, quota_limit: flo
 
 
 def record_slot_daily(conn, account_id: str, region: str, used: float, now: float) -> None:
-    """记一个槽当天（北京时间）的已用快照；同一天再读就覆盖，留当天最后一次读数。只给号池定时读额度调用。"""
+    """记一个槽当天（北京时间）的已用快照；同一天再读就覆盖，留当天最后一次读数，同时记下当天第一次读数（first_used）。
+    老行没有 first_used：第二次读时拿它原来的读数补上（比真正的第一次读数晚，用量会少算一点；老行只在升级当天有）。
+    只给号池定时读额度调用。"""
     day = time.strftime("%Y-%m-%d", time.gmtime(now + 8 * 3600))
-    conn.execute("INSERT INTO slot_daily(day, account_id, region, used, read_at) VALUES (?,?,?,?,?) "
-                 "ON CONFLICT(day, account_id, region) DO UPDATE SET used=excluded.used, read_at=excluded.read_at",
-                 (day, account_id, region or NO_REGION, used, now))
+    conn.execute("INSERT INTO slot_daily(day, account_id, region, used, read_at, first_used) VALUES (?,?,?,?,?,?) "
+                 "ON CONFLICT(day, account_id, region) DO UPDATE SET used=excluded.used, read_at=excluded.read_at, "
+                 "first_used=COALESCE(slot_daily.first_used, slot_daily.used)",
+                 (day, account_id, region or NO_REGION, used, now, used))
 
 
 def add_used_delta(conn, account_id: str, prev_used: float, used: float, now: float, region: str = "") -> None:

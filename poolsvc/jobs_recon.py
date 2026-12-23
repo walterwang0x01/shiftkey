@@ -33,12 +33,40 @@ def expire_overage(ctx) -> int:
     return n
 
 
+def _first_snapshots(conn) -> dict:
+    """每个槽第一份快照那天的 (日, 当天第一次读数, 当天最后读数)：{(账号, 区域): (...)}。"""
+    return {(aid, region): (day, first_used, used) for aid, region, day, first_used, used in conn.execute(
+        "SELECT s.account_id, s.region, s.day, s.first_used, s.used FROM slot_daily s WHERE s.day = "
+        "(SELECT MIN(day) FROM slot_daily WHERE account_id = s.account_id AND region = s.region)")}
+
+
+def _slot_delta(firsts: dict, day: str, aid: str, region: str, delta: float) -> float:
+    """一个槽一天的增量，和报告页每日曲线同一口径：第一份快照那天之前的不算，那天只算当天最后读数减第一次读数。
+    第一次读数的跳变（接入或第一次读到时已经累计的量）因此不进差额。
+    shortcut: used_delta 按 UTC 日、快照按北京日，两边在 8 小时内会差一点；要精确得 used_delta 也按北京日记。"""
+    first = firsts.get((aid, region))
+    if first is None or day > first[0]:
+        return delta
+    if day < first[0]:
+        return 0.0
+    return max(first[2] - first[1], 0.0) if first[1] is not None else 0.0
+
+
 def reconcile_pending(ctx) -> int:
+    """对账所有已过去的日子里还没对过的，以及已对过但含「第一次读数跳变」的（口径改正后重算一次）。返回写了几行。"""
     today = time.strftime("%Y-%m-%d", time.gmtime(ctx.now))
-    rows = ctx.conn.execute(      # 各区域的槽增量合成账号的增量（上报不带区域）
-        "SELECT d.day, d.account_id, SUM(d.delta) FROM used_delta d WHERE d.day < ? AND NOT EXISTS "
-        "(SELECT 1 FROM recon r WHERE r.day=d.day AND r.account_id=d.account_id) "
-        "GROUP BY d.day, d.account_id ORDER BY d.day, d.account_id", (today,)).fetchall()
-    for day, aid, delta in rows:
-        recon.reconcile(ctx.conn, day, aid, delta)
-    return len(rows)
+    firsts = _first_snapshots(ctx.conn)
+    totals = {}                       # (日, 号) -> [增量原值, 按曲线口径的增量]
+    for day, aid, region, delta in ctx.conn.execute(      # 各区域的槽增量合成账号的增量（上报不带区域）
+            "SELECT day, account_id, region, delta FROM used_delta WHERE day < ? ORDER BY day, account_id, region", (today,)):
+        t = totals.setdefault((day, aid), [0.0, 0.0])
+        t[0] += delta
+        t[1] += _slot_delta(firsts, day, aid, region, delta)
+    done = {(d, a): v for d, a, v in ctx.conn.execute("SELECT day, account_id, account_delta FROM recon")}
+    n = 0
+    for (day, aid), (raw, adj) in sorted(totals.items()):
+        old = done.get((day, aid))
+        if old is None or (adj != raw and abs(old - adj) > 1e-9):
+            recon.reconcile(ctx.conn, day, aid, adj)
+            n += 1
+    return n

@@ -243,18 +243,17 @@ def reports(req):
         total = reported
 
     recon = []
-    for aid, alias, delta, reported in conn.execute(
+    for aid, alias, delta, rep_sum in conn.execute(
             "SELECT r.account_id, a.alias, SUM(r.account_delta), SUM(r.reported_sum) FROM recon r "
             "LEFT JOIN accounts a ON a.id = r.account_id WHERE r.day >= ? AND r.day < ? "
-            "GROUP BY r.account_id ORDER BY r.account_id",
+            "AND (a.id IS NULL OR NOT " + db.REMOVED_SQL + ") GROUP BY r.account_id ORDER BY r.account_id",
             (label + "-01", "%04d-%02d-01" % (year + (month == 12), month % 12 + 1))):
-        diff = delta - reported
+        diff = delta - rep_sum
         recon.append({"account_id": aid, "alias": alias or aid, "used_delta": round(delta, 6),
-                      "reported_sum": round(reported, 6), "diff": round(diff, 6),
+                      "reported_sum": round(rep_sum, 6), "diff": round(diff, 6),
                       "diff_ratio": round(diff / delta, 6) if delta else 0.0})
 
-    stop_count = conn.execute("SELECT COUNT(*) FROM audit WHERE action='account_stop' AND ts >= ? AND ts < ?",
-                              (start, end)).fetchone()[0]
+    stop_count = jobs_reports.stop_count(conn, start, end)      # 本月停借过的「号|区」个数，服务器读额度发现的也算
     review = jobs_reports.review_list(conn, req.app.cfg, now)    # 规则只此一份，在 T11
     return {"month": label, "pool_usage_total": total, "pool_usage_reported": reported, "pool_usage_source": source,
             "per_person": per_person, "per_device": per_device,
