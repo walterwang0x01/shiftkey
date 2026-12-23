@@ -59,13 +59,15 @@ export const clientText = (d, lang) => {
   return { text: d.client_build.split('+')[0], tag: d.client_outdated ? 'upgrade' : 'latest', tip };
 };
 
-// 「用量读取」：客户端每次续租带 usage_probe，说它读本机用量读到了什么。没带（老客户端）写「客户端太旧」。
+// 「用量读取」：客户端每次续租带 usage_probe，说它读本机用量读到了什么。没带：客户端确实可升级（client_outdated）才写「客户端太旧」，否则写「还没收到读取情况」。
 // level：ok 读到了，warn 读到但有问题或读不到，old 老客户端。已吊销的设备不显示。
 export const probeText = (d, lang) => {
   if (d.revoked) return { text: '', level: null };
   const zh = lang === 'zh';
   const p = d.usage_probe;
-  if (!p) return { text: zh ? '客户端太旧，不报读取情况' : 'Client too old: no read report', level: 'old' };
+  if (!p) return d.client_outdated === true
+    ? { text: zh ? '客户端太旧，不报读取情况' : 'Client too old: no read report', level: 'old' }
+    : { text: zh ? '还没收到读取情况' : 'No read report received yet', level: 'old' };
   const dir = (p.home || '~') + '/.kiro/sessions';
   const turns = (p.rows || 0) + (p.v2_turns || 0);
   if (p.error) return { text: zh ? `读取出错（${p.error}）` : `Read failed (${p.error})`, level: 'warn' };

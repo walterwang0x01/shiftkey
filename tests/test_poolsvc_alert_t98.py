@@ -104,6 +104,59 @@ class NoReportTest(T98Case):
         self.assertEqual(len(self.rows(alerts.RECON_DIFF)), 1)
 
 
+class PausedRecoveryTest(T98Case):
+    """差额告警因为「全池没上报」而关掉时，恢复卡写「暂停检查」，不写「已恢复」。告警的触发和只发一次不变。"""
+
+    def open_sent_recon_alert(self):
+        self.report_usage()
+        self.bad_recon()
+        self.run_alerts()
+        self.assertEqual(self.rows(alerts.RECON_DIFF), [(alerts.RECON_DIFF, "ok0", 1, 0)])
+        self.sent.clear()
+
+    def card_text(self):
+        card = self.sent[-1].card
+        zh = card["header"]["title"]["content"]
+        en = card.get("i18n_elements") or card.get("i18n_header") or {}
+        return zh + "\n" + str(card) + str(en)
+
+    def test_silent_pool_closes_with_paused_card_not_recovered(self):
+        self.open_sent_recon_alert()
+        self.conn.execute("DELETE FROM usage")          # 7 天内一条上报都没有了
+        self.run_alerts()
+        self.assertEqual(self.rows(alerts.RECON_DIFF), [(alerts.RECON_DIFF, "ok0", 1, 1)])
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[-1].card["header"]["title"]["content"], "好号0 暂停检查：机器没上报用量")
+        text = self.card_text()
+        self.assertIn("暂停检查：机器没上报用量", text)
+        self.assertIn("Check paused: devices reported no usage", text)
+        self.assertNotIn("已恢复", text)
+        self.assertNotIn("Recovered", text)
+
+    def test_real_recovery_still_says_recovered(self):
+        self.open_sent_recon_alert()
+        self.conn.execute("UPDATE recon SET diff=0")     # 差额真的消了，上报还在
+        self.run_alerts()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("已恢复", self.sent[-1].card["header"]["title"]["content"])
+        self.assertNotIn("暂停检查", self.card_text())
+
+    def test_other_alert_recovering_in_a_silent_pool_still_says_recovered(self):
+        self.open_sent_recon_alert()
+        db.update_account_usage(self.conn, "ok1", used=10000, quota_limit=10000, overage=0, reset_day=None,
+                                read_at=self.clock.now(), region="us-east-1")
+        self.run_alerts()
+        self.sent.clear()
+        self.conn.execute("DELETE FROM usage")
+        db.update_account_usage(self.conn, "ok1", used=100, quota_limit=10000, overage=0, reset_day=None,
+                                read_at=self.clock.now(), region="us-east-1")
+        self.run_alerts()
+        self.assertEqual(self.sent[-1].card["header"]["title"]["content"], "号池 2 项已恢复或暂停检查")
+        text = self.card_text()
+        self.assertIn("暂停检查：机器没上报用量", text)
+        self.assertIn("已恢复", text)
+
+
 class TitleTest(T98Case):
     def test_title_counts_rows_not_accounts(self):
         for aid in ("ok0", "ok1"):

@@ -245,7 +245,8 @@ def lease_view(lease: dict, cfg: dict, *, switch_at=None, stop_at=None) -> dict:
             "grace_until": lease["expires_at"] + cfg["lease_grace_secs"],
             "renew_interval_secs": cfg["renew_interval_secs"],
             "switch_at": cfg["pool_switch_at"] if switch_at is None else switch_at,
-            "stop_at": cfg["pool_stop_at"] if stop_at is None else stop_at}
+            "stop_at": cfg["pool_stop_at"] if stop_at is None else stop_at,
+            "created_at": lease.get("created_at")}
 
 
 def check_lease(conn, lease_id: int, person_id: str, cfg: dict, *, now: float,

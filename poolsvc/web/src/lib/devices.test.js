@@ -94,8 +94,12 @@ test('用量读取：五种情况和老客户端', () => {
   assert.equal(z({ ...base, dropped: 5 }).text, '读到会话但都归不到号（5 轮）');
   assert.equal(z({ ...base, dropped: 2 }).text, '读到 3 个会话，最近一轮 10:02，2 轮归不到号');
   assert.equal(z({ ...base, error: 'PermissionError' }).text, '读取出错（PermissionError）');
-  assert.deepEqual(z(null), { text: '客户端太旧，不报读取情况', level: 'old' });
-  assert.equal(probeText({ usage_probe: null }, 'en').text, 'Client too old: no read report');
+  assert.deepEqual(z(null, { client_outdated: true }), { text: '客户端太旧，不报读取情况', level: 'old' });
+  assert.equal(probeText({ usage_probe: null, client_outdated: true }, 'en').text, 'Client too old: no read report');
+  // 客户端已是最新（或服务端没说能不能升级）：只是还没收到，不能说「太旧」
+  assert.deepEqual(z(null, { client_outdated: false }), { text: '还没收到读取情况', level: 'old' });
+  assert.equal(z(null).text, '还没收到读取情况');
+  assert.equal(probeText({ usage_probe: null, client_outdated: false }, 'en').text, 'No read report received yet');
   assert.equal(probeText({ usage_probe: base }, 'en').text, 'Read 3 session(s), last turn 10:02');
   assert.equal(probeText({ usage_probe: { ...base, dropped: 5 } }, 'en').text, 'Read sessions but none belong to an account (5 turns)');
   assert.equal(z(null, { revoked: true }).text, '');

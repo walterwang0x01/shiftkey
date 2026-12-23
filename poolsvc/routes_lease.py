@@ -203,11 +203,14 @@ def _no_account_text(e) -> str:
 
 def _lease_json(conn, lease: dict) -> dict:
     row = conn.execute("SELECT alias FROM accounts WHERE id=?", (lease["account_id"],)).fetchone()
-    return {"lease_id": str(lease["lease_id"]), "account_id": lease["account_id"],
-            "alias": row[0] if row else "", "region": lease.get("region", ""),
-            "expires_at": rfc3339(lease["expires_at"]), "grace_until": rfc3339(lease["grace_until"]),
-            "renew_interval_secs": int(lease["renew_interval_secs"]),
-            "switch_at": lease["switch_at"], "stop_at": lease["stop_at"]}
+    out = {"lease_id": str(lease["lease_id"]), "account_id": lease["account_id"],
+           "alias": row[0] if row else "", "region": lease.get("region", ""),
+           "expires_at": rfc3339(lease["expires_at"]), "grace_until": rfc3339(lease["grace_until"]),
+           "renew_interval_secs": int(lease["renew_interval_secs"]),
+           "switch_at": lease["switch_at"], "stop_at": lease["stop_at"]}
+    if lease.get("created_at") is not None:      # 借号时间：设备没有换号记录时用它补记，已发生的用量才能归到号
+        out["started_at"] = rfc3339(lease["created_at"])
+    return out
 
 
 def _credential(req, account_id: str, strict: bool = True):

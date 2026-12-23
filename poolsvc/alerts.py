@@ -241,8 +241,7 @@ def _conditions(conn, cfg, now: float) -> dict:
         out[(typ, target)] = EXTERNAL_TEXT[typ]
     ratio = config.get(conn, cfg, "alert_recon_ratio")
     since = (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=RECON_WINDOW_DAYS)).strftime("%Y-%m-%d")
-    reported = conn.execute("SELECT COALESCE(SUM(credit), 0) FROM usage WHERE period_end >= ?",
-                            (now - RECON_WINDOW_DAYS * 86400,)).fetchone()[0]
+    reported = _reported_in_window(conn, now)
     for aid, alias, delta, diff in conn.execute(
             "SELECT r.account_id, COALESCE(a.alias, r.account_id), SUM(r.account_delta), SUM(r.diff) "
             "FROM recon r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.day >= ? "
@@ -253,6 +252,12 @@ def _conditions(conn, cfg, now: float) -> dict:
                 alias, RECON_WINDOW_DAYS, diff, round(abs(diff) / delta * 100), round(ratio * 100)),
                 alias=alias, days=RECON_WINDOW_DAYS, diff=diff, pct=round(abs(diff) / delta * 100), ratio=round(ratio * 100))
     return out
+
+
+def _reported_in_window(conn, now: float) -> float:
+    """近 RECON_WINDOW_DAYS 天全池收到的上报用量合计；为 0 时差额告警不查（机器没上报，差额只会是 100%）。"""
+    return conn.execute("SELECT COALESCE(SUM(credit), 0) FROM usage WHERE period_end >= ?",
+                        (now - RECON_WINDOW_DAYS * 86400,)).fetchone()[0]
 
 
 def _button_url(app, page: str) -> str:
@@ -449,17 +454,33 @@ def _target_pair(conn, typ: str, target: str) -> tuple:
     return ("**%s**" % label, "**%s**" % label)
 
 
-def _send_recovery(conn, app, items: list, now: float) -> None:
-    """恢复卡片：同一轮恢复的合成一张绿卡。只发一次，失败不重试、不影响主流程。"""
+PAUSED = ("暂停检查：机器没上报用量", "Check paused: devices reported no usage")
+
+
+def _send_recovery(conn, app, items: list, now: float, paused=()) -> None:
+    """恢复卡片：同一轮恢复的合成一张卡。只发一次，失败不重试、不影响主流程。
+    paused 里的对象不是真的恢复，是检查被暂停了（机器没上报用量，不再查差额）：写「暂停检查」，不写「已恢复」。"""
     try:
-        texts = ["%s：%s 已恢复" % (CARD_META[typ][0], _target_label(conn, typ, target)) for typ, target in items]
+        stopped = [(typ, target) in paused for typ, target in items]
+        word = lambda i: PAUSED[0] if stopped[i] else "已恢复"      # noqa: E731
+        texts = ["%s：%s %s" % (CARD_META[typ][0], _target_label(conn, typ, target), word(i))
+                 for i, (typ, target) in enumerate(items)]
         pairs = [(typ, t) for (typ, _), t in zip(items, texts)]
         objs = [_target_pair(conn, typ, target) for typ, target in items]
-        heads = ("%s 已恢复" % objs[0][0].replace("**", ""), "%s recovered" % objs[0][1].replace("**", "")) if len(items) == 1 else (
-            "号池 %d 项已恢复" % len(items), "%d items recovered in the pool" % len(items))
-        body = [notify.row([o, (CARD_META[typ][0], TYPE_EN[typ]), _hue(("已恢复", "Recovered"), "green")])
-                for o, (typ, _) in zip(objs, items)]
-        card = notify.card_v2(heads, notify.GREEN, body + _footer(app, _merged_page(pairs), now))
+        if len(items) == 1:
+            heads = ("%s %s" % (objs[0][0].replace("**", ""), PAUSED[0] if stopped[0] else "已恢复"),
+                     "%s %s" % (objs[0][1].replace("**", ""), PAUSED[1].lower() if stopped[0] else "recovered"))
+        elif all(stopped):
+            heads = ("号池 %d 项%s" % (len(items), PAUSED[0]), "%d items: %s" % (len(items), PAUSED[1].lower()))
+        elif any(stopped):
+            heads = ("号池 %d 项已恢复或暂停检查" % len(items), "%d items recovered or paused in the pool" % len(items))
+        else:
+            heads = ("号池 %d 项已恢复" % len(items), "%d items recovered in the pool" % len(items))
+        body = [notify.row([o, (CARD_META[typ][0], TYPE_EN[typ]),
+                            _hue(PAUSED, "orange") if stopped[i] else _hue(("已恢复", "Recovered"), "green")])
+                for i, (o, (typ, _)) in enumerate(zip(objs, items))]
+        card = notify.card_v2(heads, notify.ORANGE if all(stopped) else notify.GREEN,
+                              body + _footer(app, _merged_page(pairs), now))
         notify.send_card(app, "[号池告警] " + "；".join(texts), card)
     except Exception:
         pass
@@ -486,7 +507,8 @@ def check_alerts(conn, app, now: float) -> dict:
         if seen is None:
             conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (typ, target, now))
             new += 1
-    recovered = []
+    recovered, paused = [], []
+    silent = _reported_in_window(conn, now) <= 0       # 全池没上报：差额告警是被暂停检查关掉的，不是差额恢复了
     gone = {r[0] for r in conn.execute("SELECT id FROM accounts WHERE status='disabled' OR token_cipher = x''")}
     for aid, typ, target, was_sent in conn.execute(
             "SELECT id, type, target, sent FROM alerts WHERE handled=0").fetchall():
@@ -502,6 +524,8 @@ def check_alerts(conn, app, now: float) -> dict:
                 continue        # 老写法的行（只有号 id）被带区域的新行接替，不算恢复
             if was_sent == 1 and typ in CARD_META and (typ, target) not in recovered:
                 recovered.append((typ, target))
+                if typ == RECON_DIFF and silent:
+                    paused.append((typ, target))
     sent = 0
     groups = {}         # 颜色 -> [(行 id, 类型, 文字)]：同一轮同一颜色合成一张卡
     for aid, typ, target in conn.execute(
@@ -519,7 +543,7 @@ def check_alerts(conn, app, now: float) -> dict:
                 conn.execute("UPDATE alerts SET sent=1 WHERE id=?", (aid,))
             sent += len(rows)
     if recovered:
-        _send_recovery(conn, app, recovered, now)
+        _send_recovery(conn, app, recovered, now, paused)
     return {"new": new, "sent": sent, "resolved": resolved}
 
 

@@ -455,7 +455,8 @@ class LeaseCheckTest(Base):
         self.add_people("p1")
         v = self.acquire("p1").lease
         self.assertEqual(set(v), {"lease_id", "account_id", "region", "expires_at", "grace_until",
-                                  "renew_interval_secs", "switch_at", "stop_at"})
+                                  "renew_interval_secs", "switch_at", "stop_at", "created_at"})
+        self.assertEqual(v["created_at"], self.clock.now())
         self.assertEqual(v["expires_at"], self.clock.now() + TTL)
         self.assertEqual(v["grace_until"] - v["expires_at"], GRACE)
         self.assertEqual((v["renew_interval_secs"], v["switch_at"], v["stop_at"]), (600, 9500, 10000))

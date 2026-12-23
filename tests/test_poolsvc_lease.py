@@ -8,6 +8,7 @@ import io
 import json
 import threading
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 import _support  # noqa: F401  整进程防护
@@ -94,6 +95,16 @@ class LeaseCase(S.PoolCase):
 
 
 class AcquireTest(LeaseCase):
+    def test_lease_json_carries_started_at_on_acquire_and_renew(self):
+        self.person("p1")
+        self.account("a1")
+        st, js = self.acquire("p1-d1")
+        created = self.conn.execute("SELECT created_at FROM leases WHERE id=?", (int(js["lease"]["lease_id"]),)).fetchone()[0]
+        want = datetime.fromtimestamp(created, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(js["lease"].get("started_at"), want)
+        st, again = self.renew("p1-d1", js["lease"]["lease_id"])
+        self.assertEqual(again["lease"].get("started_at"), want)
+
     def test_acquire_returns_lease_and_credential(self):
         self.person("p1")
         self.account("a1")

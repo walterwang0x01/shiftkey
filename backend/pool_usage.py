@@ -278,6 +278,19 @@ def collect(db, cursor_path, segments, sessions=None):
     return report
 
 
+def rewind(cursor_path, since_ms):
+    """游标退回到 since_ms：晚于它的轮次当作没读过，下次重新读、重新归号。
+    只在这些轮次从没被报过时用（它们读到时没有换号记录，归不到号，没进任何包）。
+    有待发包时不动，返回 False。"""
+    cur = load_cursor(cursor_path)
+    if cur["pending"]:
+        return False
+    cur["since"] = min(cur["since"], int(since_ms))
+    cur["turns"] = {t: v for t, v in cur["turns"].items() if isinstance(v, dict) and v.get("at", 0) < since_ms}
+    _save_cursor(cursor_path, cur)
+    return True
+
+
 def commit(cursor_path, report_id):
     """上报成功后调用：游标前移。report_id 对不上（已被别的包替换）就什么也不做，返回 False。"""
     cur = load_cursor(cursor_path)

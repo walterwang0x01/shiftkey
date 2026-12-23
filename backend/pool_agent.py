@@ -303,6 +303,33 @@ class _Tick:
             return False
         return True
 
+    def ensure_segment(self):
+        """借着的号在换号记录里没有位置（老客户端借的、记录丢了）：补一段，轮次才归得到号。
+        起点用号池说的借号时间（lease.started_ms），这样已经发生的轮次也能补报；
+        记录是空的才补报（说明早前读到的轮次都没报过），并把游标退回到起点。
+        号池还没说借号时间：先等一轮（这一轮不读用量，轮次留着），再不说就从现在起算。
+        返回 False 表示这一轮先不读用量。"""
+        lease, segs = self.state.get("lease"), self.state.setdefault("segments", [])
+        if not lease or not lease.get("local_name") or not lease.get("account_id"):
+            return True
+        if segs and segs[-1][1] == lease["account_id"]:
+            return True
+        start, backfill = lease.get("started_ms"), not segs
+        if not isinstance(start, int):
+            if not lease.get("segment_wait"):
+                lease["segment_wait"] = True
+                save_state(self.state, self.root)
+                return False
+            start, backfill = int(self.clock() * 1000), False
+        if segs:
+            start = max(start, segs[-1][0])
+        if backfill and not pool_usage.rewind(self.cursor, start):
+            return False        # 有待发包：它发完再补
+        segs.append([start, lease["account_id"]])
+        self.state["segments"] = segs[-KEEP_SEGMENTS:]
+        save_state(self.state, self.root)
+        return True
+
     def collect(self):
         """本机新增用量的上报包；没有库、没有新用量、读不了都返回 None，不影响续租。
         同时把「读到了什么」放进 self.probe（续租时作为 usage_probe 带给号池）。"""
@@ -310,7 +337,7 @@ class _Tick:
         sessions = pool_usage.sessions_dir()
         err = ""
         report = None
-        if db or sessions:
+        if (db or sessions) and self.ensure_segment():
             try:
                 report = pool_usage.collect(db, self.cursor, self.state["segments"], sessions)
             except Exception as exc:
@@ -484,6 +511,9 @@ class _Tick:
             for key in ("expires_at", "grace_until", "switch_at", "stop_at"):
                 if key in data["lease"]:
                     lease[key] = data["lease"][key]
+            started = pool_usage._ts_ms(data["lease"].get("started_at"))     # 号池说的借号时间，给补记换号记录用
+            if started is not None:
+                lease["started_ms"] = started
             save_state(self.state, self.root)
         self.apply_settings(data.get("settings"))
         if data.get("action") == "switch":
