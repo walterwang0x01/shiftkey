@@ -104,3 +104,54 @@ class BorrowRegionTests(RegionCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LateWritePicker(FakePicker):
+    """select 返回成功，但 kiro-cli 的库晚一点才写；late=False 表示一直不写（真失败）。"""
+
+    def __init__(self, db, arns, late=True):
+        super().__init__(db, arns)
+        self.late = late
+
+    def select_profile(self, cli_path, arn, **_kw):
+        self.selected.append(arn)
+        return True, ""
+
+
+class RegionRecheckTests(RegionCase):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(pool_agent, "REGION_RECHECK_SECS", 0)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_late_db_write_is_seen_by_one_recheck(self):
+        self.picker = LateWritePicker(self.db, [US_ARN, EU_ARN])
+        p = mock.patch.object(pool_agent, "_default_picker", return_value=(self.picker, "kiro-cli"))
+        p.start()
+        self.addCleanup(p.stop)
+        real_sleep = pool_agent.time.sleep
+
+        def sleep_then_write(secs):
+            real_sleep(0)
+            set_profile(self.db, EU_ARN)       # 等的这一下里，库才被写上
+
+        with mock.patch.object(pool_agent.time, "sleep", side_effect=sleep_then_write):
+            self.pool.responses[ACQUIRE] = self.region_grant("eu-central-1")
+            self.tick()
+        self.assertEqual(self.arn(), EU_ARN)
+        self.assertFalse(pool_agent.load_state()["install_failed"])
+
+    def test_real_failure_still_fails_and_logs_masked_reason(self):
+        self.picker = LateWritePicker(self.db, [US_ARN, EU_ARN])
+        p = mock.patch.object(pool_agent, "_default_picker", return_value=(self.picker, "kiro-cli"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.pool.responses[ACQUIRE] = self.region_grant("eu-central-1")
+        self.tick()
+        self.assertTrue(pool_agent.load_state()["install_failed"])
+        self.assertEqual(self.names(), ["mine"])
+        line = next(x for x in self.lines if "read_back=" in x)
+        self.assertIn("read_back=us-east-1:...", line)
+        self.assertNotIn(US_ARN, line)
+        self.assertNotIn(EU_ARN, line)
