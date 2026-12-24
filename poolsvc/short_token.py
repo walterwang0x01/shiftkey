@@ -175,13 +175,46 @@ def _state_fixed(files: dict, tok: dict):
     return _b64("".join("%s\thex:%s\n" % (k, v.encode().hex().upper()) for k, v in sorted(want.items())))
 
 
-def short_of(stored: dict) -> dict:
+def _with_profile(files: dict, arn: str, name: str):
+    """把 state.tsv 的 api.codewhisperer.profile 和 whoami.json 的 Profile 两行换成这个区域的配置，
+    返回新的 files；包里已经是这个 ARN、或哪个文件认不出来，返回 None（调用方原样不动）。
+    设备端 _match_region 看到包里的配置区域等于租约区域就不再选配置（选配置会让 kiro-cli 删掉没有长期令牌的令牌行）。"""
+    if not isinstance(arn, str) or not kiro_login._ARN_RE.match(arn):
+        return None
+    try:
+        rows = {}
+        for line in _unb64(files["state.tsv"]).decode().splitlines():
+            key, _, val = line.partition("\t")
+            rows[key] = bytes.fromhex(val[4:]).decode() if val.startswith("hex:") else val
+        cur = json.loads(rows["api.codewhisperer.profile"])
+        if cur.get("arn") == arn:
+            return None
+        name = name or "KiroProfile"
+        rows["api.codewhisperer.profile"] = json.dumps({"arn": arn, "profile_name": name, "device_code_disabled": False},
+                                                       separators=(",", ":"))
+        out = dict(files, **{"state.tsv": _b64("".join("%s\thex:%s\n" % (k, v.encode().hex().upper())
+                                                      for k, v in sorted(rows.items())))})
+        if "whoami.json" in files:
+            who = _unb64(files["whoami.json"]).decode().splitlines()
+            i = who.index("Profile:")
+            out["whoami.json"] = _b64("\n".join(who[:i + 1] + [name, arn] + who[i + 3:]) + "\n")
+        return out
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def short_of(stored: dict, region_arn=None) -> dict:
     """发给设备的令牌包：去掉长期令牌，version 换成过期时刻。认不出来抛 Unsupported，不放行。
-    老入池的包顺带把 state.tsv 补成 kiro-cli 自己的写法（_state_fixed）。"""
+    老入池的包顺带把 state.tsv 补成 kiro-cli 自己的写法（_state_fixed）。
+    region_arn=(ARN, 名字)：租约区域的配置，给了就换进包里（_with_profile）；不给原样。"""
     data, name, files, tok, row = _parse(stored)
     fixed = _state_fixed(files, tok)
     if fixed is not None:
         files = dict(files, **{"state.tsv": fixed})
+    swapped = _with_profile(files, *region_arn) if region_arn else None
+    if swapped is not None:
+        files = swapped
+    if fixed is not None or swapped is not None:
         data = dict(data, accounts={name: files})
         stored = dict(stored, data_b64=base64.b64encode(
             json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).decode("ascii"))

@@ -115,6 +115,8 @@ CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记
   reset_day TEXT,
   read_at REAL,
   read_source TEXT,                         -- 读数来源：job = 号池定时读；空 = 设备上报或入池带的
+  profile_arn TEXT,                         -- 这个区域的 Kiro 配置 ARN（号池读额度时记）；空 = 不知道
+  profile_name TEXT,                        -- 配置名；空 = 不知道
   PRIMARY KEY (account_id, region)
 );
 CREATE TABLE IF NOT EXISTS region_blocks (  -- 设备报「这个号在这个区域没有 Kiro 配置」：封这个（号, 区域）；该区域有读数时清除
@@ -265,6 +267,8 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
     _add_col(conn, "accounts", "overage_set_at", "REAL")
     _add_col(conn, "account_slots", "read_source", "TEXT")
+    _add_col(conn, "account_slots", "profile_arn", "TEXT")       # 按租约区域发令牌包时换进去的配置；空 = 不知道
+    _add_col(conn, "account_slots", "profile_name", "TEXT")
     _add_col(conn, "slot_daily", "first_used", "REAL")
     _add_col(conn, "accounts", "token_expires_at", "REAL")      # 访问令牌过期时刻（短期令牌，挑号时用）；未知为空
     _add_col(conn, "devices", "install_fail_count", "INTEGER NOT NULL DEFAULT 0")   # 连续装号失败次数（relogin_guard）
@@ -491,6 +495,21 @@ def update_account_usage(conn, account_id: str, *, used: float, quota_limit: flo
         conn.execute("DELETE FROM account_slots WHERE account_id=? AND region=''", (account_id,))
         conn.execute("DELETE FROM region_blocks WHERE account_id=? AND region=?", (account_id, region))     # 有读数了：解封
     return True
+
+
+def set_slot_profile(conn, account_id: str, region: str, arn: str, name: str) -> None:
+    """记这个槽所在区域的配置 ARN 和名字（槽要已存在；不存在就什么都不写）。"""
+    conn.execute("UPDATE account_slots SET profile_arn=?, profile_name=? WHERE account_id=? AND region=?",
+                 (arn, name, account_id, region))
+
+
+def slot_profile(conn, account_id: str, region: str | None):
+    """租约区域的槽记着的 (配置 ARN, 配置名)；区域为空、没有槽、没记过都返回 None。"""
+    if not region:
+        return None
+    r = conn.execute("SELECT profile_arn, profile_name FROM account_slots WHERE account_id=? AND region=?",
+                     (account_id, region)).fetchone()
+    return (r[0], r[1] or "") if r and r[0] else None
 
 
 def block_region(conn, account_id: str, region: str, now: float) -> bool:

@@ -213,13 +213,14 @@ def _lease_json(conn, lease: dict) -> dict:
     return out
 
 
-def _credential(req, account_id: str, strict: bool = True):
+def _credential(req, account_id: str, strict: bool = True, region: str = ""):
     """发给设备的令牌包（短期令牌，见 short_token.py）：只有访问令牌和过期时间，长期令牌不出号池。
     令牌只放进响应体，别处不留。库里存的还是入池时的完整令牌包。
+    region = 租约区域：槽里记着这个区域的配置就换进包里，设备不用再选配置；没记就原样发。
     访问令牌快过期（号池还没刷新到）：借号、换号（strict）报 503 让设备下一轮再来；续租不带令牌，设备手里的先用着。"""
     stored = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
     try:
-        cred = short_token.short_of(stored)
+        cred = short_token.short_of(stored, db.slot_profile(req.conn, account_id, region))
     except short_token.Unsupported:      # 认不出就不发：不能保证去得掉长期令牌。日志只记号的编号
         log.warning("credential unsupported account=%s", account_id)
         if not strict:
@@ -302,7 +303,7 @@ def acquire(req):
         else:
             lid = grant.lease["lease_id"]
             _touch_device(conn, lid, who, req.now)
-            out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
+            out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id, region=grant.lease.get("region", "")),
                    "reading_stale": grant.reading_stale}
             if not grant.reused:        # 沿用旧租约只是续租，不记审计
                 _lease_audit(conn, who, "lease_acquire", None,
@@ -365,7 +366,7 @@ def renew(req):
             if give_up:         # 连续失败：收回这条租约把名额放回池里，这台设备暂停借新号
                 db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
         if cred_version is not None:
-            cred = _credential(req, account_id, strict=False)
+            cred = _credential(req, account_id, strict=False, region=res.lease.get("region", ""))
             if cred is not None and cred_version < cred["version"]:
                 out["credential"] = cred
         if who.device_id:       # 设备自动切换设置：记设备自报的，有新版本就带下去（没设过就不带，旧客户端不受影响）
@@ -438,7 +439,7 @@ def switch(req):
             if region_blocked:                # 换号成功后旧租约已记 switched，这里改记 install_failed（只改这一条）
                 conn.execute("UPDATE leases SET end_reason='install_failed' WHERE id=?", (lease_id,))
             _touch_device(conn, grant.lease["lease_id"], who, req.now)
-            out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
+            out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id, region=grant.lease.get("region", "")),
                    "reading_stale": grant.reading_stale, "previous_lease_id": str(grant.previous_lease_id)}
             _lease_audit(conn, who, "lease_switch", _lease_info(conn, lease_id, old["account_id"], old["region"]),
                          dict(_lease_info(conn, grant.lease["lease_id"], grant.account_id, grant.lease.get("region", "")),
