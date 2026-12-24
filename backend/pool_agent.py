@@ -182,6 +182,9 @@ def _current_region(store):
         return ""
 
 
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
 def _mask_arn(arn):
     """日志用：只留区域和末 4 位，不带账号段。"""
     arn = arn or ""
@@ -222,7 +225,11 @@ def _match_region(store, name, region):
     if now != arn:
         base = why or i18n.t("pool.agent_region_not_changed", region=region)
         return False, f"{base} [select_ok={bool(ok)}; read_back={_mask_arn(now)}; want={_mask_arn(arn)}]", ""
-    return store.update_backup(name)[0], "", ""
+    ok, why = store.update_backup(name)
+    if ok:
+        return True, "", ""
+    # the real reason (e.g. not logged in after the profile switch) used to be dropped, leaving only the generic text
+    return False, f"[update_backup: {_EMAIL_RE.sub('***', str(why or ''))}]", ""
 
 
 def _quota(read_quota, clock):

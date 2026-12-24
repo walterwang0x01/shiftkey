@@ -179,3 +179,18 @@ class RegionRecheckTests(RegionCase):
         self.assertIn("read_back=us-east-1:...", line)
         self.assertNotIn(US_ARN, line)
         self.assertNotIn(EU_ARN, line)
+
+
+class UpdateBackupFailureTests(RegionCase):
+    def test_update_backup_reason_reaches_the_log_masked(self):
+        self.use_picker([US_ARN, EU_ARN])
+        self.pool.responses[ACQUIRE] = self.region_grant("eu-central-1")
+        reason = "NOT-LOGGED-IN-REASON for someone@example.org"
+        with mock.patch.object(self.store, "update_backup", return_value=(False, reason)):
+            self.tick()
+        self.assertTrue(pool_agent.load_state()["install_failed"])
+        hits = [x for x in self.lines if "NOT-LOGGED-IN-REASON" in x]
+        self.assertTrue(hits, "the update_backup reason never reached the log")
+        line = hits[0]
+        self.assertNotIn("someone@example.org", line)
+        self.assertIn("update_backup", line)
