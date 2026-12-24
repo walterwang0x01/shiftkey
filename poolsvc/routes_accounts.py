@@ -133,9 +133,23 @@ def _must_exist(conn, aid):
         raise ApiError(404, "not_found", "没有这个账号")
 
 
+def _remove_body(req) -> dict:
+    """移除接口兼容老调用方：无 body、空 body 或非 JSON 都走默认无缝换号。"""
+    raw = getattr(req, "body", b"")
+    if not raw:
+        return {}
+    try:
+        body = req.json()
+    except ApiError as e:
+        if e.code == "invalid_request":
+            return {}
+        raise
+    return body if isinstance(body, dict) else {}
+
+
 def remove(req):
     conn, aid, actor = req.conn, req.params["account_id"], req.identity.person_id
-    body = req.json() if req.body else {}
+    body = _remove_body(req)
     immediate = body.get("immediate", False)
     if not isinstance(immediate, bool):
         raise _bad("immediate 必须是 true 或 false")
