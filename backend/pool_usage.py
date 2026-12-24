@@ -108,24 +108,34 @@ def token_fp(raw):
     return hashlib.sha256(val.encode("utf-8", "replace")).hexdigest()[:12]
 
 
-def home_fp(home):
-    """这个 HOME 的 kiro-cli 登录现在的访问令牌指纹。只读打开（mode=ro），不写、不跑 kiro-cli；
-    库不在、打不开、没有令牌返回 None。"""
+def home_fp_info(home):
+    """返回这个 HOME 当前的 (令牌指纹, SQLite mtime 毫秒)。
+
+    两个值都只来自只读操作；库不存在、读不出令牌或无法读取 mtime 时返回
+    ``(None, None)``，避免把一次读取失败误记为令牌变更。
+    """
     path = os.path.join(home, ".local", "share", "kiro-cli", "data.sqlite3")
     if not os.path.isfile(path):
-        return None
+        return None, None
     try:
+        mtime_ms = int(os.stat(path).st_mtime * 1000)
         conn = sqlite3.connect("file:%s?mode=ro" % path.replace("%", "%25").replace("?", "%3f").replace("#", "%23"),
                                uri=True, timeout=3)
-    except sqlite3.Error:
-        return None
+    except (OSError, sqlite3.Error):
+        return None, None
     try:
         row = conn.execute("SELECT value FROM auth_kv WHERE key=?", (TOKEN_ROW,)).fetchone()
     except sqlite3.Error:
-        return None
+        return None, None
     finally:
         conn.close()
-    return token_fp(row[0]) if row else None
+    value = token_fp(row[0]) if row else None
+    return (value, mtime_ms) if value else (None, None)
+
+
+def home_fp(home):
+    """这个 HOME 的 kiro-cli 登录现在的访问令牌指纹。"""
+    return home_fp_info(home)[0]
 
 
 def read_extra_turns(homes, since_ms=0, stats=None, skip_ids=()):
@@ -150,15 +160,25 @@ def read_extra_turns(homes, since_ms=0, stats=None, skip_ids=()):
     return out
 
 
-def attribute_extra(turns, fps, segments):
-    """额外 HOME 的轮归号。fps 是 {令牌指纹: account_id}。
-    HOME 的登录指纹在 fps 里：归那个号（rule=fp）；不在或读不出：按换号时间段（rule=segment）。
-    返回 [(turn_id, at_ms, credit, account_id 或 None, rule)]，每个 HOME 只读一次登录库。"""
-    cache, out = {}, []
+def attribute_extra(turns, fps, segments, home_fps=None):
+    """额外 HOME 的轮归号。
+
+    ``home_fps`` 按真实 HOME 路径保存 ``[[开始毫秒, 指纹], ...]``。每轮选择
+    不晚于轮次的最新指纹，再通过 ``fps`` 找账号；轮次早于首条记录、没有记录、或
+    指纹已不认识时，仍按换号时间段兜底。这里不能读取 HOME 当前的登录库，否则历史
+    轮次会被新令牌错误归号。
+    """
+    home_fps, out = home_fps or {}, []
     for tid, at, credit, h in turns:
-        if h not in cache:
-            cache[h] = home_fp(h)
-        acc = fps.get(cache[h]) if cache[h] else None
+        selected = None
+        timeline = home_fps.get(os.path.realpath(h), [])
+        for entry in timeline:
+            if (isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], int)
+                    and isinstance(entry[1], str) and entry[0] <= at):
+                selected = entry[1]
+            elif isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], int) and entry[0] > at:
+                break
+        acc = fps.get(selected) if selected else None
         if acc:
             out.append((tid, at, credit, acc, "fp"))
         else:
@@ -365,8 +385,9 @@ def collect(db, cursor_path, segments, sessions=None, extra=None):
     上一个包还没 commit，就原样再返回它（同一个 report_id，服务端去重），
     新轮次等它成功后下一轮再带。
 
-    extra = {"homes": [HOME...], "fps": {令牌指纹: account_id}}：这些 HOME 里的轮也读，
-    按各 HOME 登录的令牌指纹归号，认不出指纹的按换号时间段归（见 attribute_extra）。"""
+    extra = {"homes": [HOME...], "fps": {令牌指纹: account_id},
+             "home_fps": {真实 HOME: [[开始毫秒, 指纹], ...]}}：这些 HOME 里的轮也读，
+    按轮次时间对应的 HOME 登录指纹归号，认不出时按换号时间段归。"""
     cur = load_cursor(cursor_path)
     if cur["pending"]:
         return cur["pending"]["report"]
@@ -378,7 +399,7 @@ def collect(db, cursor_path, segments, sessions=None, extra=None):
     if extra and extra.get("homes"):
         more = read_extra_turns(extra["homes"], cur["since"], skip_ids={t[0] for t in own})
         turns += [(tid, at, credit, acc) for tid, at, credit, acc, _r in
-                  attribute_extra(more, extra.get("fps") or {}, segments)]
+                  attribute_extra(more, extra.get("fps") or {}, segments, extra.get("home_fps"))]
     for tid, at, credit, acc in sorted(turns, key=lambda t: t[1]):
         next_since = max(next_since, at)
         done = float(cur["turns"].get(tid, {}).get("credit", 0.0))
@@ -433,7 +454,7 @@ def _extra_probe(extra, segments, now_ms):
     stats = {}
     turns = read_extra_turns(homes, now_ms - PROBE_WINDOW_MS, stats)
     rules = {"fp": 0, "segment": 0, "dropped": 0}
-    for _tid, _at, _c, acc, rule in attribute_extra(turns, extra.get("fps") or {}, segments):
+    for _tid, _at, _c, acc, rule in attribute_extra(turns, extra.get("fps") or {}, segments, extra.get("home_fps")):
         rules[rule if acc else "dropped"] += 1
     roots = {}
     for g in extra.get("globs") or []:

@@ -39,6 +39,8 @@ NAME_PREFIX = "pool-"
 DROP_REPORT_CODES = frozenset({"invalid_request", "account_not_leased"})   # 带用量包时收到这两种拒绝，丢掉待发包
 INSTALL_TRIES = 3     # 一个周期里最多试装几个号（含第一个）；都装不上就停在原来的登录上，下个周期再试
 KEEP_FPS = 100        # shortcut: 记下的令牌指纹只留最近这些；老令牌早已过期，对应的 HOME 轮次也早报完了
+KEEP_HOME_FPS = 20    # 每个额外 HOME 最多保存的令牌变更时间线条数
+KEEP_HOME_FP_HOMES = 200  # 最多跟踪的额外 HOME 数，防止临时 agent 目录无限增长
 KEEP_SEGMENTS = 50     # shortcut: 换号时间段只留最近这些，老于它的轮次已在更早的周期报完；要更稳就按游标时间清理
 
 
@@ -62,7 +64,25 @@ def _root(root):
 
 
 def _blank():
-    return {"lease": None, "borrowed": [], "segments": [], "fps": [], "login_failed": False, "install_failed": False}
+    return {"lease": None, "borrowed": [], "segments": [], "fps": [], "home_fps": {}, "login_failed": False, "install_failed": False}
+
+
+def _clean_home_fps(value):
+    """校验持久化的额外 HOME 指纹时间线，并应用本地保留上限。"""
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    for home, timeline in value.items():
+        if not isinstance(home, str) or not isinstance(timeline, list):
+            continue
+        valid = [[start, fp] for start, fp in timeline
+                 if isinstance(start, int) and not isinstance(start, bool) and isinstance(fp, str) and fp]
+        valid.sort(key=lambda entry: entry[0])
+        if valid:
+            out[home] = valid[-KEEP_HOME_FPS:]
+    while len(out) > KEEP_HOME_FP_HOMES:
+        del out[next(iter(out))]
+    return out
 
 
 def load_state(root=None):
@@ -81,6 +101,7 @@ def load_state(root=None):
             out["segments"] = [s for s in data["segments"] if isinstance(s, list) and len(s) == 2]
         if isinstance(data.get("fps"), list):       # [[令牌指纹, account_id], ...]，装过的每个访问令牌一条
             out["fps"] = [f for f in data["fps"] if isinstance(f, list) and len(f) == 2 and all(isinstance(x, str) for x in f)]
+        out["home_fps"] = _clean_home_fps(data.get("home_fps"))
         out["login_failed"] = bool(data.get("login_failed"))
         out["install_failed"] = bool(data.get("install_failed"))
         if isinstance(data.get("settings_version"), str):      # 服务端下发的设置，本机写入的最后一版
@@ -350,21 +371,56 @@ class _Tick:
         save_state(self.state, self.root)
         return True
 
+    def _scan_extra_fps(self, homes):
+        """把额外 HOME 当前登录的变更写到本地时间线，返回是否有新记录。"""
+        changed = False
+        home_fps = self.state.setdefault("home_fps", {})
+        observed_ms = int(self.clock() * 1000)
+        for home in homes:
+            real = os.path.realpath(home)
+            try:
+                fingerprint, sqlite_mtime_ms = pool_usage.home_fp_info(home)
+            except Exception:
+                continue
+            if not fingerprint or not isinstance(sqlite_mtime_ms, int):
+                continue
+            timeline = home_fps.get(real, [])
+            if timeline and timeline[-1][1] == fingerprint:
+                continue
+            start_ms = min(observed_ms, sqlite_mtime_ms)
+            if timeline:
+                start_ms = max(timeline[-1][0], start_ms)
+            timeline = (timeline + [[start_ms, fingerprint]])[-KEEP_HOME_FPS:]
+            home_fps[real] = timeline
+            changed = True
+        while len(home_fps) > KEEP_HOME_FP_HOMES:
+            del home_fps[next(iter(home_fps))]
+            changed = True
+        return changed
+
     def extra_roots(self):
-        """其他 kiro 会话根（Loop 给每个 agent 单独的 HOME）：{"homes", "globs", "fps"}；本机没有这些目录返回 None。"""
+        """其他 kiro 会话根（Loop 给每个 agent 单独的 HOME）。
+
+        返回的指纹时间线只存本地状态；上报包和 probe 不会包含它。
+        """
         try:
             found = pool_usage.find_extra_homes()
         except Exception:
             return None
         if not found:
             return None
+        homes = [h for _g, h in found]
+        changed = self._scan_extra_fps(homes)
         lease = self.state.get("lease") or {}
         if lease.get("local_name") and lease.get("account_id") and [f for f in self.state.get("fps") or [] if f[1] == lease["account_id"]] == []:
             # 升级前借的号：令牌指纹还没记，补记一次（只在这个号一条指纹都没有时）
             _note_fp(self.store, self.state, lease["local_name"], lease["account_id"])
+            changed = True
+        if changed:
             save_state(self.state, self.root)
-        return {"homes": [h for _g, h in found], "globs": [g for g, _h in found],
-                "fps": {f[0]: f[1] for f in self.state.get("fps") or []}}
+        return {"homes": homes, "globs": [g for g, _h in found],
+                "fps": {f[0]: f[1] for f in self.state.get("fps") or []},
+                "home_fps": self.state.get("home_fps") or {}}
 
     def collect(self):
         """本机新增用量的上报包；没有库、没有新用量、读不了都返回 None，不影响续租。

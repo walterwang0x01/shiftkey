@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import unittest
+from unittest import mock
 
 import _support
 from _support import TempCase
@@ -70,7 +71,13 @@ class ExtraBase(TempCase):
 
     def extra(self):
         found = pool_usage.find_extra_homes(self.globs(), home=self.me)
-        return {"homes": [h for _g, h in found], "globs": [g for g, _h in found], "fps": FPS}
+        homes = [h for _g, h in found]
+        home_fps = {}
+        for h in homes:
+            fingerprint = pool_usage.home_fp(h)
+            if fingerprint:
+                home_fps[os.path.realpath(h)] = [[T0 - 7_200_000, fingerprint]]
+        return {"homes": homes, "globs": [g for g, _h in found], "fps": FPS, "home_fps": home_fps}
 
     def credit_by_account(self, report):
         return {i["account_id"]: (i["credit"], i["turns"]) for i in report["items"]}
@@ -81,15 +88,17 @@ class DiscoveryTests(ExtraBase):
         self.assertEqual(pool_usage.find_extra_homes(self.globs(), home=self.me), [])
         self.assertEqual(pool_usage.find_extra_homes([], home=self.me), [])
 
-    def test_default_globs_are_the_two_loopforge_layouts(self):
+    def test_extra_env_unset_uses_default_globs(self):
         g = pool_usage.extra_globs({})
         self.assertEqual(len(g), 2)
         self.assertIn("conversations/shared/*/home", g[0])
         self.assertIn("workspaces/run-*/.agentflow/private-home/*", g[1])
 
-    def test_env_replaces_defaults_and_empty_disables(self):
+    def test_extra_env_replaces_default_globs(self):
         env = {pool_usage.EXTRA_ENV: os.pathsep.join(["/a/*", "/b/*"])}
         self.assertEqual(pool_usage.extra_globs(env), ["/a/*", "/b/*"])
+
+    def test_extra_env_empty_disables_scanning(self):
         self.assertEqual(pool_usage.extra_globs({pool_usage.EXTRA_ENV: ""}), [])
 
     def test_finds_both_layouts_skips_dirs_without_sessions_and_own_home(self):
@@ -144,9 +153,21 @@ class AttributionTests(ExtraBase):
         self.shared("notoken", None, [("k1", 32.0, T0 + 100_000)], hashdir="aa05")
         self.shared("unknown", "token-from-elsewhere", [("u1", 64.0, T0 + 100_000)], hashdir="aa06")
 
+    def test_timeline_uses_historical_fingerprint_and_falls_back_to_segment(self):
+        h = os.path.join(self.tmp, "timeline-home")
+        history = {os.path.realpath(h): [[T0 - 1_000, fp(TOK_A)], [T0 + 1_000, fp(TOK_B)],
+                                         [T0 + 2_000, "unknown-fingerprint"]]}
+        turns = [("before", T0 - 2_000, 1.0, h), ("old", T0, 2.0, h),
+                 ("new", T0 + 1_500, 4.0, h), ("unknown", T0 + 3_000, 8.0, h)]
+        got = pool_usage.attribute_extra(turns, FPS, SEGS, history)
+        self.assertEqual([(acc, rule) for _tid, _at, _credit, acc, rule in got],
+                         [(A, "segment"), (A, "fp"), (B, "fp"), (B, "segment")])
+
     def test_collect_attributes_by_fingerprint_then_by_time(self):
         self.layout()
         rep = pool_usage.collect(None, self.cursor, SEGS, None, extra=self.extra())
+        self.assertEqual(set(rep), {"report_id", "period_start", "period_end", "items"})
+        self.assertEqual(set(rep["items"][0]), {"account_id", "start_at", "end_at", "credit", "turns"})
         got = self.credit_by_account(rep)
         # B：fresh 2 + private 8 按令牌；nodb 16 按时间（T0+700s 在 B 段）
         # A：stale 4 按令牌（按时间会错归给 B）；notoken 32、unknown 64 按时间（T0+100s 在 A 段）
@@ -271,6 +292,47 @@ class AgentFingerprintTests(TempCase):
         with open(os.path.join(self.tmp, pool_agent.STATE_FILE), "w") as f:
             json.dump({"lease": None, "borrowed": [], "segments": []}, f)
         self.assertEqual(pool_agent.load_state(self.tmp)["fps"], [])
+
+
+class AgentHomeTimelineTests(TempCase):
+    def make_tick(self, now):
+        return pool_agent._Tick(lambda _line: None, self.tmp, None, _FakeStore({}), None, clock=lambda: now[0])
+
+    def test_extra_scan_persists_bounded_timelines_without_tokens(self):
+        now = [T0 / 1000]
+        home = os.path.join(self.tmp, "home")
+        tick = self.make_tick(now)
+        with mock.patch.object(pool_usage, "find_extra_homes", return_value=[("g", home)]), \
+             mock.patch.object(pool_usage, "home_fp_info") as info:
+            for i in range(pool_agent.KEEP_HOME_FPS + 1):
+                info.return_value = ("fingerprint-%d" % i, T0 + i)
+                tick.extra_roots()
+        state = pool_agent.load_state(self.tmp)
+        self.assertEqual(len(state["home_fps"][os.path.realpath(home)]), pool_agent.KEEP_HOME_FPS)
+        self.assertEqual(state["home_fps"][os.path.realpath(home)][0][1], "fingerprint-1")
+
+        homes = [os.path.join(self.tmp, "home-%d" % i) for i in range(pool_agent.KEEP_HOME_FP_HOMES + 1)]
+        with mock.patch.object(pool_usage, "find_extra_homes", return_value=[("g", h) for h in homes]), \
+             mock.patch.object(pool_usage, "home_fp_info", side_effect=lambda h: ("fp-" + h, T0)):
+            tick.extra_roots()
+        state = pool_agent.load_state(self.tmp)
+        self.assertEqual(len(state["home_fps"]), pool_agent.KEEP_HOME_FP_HOMES)
+        with open(os.path.join(self.tmp, pool_agent.STATE_FILE), encoding="utf-8") as f:
+            self.assertNotIn(TOK_A, f.read())
+
+    def test_extra_scan_start_is_earlier_seen_or_mtime_clamped_to_previous(self):
+        now = [T0 / 1000 + 10]
+        home = os.path.join(self.tmp, "home")
+        tick = self.make_tick(now)
+        with mock.patch.object(pool_usage, "find_extra_homes", return_value=[("g", home)]), \
+             mock.patch.object(pool_usage, "home_fp_info", return_value=(fp(TOK_A), T0 + 5_000)):
+            tick.extra_roots()
+        now[0] = T0 / 1000 + 20
+        with mock.patch.object(pool_usage, "find_extra_homes", return_value=[("g", home)]), \
+             mock.patch.object(pool_usage, "home_fp_info", return_value=(fp(TOK_B), T0 + 1_000)):
+            tick.extra_roots()
+        timeline = pool_agent.load_state(self.tmp)["home_fps"][os.path.realpath(home)]
+        self.assertEqual(timeline, [[T0 + 5_000, fp(TOK_A)], [T0 + 5_000, fp(TOK_B)]])
 
 
 class ServerCleanTests(unittest.TestCase):
