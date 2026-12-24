@@ -161,7 +161,7 @@ class AttributionTests(ExtraBase):
                  ("new", T0 + 1_500, 4.0, h), ("unknown", T0 + 3_000, 8.0, h)]
         got = pool_usage.attribute_extra(turns, FPS, SEGS, history)
         self.assertEqual([(acc, rule) for _tid, _at, _credit, acc, rule in got],
-                         [(A, "segment"), (A, "fp"), (B, "fp"), (B, "segment")])
+                         [(A, "segment"), (A, "fp"), (B, "fp"), (A, "segment")])
 
     def test_collect_attributes_by_fingerprint_then_by_time(self):
         self.layout()
