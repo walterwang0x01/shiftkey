@@ -326,8 +326,8 @@ class PickOrderTest(Base):
         self.add_acct("b", 5000)
         self.add_people("p1", "p2", "p3", "p4")
         for p in ("p1", "p2", "p3"):
-            self.assertEqual(self.acquire(p).account_id, "a")
-        self.assertEqual(self.pick("p4"), "b")
+            self.assertEqual(self.acquire(p, cfg={"pool_spread": 0}).account_id, "a")
+        self.assertEqual(sch.pick_account(self.conn, "p4", {"pool_spread": 0}, now=self.clock.now()), "b")
 
     def test_tags_limit_groups(self):
         self.add_acct("a", 100, tags=["fin"])
@@ -520,3 +520,40 @@ def _epoch_day(day):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpreadSchedulingTest(Base):
+    def test_spread_prefers_best_remaining_per_device_score(self):
+        self.add_acct("a04", 1000, limit=2000)
+        self.add_acct("a05", 1000.7, limit=2000)
+        self.add_acct("a03", 1422.2, limit=2000)
+        self.add_people("p1", "p2", "p3")
+        cfg = {"pool_spread": 1}
+        got = [sch.acquire(self.conn, p, cfg, now=self.clock.now(), device_id="d-" + p).account_id
+               for p in ("p1", "p2", "p3")]
+        self.assertEqual(got, ["a04", "a05", "a03"])
+
+    def test_spread_off_keeps_legacy_used_first_order(self):
+        self.add_acct("a04", 1000, limit=2000)
+        self.add_acct("a05", 1000.7, limit=2000)
+        self.add_people("p1", "p2", "p3")
+        got = [sch.acquire(self.conn, p, {"pool_spread": 0}, now=self.clock.now(), device_id="d-" + p).account_id
+               for p in ("p1", "p2", "p3")]
+        self.assertEqual(got, ["a04", "a04", "a04"])
+
+
+class RebalanceTest(Base):
+    def test_rebalance_requests_switch_only_for_oldest_dense_lease(self):
+        now = self.clock.now()
+        self.add_acct("A", 1000, limit=2000)
+        self.add_acct("B", 100, limit=2000)
+        self.add_people("p1", "p2", "p3")
+        leases = [sch.acquire(self.conn, p, {"pool_spread": 0}, now=now, device_id="d-" + p).lease["lease_id"]
+                  for p in ("p1", "p2", "p3")]
+        self.clock.advance(sch.REBALANCE_MIN_AGE + 1)
+        result = sch.renew(self.conn, leases[0], "p1", {"pool_spread": 1, "pool_rebalance": 1},
+                           now=self.clock.now(), device_id="d-p1")
+        self.assertEqual((result.action, result.reason), ("switch", sch.REASON_REBALANCE))
+        later = sch.renew(self.conn, leases[1], "p2", {"pool_spread": 1, "pool_rebalance": 1},
+                          now=self.clock.now(), device_id="d-p2")
+        self.assertEqual(later.action, "keep")

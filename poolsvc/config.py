@@ -33,6 +33,8 @@ class Config:
     pool_switch_at: float = 9500.0      # 已用到这条线，续租时返回「请换号」
     pool_stop_at: float = 10000.0       # 到这条线停借
     pool_max_users: int = 3             # 一个号同时在用设备数上限（所有区域合计）
+    pool_spread: int = 1                # 新借/换号时按剩余额度分散设备
+    pool_rebalance: int = 0             # 续租时主动迁移以均衡设备，默认关闭
     lease_ttl_secs: int = 7200          # 租约 2 小时
     grace_secs: int = 1800              # 到期后宽限 30 分钟才放名额
     alert_pool_low_threshold: int = 3   # 可借号少于这个数告警（alerts.py 读）
@@ -62,6 +64,8 @@ class Config:
             raise ValueError("pool_switch_at 必须大于 0 且小于 pool_stop_at")
         if self.pool_max_users < 1:
             raise ValueError("pool_max_users 至少为 1")
+        if self.pool_spread not in (0, 1) or self.pool_rebalance not in (0, 1):
+            raise ValueError("pool_spread 和 pool_rebalance 只能是 0 或 1")
         if self.lease_ttl_secs <= 0 or self.grace_secs < 0:
             raise ValueError("lease_ttl_secs 要大于 0，grace_secs 不能为负")
         if self.quota_read_secs < 60:
@@ -70,7 +74,7 @@ class Config:
             raise ValueError("port 超出范围")
 
 
-TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "lease_ttl_secs", "grace_secs",
+TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "lease_ttl_secs", "grace_secs",
            "alert_pool_low_threshold", "alert_recon_ratio", "alert_offline_secs",
            "idle_review_days", "revoked_device_keep_days")
 

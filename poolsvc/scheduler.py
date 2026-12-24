@@ -22,6 +22,8 @@ DEFAULT_CFG = {
     "pool_switch_at": 9500,       # 已用 >= 此数，在用的人换号
     "pool_stop_at": 10000,        # 已用 >= 此数，停借
     "pool_max_users": 3,          # 一个号（所有区域合计）同时在用设备数上限
+    "pool_spread": 1,             # 新借/换号按剩余额度分散设备
+    "pool_rebalance": 0,          # 续租时主动均衡迁移，默认关闭
     "lease_ttl_secs": 7200,       # 租约 2 小时，续租从当时起重算
     "lease_grace_secs": 1800,     # 到期后再等 30 分钟才放名额
     "renew_interval_secs": 600,   # 建议续租周期
@@ -31,6 +33,11 @@ REASON_QUOTA = "quota_at_switch_line"
 DEVICES_FULL_TEXT = "这个号已有 %d 台设备在用"
 HANDOFF_SECS = 1800         # 一起换号：偏好目标号保留 30 分钟
 SWITCH_RATIO = 0.95         # 换号线 = min(pool_switch_at, 停借线 × 0.95)
+# shortcut: 主动均衡的阈值暂时写死，线上观察后再决定是否配成在线参数。
+REBALANCE_MIN_AGE = 7200
+REBALANCE_GAIN = 1.5
+REBALANCE_MIN_SCORE = 200
+REBALANCE_SPACING = 1800
 
 # 不借出的原因。页面、sk list、借号失败提示都用这一份（lend_state）
 WHY_RELOGIN, WHY_DISABLED, WHY_STOP, WHY_FULL = "needs_relogin", "disabled", "stop_line", "devices_full"
@@ -38,6 +45,7 @@ WHY_TOKEN = "token_refreshing"      # 访问令牌快过期、号池还没刷新
 WHY_TEXT = {WHY_RELOGIN: "需要重新登录", WHY_DISABLED: "已停用", WHY_STOP: "已用到停借线",
             WHY_FULL: DEVICES_FULL_TEXT, WHY_TOKEN: "令牌刷新中，稍后可借"}
 REASON_RELOGIN = "account_needs_relogin"
+REASON_REBALANCE = "rebalance"
 
 
 class SchedulerError(Exception):
@@ -57,6 +65,10 @@ class LeaseMismatch(SchedulerError):
 
 class LeaseRevoked(SchedulerError):
     code = "lease_revoked"
+
+    def __init__(self, message: str = "", reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass
@@ -228,12 +240,12 @@ def _claim(conn, account_id: str, person_id: str, cfg: dict, *, now: float, regi
 # ---------- 租约 ----------
 
 def _lease_row(conn, lease_id: int) -> Optional[dict]:
-    r = conn.execute("SELECT id, account_id, person_id, expires_at, created_at, revoked_at, region, device_id "
+    r = conn.execute("SELECT id, account_id, person_id, expires_at, created_at, revoked_at, region, device_id, end_reason "
                      "FROM leases WHERE id=?", (lease_id,)).fetchone()
     if r is None:
         return None
     return {"id": r[0], "account_id": r[1], "person_id": r[2], "expires_at": r[3],
-            "created_at": r[4], "revoked_at": r[5], "region": r[6], "device_id": r[7]}
+            "created_at": r[4], "revoked_at": r[5], "region": r[6], "device_id": r[7], "end_reason": r[8]}
 
 
 def _view(conn, lease_id: int, cfg: dict) -> dict:
@@ -266,7 +278,7 @@ def check_lease(conn, lease_id: int, person_id: str, cfg: dict, *, now: float,
     if device_id is not None and row["device_id"] is not None and row["device_id"] != device_id:
         raise LeaseMismatch("lease belongs to another device")
     if row["revoked_at"] is not None:
-        raise LeaseRevoked("lease revoked")
+        raise LeaseRevoked("lease revoked", row.get("end_reason"))
     if row["expires_at"] + cfg["lease_grace_secs"] <= now:
         raise LeaseMismatch("lease expired past grace")
     return row
@@ -296,6 +308,15 @@ def _account_state(conn, account_id: str, cfg: dict, *, now: float, region: str 
 
 # ---------- 挑号 ----------
 
+def _spread_score(conn, acct: dict, region: str, cfg: dict, *, now: float):
+    """(读数缺失, -分数, 已用, 最近借出, id)。分数是剩余借出额度 / (设备数 + 1)。"""
+    slot = db.slot_for(conn, acct["id"], region)
+    used, _stale, missing = effective_reading(slot, now)
+    holders = holder_count(conn, acct["id"], cfg, now=now)
+    remaining = max(0.0, lend_line(acct, slot, cfg) - used)
+    return (1 if missing else 0, -(remaining / (holders + 1)), used, acct["last_lease_at"] or 0.0, acct["id"])
+
+
 def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: Iterable = (),
                exclude: Iterable = (), region: str = "", why: Optional[set] = None) -> list:
     """按 v8 6.3 过滤并排好序的候选号（账号 id 列表，第一个最优）。
@@ -317,7 +338,9 @@ def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: It
             continue
         used, _stale, missing = effective_reading(db.slot_for(conn, a["id"], region), now)
         n = holder_count(conn, a["id"], cfg, now=now)
-        ranked.append(((1 if missing else 0, used, n, a["last_lease_at"] or 0.0, a["id"]), a["id"]))
+        key = _spread_score(conn, a, region, cfg, now=now) if cfg.get("pool_spread") else \
+            (1 if missing else 0, used, n, a["last_lease_at"] or 0.0, a["id"])
+        ranked.append((key, a["id"]))
     ranked.sort(key=lambda x: x[0])
     return [aid for _k, aid in ranked]
 
@@ -383,8 +406,41 @@ def acquire(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterab
                        device_id=device_id)
 
 
+def _rebalance_target(conn, lease: dict, cfg: dict, *, now: float, person_groups=()) -> str | None:
+    """返回可迁移目标；仅在 pool_rebalance 开启时调用。
+
+    shortcut: 阈值写死，线上观察后再决定是否做成配置。"""
+    old_id = lease["account_id"]
+    old_n = holder_count(conn, old_id, cfg, now=now)
+    if old_n < 2 or now - lease["created_at"] < REBALANCE_MIN_AGE:
+        return None
+    oldest = conn.execute("SELECT id FROM leases WHERE account_id=? AND revoked_at IS NULL "
+                          "AND expires_at + ? > ? ORDER BY created_at, id LIMIT 1",
+                          (old_id, cfg["lease_grace_secs"], now)).fetchone()
+    if oldest is None or oldest[0] != lease["id"]:
+        return None
+    old = _account(conn, old_id)
+    old_slot = db.slot_for(conn, old_id, lease["region"])
+    old_used = effective_reading(old_slot, now)[0]
+    old_each = max(0.0, lend_line(old, old_slot, cfg) - old_used) / old_n
+    for aid in candidates(conn, lease["person_id"], cfg, now=now, person_groups=person_groups,
+                          exclude={old_id}, region=lease["region"]):
+        target = _account(conn, aid)
+        target_n = holder_count(conn, aid, cfg, now=now)
+        if target_n > old_n - 2:
+            continue
+        recent = conn.execute("SELECT 1 FROM leases WHERE account_id=? AND created_at>? LIMIT 1",
+                              (aid, now - REBALANCE_SPACING)).fetchone()
+        if recent is not None:
+            continue
+        score = -_spread_score(conn, target, lease["region"], cfg, now=now)[1]
+        if score >= REBALANCE_MIN_SCORE and score >= REBALANCE_GAIN * old_each:
+            return aid
+    return None
+
+
 def renew(conn, lease_id: int, person_id: str, cfg=None, *, now: float,
-          device_id: Optional[str] = None) -> RenewResult:
+          device_id: Optional[str] = None, person_groups: Iterable = ()) -> RenewResult:
     """续租（接口 4.3）。调用前路由先把设备报的额度写进槽（db.update_account_usage），租约区域已更新。
     宽限期内也能续。号已用 >= switch_at 或需重新登录时 action=switch。
     租约不属于这个人/过宽限期抛 LeaseMismatch，已撤销抛 LeaseRevoked。"""
@@ -392,6 +448,8 @@ def renew(conn, lease_id: int, person_id: str, cfg=None, *, now: float,
     row = check_lease(conn, lease_id, person_id, cfg, now=now, device_id=device_id)
     _extend(conn, lease_id, cfg, now=now)
     need_switch, reason, _stale = _account_state(conn, row["account_id"], cfg, now=now, region=row["region"])
+    if not need_switch and cfg.get("pool_rebalance") and _rebalance_target(conn, row, cfg, now=now, person_groups=person_groups):
+        need_switch, reason = True, REASON_REBALANCE
     view = _view(conn, lease_id, cfg)
     return RenewResult(action="switch" if need_switch else "keep", reason=reason, lease=view)
 
@@ -404,13 +462,17 @@ def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_
     old = check_lease(conn, lease_id, person_id, cfg, now=now, device_id=device_id)
     skip = set(exclude) | {old["account_id"]}
     dev = device_id or old["device_id"]
-    grant = _claim_handoff(conn, old, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
-                           device_id=dev)
-    if grant is None:
+    if cfg.get("pool_spread"):
         grant = _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
                             region=old["region"], device_id=dev)
-        conn.execute("INSERT OR REPLACE INTO handoffs(account_id, target_account, expires_at) VALUES (?,?,?)",
-                     (old["account_id"], grant.account_id, now + HANDOFF_SECS))
+    else:
+        grant = _claim_handoff(conn, old, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
+                               device_id=dev)
+        if grant is None:
+            grant = _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
+                                region=old["region"], device_id=dev)
+            conn.execute("INSERT OR REPLACE INTO handoffs(account_id, target_account, expires_at) VALUES (?,?,?)",
+                         (old["account_id"], grant.account_id, now + HANDOFF_SECS))
     db.revoke_lease(conn, lease_id, now=now, reason="switched")
     grant.previous_lease_id = lease_id
     return grant
@@ -458,9 +520,9 @@ def revoke_by_person(conn, person_id: str, *, now: float) -> int:
     return db.revoke_leases_of_person(conn, person_id, now=now)
 
 
-def revoke_by_account(conn, account_id: str, *, now: float) -> int:
+def revoke_by_account(conn, account_id: str, *, now: float, reason: str = "revoked") -> int:
     """按号收回：这个号的全部有效租约。返回条数。"""
-    return db.revoke_leases_of_account(conn, account_id, now=now)
+    return db.revoke_leases_of_account(conn, account_id, now=now, reason=reason)
 
 
 def revoke_by_device(conn, device_id: str, *, now: float) -> int:
