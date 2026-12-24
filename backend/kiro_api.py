@@ -136,12 +136,16 @@ def _headers(access_token, target):
 
 
 def _refresh_auth_error(text):
-    """刷新令牌被拒时只认明确的错误码；别把不认识的回包当成具体原因。"""
+    """刷新令牌被拒时只认明确的错误码；别把不认识的回包当成具体原因。
+    令牌被拒（token_rejected）仍用原来那句「登录已过期，要重新登录这个账号」。"""
     error = _json(text).get("error")
+    error = error if isinstance(error, str) else None      # {"error": ["x"]} 这类回包按不认识处理，不抛 TypeError
     known = {
-        "invalid_grant": ("token_rejected", "kiro_api.refresh_token_rejected"),
+        "invalid_grant": ("token_rejected", "kiro_api.relogin"),
+        "expired_token": ("token_rejected", "kiro_api.relogin"),
         "access_denied": ("account_revoked", "kiro_api.refresh_account_revoked"),
         "invalid_client": ("client_invalid", "kiro_api.refresh_client_invalid"),
+        "unauthorized_client": ("client_invalid", "kiro_api.refresh_client_invalid"),
     }.get(error)
     if known:
         reason, key = known

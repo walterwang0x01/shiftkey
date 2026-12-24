@@ -368,7 +368,6 @@ ZH = {
     "kiro_api.missing_backup_info": "备份里缺刷新登录要用的信息，{next}",
     "kiro_api.refresh_failed": "刷新登录失败（HTTP {status}）",
     "kiro_api.refresh_no_token": "刷新登录的回包里没有访问令牌",
-    "kiro_api.refresh_token_rejected": "这个登录的刷新令牌被拒绝了，请重新登录这个账号",
     "kiro_api.refresh_account_revoked": "这个账号的登录已被撤销，请重新登录这个账号",
     "kiro_api.refresh_client_invalid": "这个登录的客户端已失效，请重新登录这个账号",
     "kiro_api.unknown_region": "不认识这个区域",
