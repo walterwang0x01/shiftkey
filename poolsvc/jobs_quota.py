@@ -3,6 +3,7 @@
 每 60 秒跑一次，每次最多读 MAX_PER_RUN 个号，一个一个读（一个号失败不影响别的号）：
   到点：号上最新的读数早于 quota_read_secs（默认 3600 秒）；一个读数都没有的号排最前，一分钟内就读。
   读哪些区域：号上已有槽的区域；还没有槽就读 us-east-1 和 eu-central-1（kiro_login.REGIONS）。
+  发现新区域：每号每天一次、管理员点「刷新」时，对两个区域都问一遍，新开的区域建出格子；平时不变。
   写法和设备上报一致：写「账号 + 区域」的槽，不接受比已有读数低的值（槽的重置日已过且旧读数早于重置日除外），
   读数不比库里旧；槽记下读数时间和来源（read_source = job）。
   令牌：访问令牌还有 MIN_LEFT_SECS 以上就直接用库里的；不够就跳过这个号，刷新留给 jobs_token_refresh（只有它写令牌），下一轮再读。
@@ -24,6 +25,7 @@ log = logging.getLogger("poolsvc")
 MAX_PER_RUN = 5
 RETRY_SECS = 300
 SOURCE = "job"
+DISCOVER_SECS = 86400    # 每个号每天发现一次新区域配置
 COOLDOWN_SECS = 60       # 管理员点「刷新」：同一个号 60 秒内只读一次
 MAX_PARALLEL = 3         # 管理员点「刷新」：最多同时读 3 个号
 WAIT_SECS = 20           # 管理员点「刷新」：整次最多等 20 秒，没读完的留给后台
@@ -72,10 +74,18 @@ def _release(app, aid: str) -> None:
         app.services.setdefault("quota_busy", set()).discard(aid)
 
 
-def _try_read(ctx, aid: str, every: float) -> bool:
-    """读一个号并写「下次可读时刻」（定时任务和管理员刷新共用）。"""
+def _try_read(ctx, aid: str, every: float, force_discover: bool = False) -> bool:
+    """读一个号并写「下次可读时刻」（定时任务和管理员刷新共用）。
+    发现新区域：管理员刷新（force_discover）或距上次成功发现满 DISCOVER_SECS。
+    shortcut: 发现时刻只存内存，重启后重发现一次。"""
+    discovered = ctx.app.services.setdefault("quota_discovered_at", {})
+    tried = ctx.app.services.setdefault("quota_discover_try_at", {})
+    discover = force_discover or (ctx.now - discovered.get(aid, 0) >= DISCOVER_SECS
+                                  and ctx.now - tried.get(aid, 0) >= every)       # 发现失败后的 300 秒重试不再发现
+    if discover:
+        tried[aid] = ctx.now
     try:
-        ok = _read_one(ctx, aid)
+        ok = _read_one(ctx, aid, discover)
     except Exception as e:      # 一个号失败不影响别的号；日志不带令牌和邮箱
         log.warning("quota_read: failed account=%s type=%s", aid, type(e).__name__)
         ok = False
@@ -110,7 +120,7 @@ def read_now(app, now: float, only: str | None = None) -> dict:
     def work(aid):
         c = app.open_conn()
         try:
-            return _try_read(JobContext(app, c, now), aid, app.cfg.quota_read_secs)
+            return _try_read(JobContext(app, c, now), aid, app.cfg.quota_read_secs, force_discover=True)
         finally:
             c.close()
             _release(app, aid)
@@ -142,14 +152,17 @@ def _access_token(ctx, aid: str):
     return short_token._parse(stored)[3]["access_token"]
 
 
-def _read_one(ctx, aid: str) -> bool:
+def _read_one(ctx, aid: str, discover: bool = False) -> bool:
+    """读一个号。discover=True：两个区域都问，有读数的配置照常建格子；成功且两个区域的列表接口都答了 200 才记发现时刻。"""
     conn, now = ctx.conn, ctx.now
-    regions = [s["region"] for s in db.slots_of(conn, aid) if s["region"]] or list(kiro_login.REGIONS)
+    regions = list(kiro_login.REGIONS) if discover else \
+        [s["region"] for s in db.slots_of(conn, aid) if s["region"]] or list(kiro_login.REGIONS)
     access = _access_token(ctx, aid)
     if access is None:
         return False
     post = ctx.app.services.get("kiro_login_post") or kiro_login.http_post
-    items = [p for p in kiro_login.profiles_and_usage(access, post, regions) if p["used"] is not None]
+    diag = []
+    items = [p for p in kiro_login.profiles_and_usage(access, post, regions, diag) if p["used"] is not None]
     if not items:
         log.warning("quota_read: no reading account=%s", aid)
         return False
@@ -159,6 +172,8 @@ def _read_one(ctx, aid: str) -> bool:
         email = next((p["email"] for p in items if p["email"]), None)
         if email:       # 还叫旧自动名的号，拿到邮箱后改成邮箱前缀（人手起的名字不动）
             auto_alias.rename_if_auto(conn, aid, email, now)
+    if discover and all(d["ok"] or d["why"].startswith("200") for d in diag if d["step"] == "profiles"):
+        ctx.app.services.setdefault("quota_discovered_at", {})[aid] = now      # 有接口出错就不记，下次定时读再发现
     return True
 
 

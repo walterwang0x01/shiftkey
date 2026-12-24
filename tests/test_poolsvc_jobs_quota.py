@@ -82,6 +82,7 @@ class ReadTests(QuotaCase):
         self.account("a1")
         db.update_account_usage(self.conn, "a1", used=5, quota_limit=10000, overage=0, reset_day=None,
                                 read_at=self.clock.now() - 4000, region="eu-central-1")
+        self.app.services["quota_discovered_at"] = {"a1": self.clock.now()}      # 今天已发现过：平时读只问已有格子
         self.run_job()
         self.assertEqual({c[0] for c in self.calls if c[0] != "oidc"}, {"eu-central-1"})
 
