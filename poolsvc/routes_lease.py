@@ -13,14 +13,13 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, device_settings, relogin_guard, routes_device_self, scheduler, short_token, usage_probe
+from . import alerts, audit, auth, config, db, device_settings, relogin_guard, routes_device_self, scheduler, short_token, usage_probe
 from .auth import ApiError
 from .http_app import log, rfc3339
 
 SWITCH_REASONS = ("quota_line", "login_failed", "manual")
 DEFAULT_RENEW_INTERVAL_SECS = 600
 FUTURE_READ_SLACK_SECS = 60   # read_at 晚于服务器现在超过这么多秒，改用服务器现在
-ALERT_DEDUP_SECS = 3600     # 同类告警在这段时间内只记一条（没处理的前提下）
 
 
 def usage_handler(conn, identity, report, *, now) -> None:
@@ -140,11 +139,8 @@ def _all_tags(conn) -> list:
 
 
 def _alert(conn, kind: str, target: str, now: float) -> None:
-    """记一条告警（发送归 T11）。同类同对象还没处理的，一小时内不重复记。"""
-    dup = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled=0 AND created_at>?",
-                       (kind, target, now - ALERT_DEDUP_SECS)).fetchone()
-    if dup is None:
-        conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (kind, target, now))
+    """记一条租约路径的告警，保留原来的「未处理且一小时内」去重规则。"""
+    alerts.open_alert(conn, kind, target, now, dedup="hour")
 
 
 def _apply_quota(req, identity, lease: dict, quota, cfg: dict) -> None:

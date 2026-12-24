@@ -44,6 +44,7 @@ CARD_META = {
     ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "sensitive"),
 }
 OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED, ACCOUNT_STOP, RECON_DIFF)   # 这几类：同一对象只要还有一条未处理就不再新记、不再重发
+ALERT_COOLDOWN_SECS = 6 * 3600   # token_invalid 恢复后短时间内再失效，不再额外发卡
 BEIJING = timezone(timedelta(hours=8))
 
 
@@ -61,6 +62,34 @@ def _c(text: str, **item) -> Cond:
 def _day_start(now: float) -> float:
     d = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     return d.timestamp()
+
+
+def open_alert(conn, kind: str, target: str, now: float, *, dedup: str) -> bool:
+    """按已有规则原子地开一条告警。
+
+    dedup 为 open/hour/day，分别保持原来 OPEN_ONCE、租约路由和批处理的语义。
+    token_invalid 另加恢复后的短冷却，防止同一号在恢复和失效之间抖动时反复发卡。
+    """
+    if dedup not in {"open", "hour", "day"}:
+        raise ValueError("unknown alert dedup: %s" % dedup)
+    if kind == TOKEN_INVALID:
+        row = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled_at IS NOT NULL "
+                           "AND handled_at > ? LIMIT 1", (kind, target, now - ALERT_COOLDOWN_SECS)).fetchone()
+        if row is not None:
+            return False
+    if dedup == "open":
+        seen = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled=0", (kind, target)).fetchone()
+    elif dedup == "hour":
+        seen = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled=0 AND created_at>?",
+                            (kind, target, now - 3600)).fetchone()
+    else:
+        day0 = _day_start(now)
+        seen = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND created_at>=? AND created_at<?",
+                            (kind, target, day0, day0 + 86400)).fetchone()
+    if seen is not None:
+        return False
+    conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (kind, target, now))
+    return True
 
 
 def sched_cfg(conn, cfg) -> dict:
@@ -110,13 +139,13 @@ def alert_pool_counts(conn, cfg, now: float) -> tuple:
     return known, unknown
 
 
-def collapse_open_duplicates(conn) -> int:
+def collapse_open_duplicates(conn, now: float | None = None) -> int:
     """一次性清理：OPEN_ONCE 里同一 (类型, 对象) 有多条未处理时只留最新一条，其余标已处理（不删行）。返回标掉几条。"""
     n = 0
     for typ in OPEN_ONCE:
         cur = conn.execute(
-            "UPDATE alerts SET handled=1 WHERE type=? AND handled=0 AND id NOT IN "
-            "(SELECT MAX(id) FROM alerts WHERE type=? AND handled=0 GROUP BY target)", (typ, typ))
+            "UPDATE alerts SET handled=1, handled_at=COALESCE(handled_at, ?) WHERE type=? AND handled=0 AND id NOT IN "
+            "(SELECT MAX(id) FROM alerts WHERE type=? AND handled=0 GROUP BY target)", (now, typ, typ))
         n += cur.rowcount
     return n
 
@@ -157,7 +186,7 @@ def close_account_alerts(conn, aid: str, now: float, actor: str = "system") -> i
         "SELECT id FROM alerts WHERE handled=0 AND type IN (?,?,?) AND (target=? OR target LIKE ?)",
         (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF, aid, aid + "|%"))]
     for i in ids:
-        conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (i,))
+        conn.execute("UPDATE alerts SET handled=1, handled_at=COALESCE(handled_at, ?) WHERE id=?", (now, i))
     if ids:
         audit.write(conn, actor, "alerts_close", aid, after={"closed": len(ids), "reason": "account_removed"}, now=now)
     return len(ids)
@@ -168,7 +197,7 @@ def close_device_alerts(conn, did: str, now: float, actor: str = "system") -> in
     ids = [r[0] for r in conn.execute("SELECT id FROM alerts WHERE handled=0 AND type IN (?,?,?) AND target=?",
                                       (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, CLIENT_UPGRADE_FAILED, did))]
     for i in ids:
-        conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (i,))
+        conn.execute("UPDATE alerts SET handled=1, handled_at=COALESCE(handled_at, ?) WHERE id=?", (now, i))
     if ids:
         audit.write(conn, actor, "alerts_close", did, after={"closed": len(ids), "reason": "device_revoked"}, now=now)
     return len(ids)
@@ -488,10 +517,9 @@ def _send_recovery(conn, app, items: list, now: float, paused=()) -> None:
 
 def check_alerts(conn, app, now: float) -> dict:
     """跑一轮：记新告警、恢复已消失的、发出未发的。返回 {"new": n, "sent": n, "resolved": n}。"""
-    collapse_open_duplicates(conn)
+    collapse_open_duplicates(conn, now)
     _close_gone_device_alerts(conn, now)
     cond = _conditions(conn, app.cfg, now)
-    day0 = _day_start(now)
     new = resolved = 0
     texts = {}
     migrated = _migrate_stop_keys(conn, cond, now)
@@ -499,13 +527,8 @@ def check_alerts(conn, app, now: float) -> dict:
         texts[(typ, target)] = text
         if typ in EXTERNAL_TEXT or (typ, target) in migrated:
             continue        # 外部行已由同步任务记好；改键接上的行不重复记
-        if typ in OPEN_ONCE:
-            seen = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled=0", (typ, target)).fetchone()
-        else:
-            seen = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND created_at >= ? AND created_at < ?",
-                                (typ, target, day0, day0 + 86400)).fetchone()
-        if seen is None:
-            conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (typ, target, now))
+        dedup = "open" if typ in OPEN_ONCE else "day"
+        if open_alert(conn, typ, target, now, dedup=dedup):
             new += 1
     recovered, paused = [], []
     silent = _reported_in_window(conn, now) <= 0       # 全池没上报：差额告警是被暂停检查关掉的，不是差额恢复了
@@ -513,7 +536,7 @@ def check_alerts(conn, app, now: float) -> dict:
     for aid, typ, target, was_sent in conn.execute(
             "SELECT id, type, target, sent FROM alerts WHERE handled=0").fetchall():
         if (typ, target) not in cond:
-            conn.execute("UPDATE alerts SET handled=1 WHERE id=?", (aid,))
+            conn.execute("UPDATE alerts SET handled=1, handled_at=COALESCE(handled_at, ?) WHERE id=?", (now, aid))
             resolved += 1
             owner = target.partition("|")[0]
             if typ in (ACCOUNT_STOP, TOKEN_INVALID, RECON_DIFF) and (

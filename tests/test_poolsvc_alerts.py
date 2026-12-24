@@ -84,7 +84,7 @@ class FiveAlertsTest(AlertCase):
     def test_sync_job_resolves_its_alerts_when_next_run_is_clean(self):
         from poolsvc import jobs_feishu_sync as fs
         fs._alert(self.conn, fs.ALERT_FEISHU_FAILED, "", now=self.clock.now())
-        fs._resolve(self.conn, fs.ALERT_FEISHU_FAILED)
+        fs._resolve(self.conn, fs.ALERT_FEISHU_FAILED, now=self.clock.now())
         self.run_alerts()
         self.assertEqual(self.sent, [])
 
@@ -474,3 +474,21 @@ class RegisterTest(AlertCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TokenInvalidCooldownTest(AlertCase):
+    def test_recently_recovered_token_invalid_stays_quiet_for_six_hours(self):
+        # 跨 UTC 日界：这里不会被“同一天最多一条”的既有规则掩盖。
+        now = 2 * DAY + 23 * 3600
+        self.conn.execute("INSERT INTO alerts(type, target, created_at, sent, handled, handled_at) VALUES (?,?,?,?,?,?)",
+                          (alerts.TOKEN_INVALID, "ok0", now, 1, 1, now))
+        self.assertFalse(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 2 * 3600, dedup="day"))
+        self.assertTrue(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 6 * 3600 + 1, dedup="day"))
+
+    def test_other_day_dedup_rules_are_unchanged(self):
+        now = self.clock.now()
+        self.assertTrue(alerts.open_alert(self.conn, alerts.POOL_LOW, "pool", now, dedup="open"))
+        self.clock.advance(DAY)
+        self.assertFalse(alerts.open_alert(self.conn, alerts.POOL_LOW, "pool", self.clock.now(), dedup="open"))
+        self.assertTrue(alerts.open_alert(self.conn, alerts.ACCOUNT_STOP, "ok0", self.clock.now(), dedup="day"))
+        self.assertFalse(alerts.open_alert(self.conn, alerts.ACCOUNT_STOP, "ok0", self.clock.now(), dedup="day"))

@@ -147,7 +147,8 @@ CREATE TABLE IF NOT EXISTS alerts (
   target TEXT NOT NULL DEFAULT '',
   created_at REAL NOT NULL,
   sent INTEGER NOT NULL DEFAULT 0,
-  handled INTEGER NOT NULL DEFAULT 0
+  handled INTEGER NOT NULL DEFAULT 0,
+  handled_at REAL
 );
 -- 以下三张是登录、配置用的辅助表（v8 第 4 节说「其余实现时补」）
 CREATE TABLE IF NOT EXISTS config (
@@ -268,6 +269,7 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "devices", "upgrade_fail_reason", "TEXT NOT NULL DEFAULT ''")      # 失败原因（一句话）
     _add_col(conn, "devices", "usage_probe", "TEXT")                                  # 最近一次续租带来的 usage_probe（客户端读本机用量读到了什么，JSON）；老客户端不报，为空
     _add_col(conn, "devices", "usage_probe_at", "REAL")                               # 收到它的时刻
+    _add_col(conn, "alerts", "handled_at", "REAL")                                     # 告警恢复/静默收尾的时刻
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")
