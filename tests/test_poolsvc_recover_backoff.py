@@ -109,5 +109,22 @@ class BackoffTest(RecoverCase):
         self.assertEqual(self.fail_cols()[0], 1)
 
 
+@mock.patch.object(relogin_guard, "USE_AS_IS_SECS", 10 ** 12)
+class FailWhyTest(RecoverCase):
+    """审计里的 why 是完整原因句，库里 recover_fail_why 只存短错误码；都不带令牌和原始回包。"""
+
+    def test_audit_has_full_sentence_and_column_has_short_code(self):
+        self.mark("a1")
+        self.oidc = (400, {"error": "invalid_grant", "error_description": "RAW-AWS-BODY-xyz"})
+        self.assertEqual(self.run_job()["still_bad"], ["a1"])
+        raw = self.conn.execute("SELECT after FROM audit WHERE action='account_recover_failed' AND target='a1'").fetchone()[0]
+        after = json.loads(raw)
+        self.assertEqual((after["verdict"], after["why"]), ("dead", "AWS 说长期令牌不能用了：invalid_grant"))
+        self.assertEqual(self.fail_cols()[1], "invalid_grant")
+        for secret in (TS.REFRESH, TS.ACCESS, "RAW-AWS-BODY-xyz", "error_description"):
+            self.assertNotIn(secret, raw)
+            self.assertNotIn(secret, self.fail_cols()[1])
+
+
 if __name__ == "__main__":
     unittest.main()

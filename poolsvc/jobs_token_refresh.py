@@ -114,8 +114,8 @@ def recover_relogin(ctx) -> dict:
                 code = _refresh_error_code(why)
                 conn.execute("UPDATE accounts SET recover_fail_n=?, recover_fail_why=?, recover_fail_at=? WHERE id=?",
                              (fail_n, code[:200], now, aid))
-                audit.write(conn, ACTOR_RECOVER, "account_recover_failed", aid,
-                            after={"verdict": verdict, "why": code or why}, now=now)
+                audit.write(conn, ACTOR_RECOVER, "account_recover_failed", aid,       # 审计写完整原因句，库列只存短码
+                            after={"verdict": verdict, "why": why}, now=now)
             nxt[aid] = now + _recover_retry_secs(fail_n)
             out["still_bad"].append(aid)
             log.warning("relogin_recover: not recovered account=%s verdict=%s why=%s", aid, verdict, why)
