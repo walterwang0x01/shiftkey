@@ -18,6 +18,7 @@ const BASE = '/api/v1/admin/accounts/';
 function SlotCell({ s, t, unread }) {
   if (!s) return unread ? <Typography.Text type="secondary">{t('还没读到', 'Not read yet')}</Typography.Text>
     : <Tooltip title={t('这个区没开通', 'Not enabled in this region')}><span style={{ color: FAINT }}>--</span></Tooltip>;
+  if (s.reading_state === 'relogin_stale') return <Typography.Text type="secondary">{t(`读数过期，最后读数 ${s.reading_at || '--'}，需重新登录`, `Reading stale; last read ${s.reading_at || '--'}; re-login required`)}</Typography.Text>;
   if (!s.reading_at) return <Typography.Text type="secondary">{t('读不到额度', 'No reading')}</Typography.Text>;
   const over = s.overage > 0;
   const p = pctOf(s);
