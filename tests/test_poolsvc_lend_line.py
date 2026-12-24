@@ -119,5 +119,19 @@ class AlertStopAt1900Test(S.PoolCase):
         self.assertIn("到停借线 1900", cond)
 
 
+class StopAtStaysHardCapTest(RenewStopAt1900Test):
+    """stop_at 是硬上限，能不能借看 switch_at：账号页和租约里的 stop_at 仍是 2000。"""
+
+    def test_lend_json_and_lease_keep_hard_cap(self):
+        from poolsvc import alerts as alerts_mod, routes_web_a
+        self.renew("p1-d1", self.lid, self.quota(1950))
+        sc = alerts_mod.sched_cfg(self.conn, self.cfg)
+        out = routes_web_a._lend_json(self.conn, scheduler._account(self.conn, "a1"), "", sc, self.clock.now())
+        self.assertEqual((out["lendable"], out["block_reason"], out["switch_at"], out["stop_at"]),
+                         (False, scheduler.WHY_STOP, 1900.0, 2000.0))
+        st, js = self.renew("p1-d1", self.lid, self.quota(1950))
+        self.assertEqual((st, js["lease"]["switch_at"], js["lease"]["stop_at"]), (200, 1900.0, 2000.0))
+
+
 if __name__ == "__main__":
     unittest.main()

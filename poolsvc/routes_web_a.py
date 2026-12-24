@@ -241,6 +241,8 @@ def _reading_json(sl, now: float, status: str = "available") -> dict:
 def _lend_json(conn, acct: dict, region: str, cfg: dict, now: float) -> dict:
     """能不能借、为什么不借：和借号同一个 scheduler.lend_state，sk list 也读这几个字段。"""
     ok, why = scheduler.lend_state(conn, acct, region, cfg, now=now)
+    # stop_at 是硬上限，能不能借看 switch_at（lend_state 用 scheduler.lend_line = 换号线）。
+    # stop_at 的值和接口都不变；发给设备的租约 stop_at 也仍是硬上限（scheduler._view）。
     sw, st = scheduler.lines(acct, db.slot_for(conn, acct["id"], region), cfg)
     return {"lendable": ok, "why": why, "block_reason": why, "why_text": scheduler.why_text(why, cfg), "switch_at": sw, "stop_at": st,
             "max_devices": int(cfg["pool_max_users"])}
