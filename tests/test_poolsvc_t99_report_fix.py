@@ -1,7 +1,7 @@
 """号池报告修复（T99）：月底预测用剩余额度、日均按记录天数、每日图第一天不漏、停借次数按号区去重、差额表排除已移出的号。
 
 数字取自线上排查（2026-12-23 10:00 北京时间）：loopool-02 当天 45.16、03 当天 308.85、05 当天 11.47，
-kiro-01 美国 676.33，loopool-01 27.25；还能借的号合计约 5,694。
+kiro-01 美国 676.33，loopool-01 27.25；还能借的号合计约 4,994。
 """
 import unittest
 from types import SimpleNamespace
@@ -61,7 +61,7 @@ class ForecastTest(Live):
         self.assertAlmostEqual(self.fc()["remaining_quota"], REMAINING - 1691.15, places=2)
 
     def test_real_numbers_say_not_enough(self):
-        """剩余可借约 5,694，近 7 天日均约 755，到月底还有约 8.6 天：要用约 6,477，不够。旧算法拿 45,000 比，说「够」。"""
+        """剩余可借约 4,994，近 7 天日均约 755，到月底还有约 8.6 天：要用约 6,477，不够。旧算法拿 45,000 比，说「够」。"""
         self.snapshots()
         f = self.fc()
         self.assertAlmostEqual(f["used_so_far"], 44415.59, places=2)            # T110：已用含接入前用量（基线），和页面头部同口径

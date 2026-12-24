@@ -472,10 +472,6 @@ class RegisterTest(AlertCase):
         self.assertEqual(len(self.sent), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TokenInvalidCooldownTest(AlertCase):
     def test_recently_recovered_token_invalid_stays_quiet_for_six_hours(self):
         # 跨 UTC 日界：这里不会被“同一天最多一条”的既有规则掩盖。
@@ -518,3 +514,7 @@ class AccountStopReloginTest(AlertCase):
         out = self.run_alerts()
         self.assertGreaterEqual(out["resolved"], 1)
         self.assertEqual(self.rows(alerts.ACCOUNT_STOP), [(alerts.ACCOUNT_STOP, "ok0", 1, 1)])
+
+
+if __name__ == "__main__":
+    unittest.main()
