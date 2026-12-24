@@ -334,20 +334,24 @@ def _expiry_of(token: str):
         return None
 
 
+# 号回到可借时清掉自动恢复的失败计数（jobs_token_refresh.recover_relogin 按它退避）
+RECOVER_FAIL_CLEAR = "recover_fail_n=0, recover_fail_why='', recover_fail_at=NULL"
+
+
 def upsert_account(conn, key: bytes, account_id: str, alias: str, token: str, *, now: float,
                    tags=None) -> bool:
     """入池或更新令牌。令牌加密后才落库。返回 True 表示新增，False 表示更新。
 
-    更新时：换令牌，状态回到可借；已有的用量读数、标签（tags 为 None 时）保持不变。"""
+    更新时：换令牌，状态回到可借，自动恢复的失败计数清零；已有的用量读数、标签（tags 为 None 时）保持不变。"""
     cipher = crypto.encrypt(key, token, _aad(account_id))
     exists = conn.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone()
     if exists:
         if tags is None:
-            conn.execute("UPDATE accounts SET alias=?, token_cipher=?, status='available', updated_at=? "
-                         "WHERE id=?", (alias, cipher, now, account_id))
+            conn.execute("UPDATE accounts SET alias=?, token_cipher=?, status='available', updated_at=?, "
+                         + RECOVER_FAIL_CLEAR + " WHERE id=?", (alias, cipher, now, account_id))
         else:
             conn.execute("UPDATE accounts SET alias=?, token_cipher=?, status='available', tags=?, "
-                         "updated_at=? WHERE id=?",
+                         "updated_at=?, " + RECOVER_FAIL_CLEAR + " WHERE id=?",
                          (alias, cipher, json.dumps(list(tags), ensure_ascii=False), now, account_id))
         conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=?", (_expiry_of(token), account_id))
         return False
@@ -423,7 +427,8 @@ def delete_account(conn, account_id: str) -> bool:
 def set_account_status(conn, account_id: str, status: str, *, now: float) -> bool:
     if status not in ACCOUNT_STATUSES:
         raise ValueError("bad account status: %s" % status)
-    cur = conn.execute("UPDATE accounts SET status=?, updated_at=? WHERE id=?", (status, now, account_id))
+    clear = ", " + RECOVER_FAIL_CLEAR if status == "available" else ""      # 回到可借：自动恢复的失败计数清零
+    cur = conn.execute("UPDATE accounts SET status=?, updated_at=?" + clear + " WHERE id=?", (status, now, account_id))
     return cur.rowcount == 1
 
 

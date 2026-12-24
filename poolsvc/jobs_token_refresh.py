@@ -129,8 +129,8 @@ def recover_relogin(ctx) -> dict:
                             after={"verdict": verdict, "why": why}, now=now)
             continue
         with db.tx(conn):
-            if conn.execute("UPDATE accounts SET status='available', updated_at=?, recover_fail_n=0, "
-                            "recover_fail_why='', recover_fail_at=NULL WHERE id=? AND status='relogin'", (now, aid)).rowcount:
+            if conn.execute("UPDATE accounts SET status='available', updated_at=?, " + db.RECOVER_FAIL_CLEAR
+                            + " WHERE id=? AND status='relogin'", (now, aid)).rowcount:
                 audit.write(conn, ACTOR_RECOVER, "account_recovered", aid, before={"status": "relogin"},
                             after={"status": "available", "why": why}, now=now)
                 out["recovered"].append(aid)
