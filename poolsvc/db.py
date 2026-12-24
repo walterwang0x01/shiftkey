@@ -259,6 +259,7 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "usage", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "leases", "device_id", "TEXT")
     _add_col(conn, "leases", "end_reason", "TEXT")
+    _add_col(conn, "leases", "home_region", "TEXT NOT NULL DEFAULT ''")      # 跨区域借出时设备自己的区域；空 = 和 region 相同
     for col, ddl in (("revoked_at", "REAL"), ("revoked_by", "TEXT"), ("deleted_at", "REAL"), ("deleted_by", "TEXT")):
         _add_col(conn, "devices", col, ddl)
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")

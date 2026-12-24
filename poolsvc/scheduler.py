@@ -24,6 +24,7 @@ DEFAULT_CFG = {
     "pool_max_users": 3,          # 一个号（所有区域合计）同时在用设备数上限
     "pool_spread": 1,             # 新借/换号按剩余额度分散设备
     "pool_rebalance": 0,          # 续租时主动均衡迁移，默认关闭
+    "pool_cross_region": 0,       # 设备所在区域没号可借时，借另一个区域有额度的格子；默认关闭
     "lease_ttl_secs": 7200,       # 租约 2 小时，续租从当时起重算
     "lease_grace_secs": 1800,     # 到期后再等 30 分钟才放名额
     "renew_interval_secs": 600,   # 建议续租周期
@@ -227,8 +228,8 @@ def holder_count(conn, account_id: str, cfg: dict, *, now: float) -> int:
 
 
 _CLAIM_SQL = """
-INSERT INTO leases(account_id, person_id, expires_at, created_at, region, device_id)
-SELECT ?1, ?2, ?3, ?4, ?7, ?8
+INSERT INTO leases(account_id, person_id, expires_at, created_at, region, device_id, home_region)
+SELECT ?1, ?2, ?3, ?4, ?7, ?8, ?9
 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND status = 'available')
   AND NOT EXISTS (SELECT 1 FROM leases WHERE account_id = ?1
                   AND (CASE WHEN ?8 IS NULL THEN person_id = ?2 ELSE device_id = ?8 END)
@@ -239,13 +240,14 @@ WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND status = 'available')
 
 
 def _claim(conn, account_id: str, person_id: str, cfg: dict, *, now: float, region: str = "",
-           device_id: Optional[str] = None) -> Optional[int]:
+           device_id: Optional[str] = None, home_region: str = "") -> Optional[int]:
     """占一个名额（一台设备一个）。条件和插入在同一条语句里，并发抢最后一个名额只会成一个。
     返回新租约号；名额满、号不可借、或这台设备在这个号上已有租约时返回 None。
-    device_id 为空时按人去重（只有测试造数据这样用）。"""
+    device_id 为空时按人去重（只有测试造数据这样用）。
+    home_region：跨区域借出时设备自己所在的区域；空 = 和 region 相同。"""
     cur = conn.execute(_CLAIM_SQL, (account_id, person_id, now + cfg["lease_ttl_secs"], now,
                                     int(cfg["pool_max_users"]), cfg["lease_grace_secs"], region or "",
-                                    device_id))
+                                    device_id, home_region if home_region != region else ""))
     if cur.rowcount != 1:
         return None
     conn.execute("UPDATE accounts SET last_lease_at=? WHERE id=?", (now, account_id))
@@ -255,12 +257,13 @@ def _claim(conn, account_id: str, person_id: str, cfg: dict, *, now: float, regi
 # ---------- 租约 ----------
 
 def _lease_row(conn, lease_id: int) -> Optional[dict]:
-    r = conn.execute("SELECT id, account_id, person_id, expires_at, created_at, revoked_at, region, device_id, end_reason "
-                     "FROM leases WHERE id=?", (lease_id,)).fetchone()
+    r = conn.execute("SELECT id, account_id, person_id, expires_at, created_at, revoked_at, region, device_id, end_reason, "
+                     "home_region FROM leases WHERE id=?", (lease_id,)).fetchone()
     if r is None:
         return None
     return {"id": r[0], "account_id": r[1], "person_id": r[2], "expires_at": r[3],
-            "created_at": r[4], "revoked_at": r[5], "region": r[6], "device_id": r[7], "end_reason": r[8]}
+            "created_at": r[4], "revoked_at": r[5], "region": r[6], "device_id": r[7], "end_reason": r[8],
+            "home_region": r[9] or ""}
 
 
 def _view(conn, lease_id: int, cfg: dict) -> dict:
@@ -362,6 +365,31 @@ def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: It
     return [aid for _k, aid in ranked]
 
 
+def cross_candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: Iterable = (),
+                     exclude: Iterable = (), home_region: str = "") -> list:
+    """pool_cross_region 开着、设备所在区域一个候选都没有时：对每个号的其他区域格子各判一次，返回 (号, 区域) 对，
+    第一个最优。只借上限大于 0、该号没开允许超额的格子；借出线照 lines() 算，已超额或到线的格子 lend_state 不放行。
+    排序键和 candidates 一致（同一个 _spread_score 口径）。"""
+    skip = set(exclude)
+    ranked = []
+    for r in conn.execute("SELECT %s FROM accounts" % ACCOUNT_COLS).fetchall():
+        a = _acct_row(r)
+        if a["id"] in skip or a["allow_overage"] or not _tags_ok(a["tags"], person_groups):
+            continue
+        for slot in db.slots_of(conn, a["id"]):
+            other = slot["region"]
+            if not other or other == home_region or not (slot["limit"] or 0) > 0:
+                continue
+            if not lend_state(conn, a, other, cfg, now=now)[0]:
+                continue
+            used, _stale, missing = effective_reading(slot, now)
+            key = _spread_score(conn, a, other, cfg, now=now) if cfg.get("pool_spread") else \
+                (1 if missing else 0, used, holder_count(conn, a["id"], cfg, now=now), a["last_lease_at"] or 0.0, a["id"])
+            ranked.append((key, a["id"], other))
+    ranked.sort(key=lambda x: x[0])
+    return [(aid, other) for _k, aid, other in ranked]
+
+
 def pick_account(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterable = (),
                  exclude: Iterable = (), region: str = "") -> Optional[str]:
     """只挑不占。没有可借的返回 None。"""
@@ -381,13 +409,22 @@ def _claim_best(conn, person_id: str, cfg: dict, *, now: float, person_groups, e
                 device_id=None) -> Grant:
     """按顺序试候选号，占名额失败（被别人抢先）就试下一个。都不行抛 NoAvailableAccount。"""
     why: set = set()
-    for aid in candidates(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=exclude,
-                          region=region, why=why):
+    cands = candidates(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=exclude,
+                       region=region, why=why)
+    for aid in cands:
         lid = _claim(conn, aid, person_id, cfg, now=now, region=region, device_id=device_id)
         if lid is not None:
             _u, stale, _m = effective_reading(db.slot_for(conn, aid, region), now)
             return Grant(lease=_view(conn, lid, cfg), account_id=aid, reading_stale=stale)
         why.add(WHY_FULL)           # 刚被别人抢满
+    if not cands and region and cfg.get("pool_cross_region"):
+        for aid, other in cross_candidates(conn, person_id, cfg, now=now, person_groups=person_groups,
+                                           exclude=exclude, home_region=region):
+            lid = _claim(conn, aid, person_id, cfg, now=now, region=other, device_id=device_id, home_region=region)
+            if lid is not None:
+                _u, stale, _m = effective_reading(db.slot_for(conn, aid, other), now)
+                return Grant(lease=_view(conn, lid, cfg), account_id=aid, reading_stale=stale)
+            why.add(WHY_FULL)
     raise no_account(why, cfg)
 
 
@@ -406,9 +443,9 @@ def acquire(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterab
                         "AND expires_at + ? > ? ORDER BY id" % key, (val, cfg["lease_grace_secs"], now)).fetchall()
     for (lid,) in rows:
         lease = _lease_row(conn, lid)
-        if region and lease["region"] != region:
-            conn.execute("UPDATE leases SET region=? WHERE id=?", (region, lid))
-            lease["region"] = region
+        if region and lease["region"] != region and lease["home_region"] != region:     # 跨区域租约：设备区域 = 它的 home_region 时不改回
+            conn.execute("UPDATE leases SET region=?, home_region='' WHERE id=?", (region, lid))
+            lease["region"], lease["home_region"] = region, ""
         need_switch, _reason, stale = _account_state(conn, lease["account_id"], cfg, now=now,
                                                      region=lease["region"])
         if need_switch:
@@ -479,15 +516,18 @@ def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_
     old = check_lease(conn, lease_id, person_id, cfg, now=now, device_id=device_id)
     skip = set(exclude) | {old["account_id"]}
     dev = device_id or old["device_id"]
+    home = old["home_region"] or old["region"]        # 先按设备自己的区域挑，没有再跨区域（开关开着时）
     if cfg.get("pool_spread"):
         grant = _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
-                            region=old["region"], device_id=dev)
+                            region=home, device_id=dev)
     else:
-        grant = _claim_handoff(conn, old, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
-                               device_id=dev)
+        grant = None
+        if home == old["region"]:       # 一起换号只在新旧区域相同时用
+            grant = _claim_handoff(conn, old, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
+                                   device_id=dev)
         if grant is None:
             grant = _claim_best(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
-                                region=old["region"], device_id=dev)
+                                region=home, device_id=dev)
             conn.execute("INSERT OR REPLACE INTO handoffs(account_id, target_account, expires_at) VALUES (?,?,?)",
                          (old["account_id"], grant.account_id, now + HANDOFF_SECS))
     db.revoke_lease(conn, lease_id, now=now, reason="switched")

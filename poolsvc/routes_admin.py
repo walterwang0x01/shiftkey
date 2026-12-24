@@ -22,7 +22,7 @@ RENEW_INTERVAL_SECS = 600   # shortcut: 与 routes_lease.DEFAULT_RENEW_INTERVAL_
 
 # 可改的配置项和各自的类型、下限（下限为开区间外：值必须大于 low，pool_max_users 例外按 >=1）
 # pool_max_users：一个号同时在用设备数上限（键名沿用，含义从人数改为设备数）
-WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "alert_pool_low_threshold",
+WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "pool_cross_region", "alert_pool_low_threshold",
             "alert_recon_ratio", "alert_offline_secs", "revoked_device_keep_days")
 READONLY = ("lease_ttl_secs", "grace_secs", "idle_review_days")
 _ROLE_OUT = {"admin": "admin", "viewer": "viewer", "user": "member"}
@@ -259,7 +259,7 @@ def _invalid(msg):
 def _check_value(key, value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _invalid("%s 必须是数字" % key)
-    if key in ("pool_spread", "pool_rebalance"):
+    if key in ("pool_spread", "pool_rebalance", "pool_cross_region"):
         if value != int(value) or value not in (0, 1):
             raise _invalid("%s 必须是 0 或 1" % key)
         return int(value)

@@ -69,6 +69,7 @@ def _cfg(req) -> dict:
         "pool_max_users": config.get(conn, cfg, "pool_max_users"),
         "pool_spread": config.get(conn, cfg, "pool_spread"),
         "pool_rebalance": config.get(conn, cfg, "pool_rebalance"),
+        "pool_cross_region": config.get(conn, cfg, "pool_cross_region"),
         "lease_ttl_secs": config.get(conn, cfg, "lease_ttl_secs"),
         "lease_grace_secs": config.get(conn, cfg, "grace_secs"),
         "renew_interval_secs": DEFAULT_RENEW_INTERVAL_SECS,
