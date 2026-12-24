@@ -19,7 +19,7 @@ US, EU = "us-east-1", "eu-central-1"
 SLOTS = (("lp01", US, 1000, 131.26), ("lp02", US, 1000, 45.16), ("lp03", US, 1000, 308.85),
          ("lp05", US, 1000, 11.47), ("lp04", US, 1000, 1000), ("k01", US, 10000, 7808.85),
          ("k01", EU, 10000, 10000), ("k02", US, 10000, 15110), ("k02", EU, 10000, 10000))
-REMAINING = 868.74 + 954.84 + 691.15 + 988.53 + 2191.15          # 没停借的槽还能借的合计 5694.41
+REMAINING = 818.74 + 904.84 + 641.15 + 938.53 + 1691.15          # 借出线以下槽还能借的合计 4994.41
 
 
 class Live(S.SnapCase):
@@ -58,7 +58,7 @@ class ForecastTest(Live):
         self.assertAlmostEqual(f["remaining_quota"], REMAINING, places=2)
         self.assertEqual(f["quota_total"], 1000 * 5 + 10000 * 4)               # 总额度 45,000 还在
         db.wipe_account_token(self.conn, "k01", now=NOW)                        # 移出后它的槽不再算
-        self.assertAlmostEqual(self.fc()["remaining_quota"], REMAINING - 2191.15, places=2)
+        self.assertAlmostEqual(self.fc()["remaining_quota"], REMAINING - 1691.15, places=2)
 
     def test_real_numbers_say_not_enough(self):
         """剩余可借约 5,694，近 7 天日均约 755，到月底还有约 8.6 天：要用约 6,477，不够。旧算法拿 45,000 比，说「够」。"""

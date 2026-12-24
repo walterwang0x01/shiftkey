@@ -234,9 +234,9 @@ class NewCardFormatTest(CardCase):
         self.assertIn("美国", flat)
         self.assertIn("欧洲", flat)
         self.assertNotIn("15110.85", flat)
-        self.assertIn("15,110.9 / 10,000", flat)
-        self.assertIn("超 51%", flat)
-        self.assertIn("10,000 / 10,000", flat)
+        self.assertIn("15,110.9 / 9,500", flat)
+        self.assertIn("超 59%", flat)
+        self.assertIn("10,000 / 9,500", flat)
         self.assertEqual(sum("怎么处理" in m for m in self.md()), 1)
 
     def test_note_has_beijing_time_and_english_text_is_present(self):

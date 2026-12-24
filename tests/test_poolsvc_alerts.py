@@ -116,8 +116,8 @@ class FiveAlertsTest(AlertCase):
         self.run_alerts()
         self.assertEqual(self.rows(alerts.POOL_LOW), [(alerts.POOL_LOW, "pool", 1, 0)])
 
-    def test_just_below_stop_line_no_alert(self):
-        db.update_account_usage(self.conn, "ok0", used=9999, quota_limit=10000, overage=0,
+    def test_just_below_lending_line_no_alert(self):
+        db.update_account_usage(self.conn, "ok0", used=9499, quota_limit=10000, overage=0,
                                 reset_day=None, read_at=self.clock.now())
         self.run_alerts()
         self.assertEqual(self.rows(), [])

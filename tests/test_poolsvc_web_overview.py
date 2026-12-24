@@ -80,11 +80,11 @@ class OverviewTest(WebBase):
     def test_numbers_match_database(self):
         now = self.clock.now()
         self.add_account("a1", used=100)                       # 可借
-        self.add_account("a2", used=10000)                     # 到线停借
+        self.add_account("a2", used=10000)                     # 到借出线停借
         self.add_account("a3", status="relogin")               # 需重新登录
         self.add_account("a4", status="disabled")              # 不计
         self.add_account("a5", used=50)                        # 名额满（3 人）不算可借
-        self.add_account("a6", used=9999)                      # 没到线，可借
+        self.add_account("a6", used=9999)                      # 超过借出线，停借
         for i in range(3):
             db.add_person(self.conn, "m%d" % i, "成员", now=now)
             self.assertIsNotNone(S.claim_lease(self.conn, "a5", "m%d" % i, now=now, ttl=HOUR))
@@ -98,8 +98,8 @@ class OverviewTest(WebBase):
         self.conn.execute("INSERT INTO alerts(type,target,created_at,handled) VALUES('token_invalid','a3',?,1)", (now - 9,))
 
         d = self.get_json("/api/v1/web/overview")
-        self.assertEqual(d["available_accounts"], 2)
-        self.assertEqual(d["stopped_accounts"], 1)
+        self.assertEqual(d["available_accounts"], 1)
+        self.assertEqual(d["stopped_accounts"], 2)
         self.assertEqual(d["needs_relogin_accounts"], 1)
         self.assertEqual(d["online_devices"], 1)
         self.assertEqual(d["month_usage_total"], 20.0)

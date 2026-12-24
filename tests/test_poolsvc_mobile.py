@@ -17,7 +17,10 @@ class MobileShellTest(unittest.TestCase):
         block = m.group(1)
         for need in (".ant-table-thead", "attr(data-label)", "tr.ant-table-row", "ant-table-cell-fix-left", "min-width: 0 !important"):
             self.assertIn(need, block)
-        self.assertNotIn("attr(data-label)", self.css.replace(block, ""), "卡片样式不能漏到宽屏")
+        tablet = re.search(r"@media \(min-width: 576px\) and \(max-width: 1023px\) \{(.*?)\n\}", self.css, re.S)
+        self.assertIsNotNone(tablet, "人员表的平板卡片样式块不见了")
+        other = self.css.replace(block, "").replace(tablet.group(0), "")
+        self.assertNotIn("attr(data-label)", other, "卡片样式不能漏到宽屏")
 
     def test_people_cards_on_tablet_only(self):
         people = W.page("People")
