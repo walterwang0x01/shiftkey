@@ -129,7 +129,8 @@ class RemoveRouteTest(A.AlertCase):
     def req(self, aid, body=None):
         from types import SimpleNamespace
         return SimpleNamespace(conn=self.conn, params={"account_id": aid}, now=self.clock.now(),
-                               identity=SimpleNamespace(person_id="pa"), json=lambda: body or {})
+                               identity=SimpleNamespace(person_id="pa"), json=lambda: body or {},
+                               body=b"{}" if body else b"")
 
     def test_remove_then_delete_close_alerts_and_stay_silent(self):
         from poolsvc import routes_accounts
