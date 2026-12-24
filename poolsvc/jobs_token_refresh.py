@@ -31,8 +31,11 @@ def refresh_due(ctx) -> dict:
     out = {"refreshed": [], "relogin": [], "retry": [], "conflict": []}
     rows = conn.execute("SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0 ORDER BY id").fetchall()
     for (aid,) in rows:
-        with account_lock.of(aid):      # 和号池验号共用：同一个号同一时刻只有一边刷新
-            _refresh_one(ctx, conn, post, aid, now, out)
+        try:
+            with account_lock.of(ctx.app.cfg.data_dir, aid):      # 同机多进程下也只允许一边刷新
+                _refresh_one(ctx, conn, post, aid, now, out)
+        except account_lock.LockTimeout:
+            out["retry"].append(aid)
     return out
 
 
