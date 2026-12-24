@@ -236,5 +236,21 @@ def http_ts(ts):
     return rfc3339(ts)
 
 
+class ReloginReadingStateTest(AccountsDataTest):
+    def test_relogin_reading_is_always_stale_and_tagged(self):
+        now = self.clock.now()
+        self.add_account("a1", status="relogin", used=321, limit=1000, read_at=now)
+        item = self.items()["items"][0]
+        self.assertEqual((item["reading_state"], item["reading_stale"]), ("relogin_stale", True))
+        self.assertEqual((item["slots"][0]["reading_state"], item["slots"][0]["reading_stale"]), ("relogin_stale", True))
+
+
+class ReloginReadingPageTest(AccountsPageSourceTest):
+    def test_relogin_stale_uses_bilingual_unavailable_reading_text(self):
+        # 文字在 lib/accounts.js 的 reloginReadingText 里（accounts.test.js 断言中英文）；页面先走这句再看有没有读数
+        self.assertIn("const relogin = reloginReadingText(s);", self.src)
+        self.assertLess(self.src.index("reloginReadingText(s)"), self.src.index("if (!s.reading_at)"))
+
+
 if __name__ == "__main__":
     unittest.main()

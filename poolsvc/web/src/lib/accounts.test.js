@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stOf, sortAccounts, summarize, stopReason, overPct } from './accounts.js';
+import { stOf, sortAccounts, summarize, stopReason, overPct, reloginReadingText } from './accounts.js';
 
 const slot = (region, used, extra = {}) => ({ region, used, limit: 10000, overage: Math.max(0, used - 10000), reading_at: 'x', lendable: used < 10000, block_reason: used >= 10000 ? 'stop_line' : null, why_text: used >= 10000 ? '已用到停借线' : '', ...extra });
 const acct = (alias, slots, extra = {}) => ({ alias, status: 'available', removed: false, device_count: 0, slots, ...extra });
@@ -45,4 +45,13 @@ test('超额百分比和停借原因', () => {
   assert.equal(overPct({ limit: 0, overage: 5 }), 0);
   assert.deepEqual(stopReason(kiro02, (r) => r), ['两个区都到停借线', 'Both regions at the stop line']);
   assert.equal(stopReason(kiro01, (r) => r), null);
+});
+
+test('需重新登录的号：读数写过期和最后读数时间，中英文都有；别的读数不走这句', () => {
+  assert.deepEqual(reloginReadingText({ reading_state: 'relogin_stale', reading_at: '2026-05-01T08:00:00Z' }),
+    ['读数过期，最后读数 2026-05-01T08:00:00Z，需重新登录', 'Reading stale; last read 2026-05-01T08:00:00Z; re-login required']);
+  assert.deepEqual(reloginReadingText({ reading_state: 'relogin_stale', reading_at: null }),
+    ['读数过期，最后读数 --，需重新登录', 'Reading stale; last read --; re-login required']);
+  assert.equal(reloginReadingText({ reading_state: 'stale', reading_at: 'x' }), null);
+  assert.equal(reloginReadingText({ reading_state: 'ok', reading_at: 'x' }), null);
 });

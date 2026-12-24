@@ -7,7 +7,7 @@ import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import AddAccountModal from '../components/AddAccount.jsx';
 import { fmt, pctOf, regionName, ago, labelsValid, noReading } from '../lib/format.js';
-import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason, deviceUsers, summaryType } from '../lib/accounts.js';
+import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason, deviceUsers, summaryType, reloginReadingText } from '../lib/accounts.js';
 import { takeFocus } from '../lib/focus.js';
 import { leaseEndText } from '../lib/lease.js';
 
@@ -18,7 +18,8 @@ const BASE = '/api/v1/admin/accounts/';
 function SlotCell({ s, t, unread }) {
   if (!s) return unread ? <Typography.Text type="secondary">{t('还没读到', 'Not read yet')}</Typography.Text>
     : <Tooltip title={t('这个区没开通', 'Not enabled in this region')}><span style={{ color: FAINT }}>--</span></Tooltip>;
-  if (s.reading_state === 'relogin_stale') return <Typography.Text type="secondary">{t(`读数过期，最后读数 ${s.reading_at || '--'}，需重新登录`, `Reading stale; last read ${s.reading_at || '--'}; re-login required`)}</Typography.Text>;
+  const relogin = reloginReadingText(s);
+  if (relogin) return <Typography.Text type="secondary">{t(...relogin)}</Typography.Text>;
   if (!s.reading_at) return <Typography.Text type="secondary">{t('读不到额度', 'No reading')}</Typography.Text>;
   const over = s.overage > 0;
   const p = pctOf(s);
