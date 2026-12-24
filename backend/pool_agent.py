@@ -471,8 +471,17 @@ class _Tick:
             save_state(self.state, self.root)
         return ok
 
+    def _account_removed(self):
+        """账号被移出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。"""
+        self.state["lease"] = None
+        self.state["login_failed"] = False
+        self.state["install_failed"] = False
+        save_state(self.state, self.root)
+        self.say("pool.agent_account_removed")
+        self.acquire()
+
     def quick_check(self):
-        """每分钟的轻量检查：被吊销或租约被收回就删本机借来的号。连不上、被拒、老服务都静默，等下一次。"""
+        """每分钟轻量检查。只有账号被移除才同轮重新借；其他收回仍按原样只清理本机借号。"""
         lease = self.state["lease"]
         if not lease or not lease.get("lease_id") or not self.state["borrowed"]:
             return
@@ -480,7 +489,10 @@ class _Tick:
         if res.kind == pool_client.NOT_YOURS:
             self.not_yours(res)
         elif res.kind == pool_client.OK and (res.data or {}).get("status") == "lease_revoked":
-            self.not_yours(pool_client.Result(pool_client.NOT_YOURS, code="lease_revoked"))
+            if (res.data or {}).get("reason") == "account_removed":
+                self._account_removed()
+            else:
+                self.not_yours(pool_client.Result(pool_client.NOT_YOURS, code="lease_revoked"))
 
     def acquire(self):
         kw = {"usage_report": self.report}

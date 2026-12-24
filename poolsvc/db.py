@@ -548,10 +548,10 @@ def revoke_lease(conn, lease_id: int, *, now: float, reason: str | None = None) 
     return cur.rowcount == 1
 
 
-def revoke_leases_of_account(conn, account_id: str, *, now: float) -> int:
+def revoke_leases_of_account(conn, account_id: str, *, now: float, reason: str = "revoked") -> int:
     """收回某号的全部有效租约，返回条数。"""
-    return conn.execute("UPDATE leases SET revoked_at=?, end_reason='revoked' WHERE account_id=? AND revoked_at IS NULL",
-                        (now, account_id)).rowcount
+    return conn.execute("UPDATE leases SET revoked_at=?, end_reason=? WHERE account_id=? AND revoked_at IS NULL",
+                        (now, reason, account_id)).rowcount
 
 
 def revoke_leases_of_person(conn, person_id: str, *, now: float) -> int:

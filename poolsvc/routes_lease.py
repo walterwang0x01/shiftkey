@@ -43,8 +43,9 @@ def _mapped(fn):
             return fn(req)
         except scheduler.LeaseMismatch:
             raise ApiError(409, "lease_mismatch", "租约不是你的")
-        except scheduler.LeaseRevoked:
-            raise ApiError(409, "lease_revoked", "租约已被撤销")
+        except scheduler.LeaseRevoked as e:
+            details = {"reason": e.reason} if e.reason == "account_removed" else None
+            raise ApiError(409, "lease_revoked", "租约已被撤销", details)
     wrapper.__name__ = fn.__name__
     wrapper.__doc__ = fn.__doc__
     return wrapper
@@ -66,6 +67,8 @@ def _cfg(req) -> dict:
         "pool_switch_at": config.get(conn, cfg, "pool_switch_at"),
         "pool_stop_at": config.get(conn, cfg, "pool_stop_at"),
         "pool_max_users": config.get(conn, cfg, "pool_max_users"),
+        "pool_spread": config.get(conn, cfg, "pool_spread"),
+        "pool_rebalance": config.get(conn, cfg, "pool_rebalance"),
         "lease_ttl_secs": config.get(conn, cfg, "lease_ttl_secs"),
         "lease_grace_secs": config.get(conn, cfg, "grace_secs"),
         "renew_interval_secs": DEFAULT_RENEW_INTERVAL_SECS,
@@ -351,7 +354,8 @@ def renew(req):
                     give_up = n >= relogin_guard.MAX_FAILS
         elif who.device_id:
             relogin_guard.clear_device_failure(conn, who.device_id)
-        res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
+        res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id,
+                              person_groups=_all_tags(conn))
         _touch_device(conn, lease_id, who, req.now)
         out = {"action": res.action, "reason": res.reason, "lease": _lease_json(conn, res.lease),
                "server_time": rfc3339(req.now)}
@@ -452,6 +456,11 @@ def device_status(req):
         try:
             scheduler.check_lease(req.conn, int(raw), req.identity.person_id, _cfg(req),
                                   now=req.now, device_id=req.identity.device_id)
-        except (ValueError, scheduler.LeaseMismatch, scheduler.LeaseRevoked):
+        except scheduler.LeaseRevoked as e:
+            out = {"status": "lease_revoked"}
+            if e.reason == "account_removed":
+                out["reason"] = e.reason
+            return out
+        except (ValueError, scheduler.LeaseMismatch):
             return {"status": "lease_revoked"}
     return {"status": "ok"}

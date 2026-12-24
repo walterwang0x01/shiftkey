@@ -211,7 +211,7 @@ def _device_count(conn, aid: str, region, now: float) -> int:
 
 # 最近一次租约怎么结束的。数据里没记原因（老数据）就写 unknown，不猜
 _END_STATE = {"released": "released", "switched": "switched", "revoked": "revoked",
-              "install_failed": "install_failed", "expired": "expired"}
+              "account_removed": "account_removed", "install_failed": "install_failed", "expired": "expired"}
 
 
 def _last_lease(conn, aid: str, now: float) -> dict:

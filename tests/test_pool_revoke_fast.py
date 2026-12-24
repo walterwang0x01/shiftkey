@@ -193,3 +193,21 @@ class OldClientTests(TA.AgentCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AccountRemovedFastRecoveryTests(AgentQuickTests):
+    def test_account_removed_reacquires_in_the_same_quick_check(self):
+        self.borrow()
+        self.respond(STATUS, 200, {"status": "lease_revoked", "reason": "account_removed"})
+        self.pool.responses[TA.ACQUIRE] = self.grant("srcB", lease_id="L2")
+        self.quick()
+        self.assertEqual(pool_agent.load_state()["lease"]["lease_id"], "L2")
+        self.assertEqual(self.store.current()["email"], TA.EMAIL_B)
+        self.assertEqual(len(self.calls(TA.ACQUIRE)), 1)
+
+    def test_plain_lease_revoked_does_not_reacquire(self):
+        self.borrow()
+        self.respond(STATUS, 200, {"status": "lease_revoked"})
+        self.quick()
+        self.assertEqual(self.borrowed_names(), [])
+        self.assertEqual(self.calls(TA.ACQUIRE), [])
