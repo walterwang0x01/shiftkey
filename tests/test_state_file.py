@@ -226,6 +226,11 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(status[("b", "eu-central-1")], "expired")
         self.assertEqual(status[("c", "us-east-1")], "no_kiro")
 
+    def test_auth_error_reasons_remain_expired(self):
+        for reason in ("token_rejected", "account_revoked", "client_invalid"):
+            self.assertEqual(state_file.slot_status(
+                {"error": {"kind": "auth", "reason": reason}}, 95), "expired")
+
     def test_a_slot_without_a_reading_is_unknown(self):
         self.seed()
 
