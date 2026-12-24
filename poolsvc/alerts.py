@@ -100,6 +100,18 @@ def sched_cfg(conn, cfg) -> dict:
             "lease_grace_secs": config.get(conn, cfg, "grace_secs")}
 
 
+def _lend_any_region(conn, a: dict, sc: dict, now: float) -> tuple:
+    """账号名下只要有一个区域的槽现在能借就算能借，不看空区域查到的最差那一槽。
+    都不能借：返回第一个槽的原因。没有槽：按空区域查一次（和原来一样）。"""
+    first = None
+    for sl in db.slots_of(conn, a["id"]) or [{"region": ""}]:
+        res = scheduler.lend_state(conn, a, sl["region"], sc, now=now)       # 和借号同一份规则
+        if res[0]:
+            return res
+        first = first or res
+    return first
+
+
 def pool_counts(conn, cfg, now: float) -> dict:
     """按调度的口径数号：读数用 scheduler.effective_reading（重置日已过按 0），名额用 holder_count（含宽限期）。
     返回 {"available": 可借, "stopped": 到停借线, "relogin": 需重新登录}。"""
@@ -110,7 +122,7 @@ def pool_counts(conn, cfg, now: float) -> dict:
         if a["status"] == "relogin":
             out["relogin"] += 1
         elif a["status"] == "available":
-            ok, why = scheduler.lend_state(conn, a, "", sc, now=now)       # 和借号同一份规则
+            ok, why = _lend_any_region(conn, a, sc, now)
             if ok:
                 out["available"] += 1
             elif why == scheduler.WHY_STOP:
@@ -130,7 +142,7 @@ def alert_pool_counts(conn, cfg, now: float) -> tuple:
     known = unknown = 0
     for r in conn.execute("SELECT %s FROM accounts WHERE status='available'" % scheduler.ACCOUNT_COLS).fetchall():
         a = scheduler._acct_row(r)
-        if not scheduler.lend_state(conn, a, "", sc, now=now)[0]:
+        if not _lend_any_region(conn, a, sc, now)[0]:
             continue
         if all(sl["read_at"] is None for sl in db.slots_of(conn, a["id"])):
             unknown += 1

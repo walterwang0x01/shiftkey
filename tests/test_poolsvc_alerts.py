@@ -432,6 +432,38 @@ class UnknownReadingTest(AlertCase):
         self.assertEqual(alerts.pool_counts(self.conn, self.cfg, self.clock.now())["available"], 4)
 
 
+class CrossRegionCountsTest(AlertCase):
+    """总览「可借号/停借号」和池快空告警：一个号只要有一个区域的槽可借，就算可借。"""
+
+    def two_region(self, aid, eu_used, us_used):
+        now = self.clock.now()
+        for region, used in (("eu-central-1", eu_used), ("us-east-1", us_used)):
+            db.update_account_usage(self.conn, aid, used=used, quota_limit=10000, overage=0, reset_day=None,
+                                    read_at=now, region=region)
+
+    def test_one_region_at_stop_line_other_has_room_counts_as_available(self):
+        self.drop_accounts("ok1", "ok2", "ok3")
+        self.two_region("ok0", eu_used=10000, us_used=100)
+        c = alerts.pool_counts(self.conn, self.cfg, self.clock.now())
+        self.assertEqual((c["available"], c["stopped"]), (1, 0))
+        self.assertEqual(alerts.alert_pool_counts(self.conn, self.cfg, self.clock.now()), (1, 0))
+
+    def test_all_regions_at_stop_line_counts_as_stopped(self):
+        self.drop_accounts("ok1", "ok2", "ok3")
+        self.two_region("ok0", eu_used=10000, us_used=10000)
+        c = alerts.pool_counts(self.conn, self.cfg, self.clock.now())
+        self.assertEqual((c["available"], c["stopped"]), (0, 1))
+        self.assertEqual(alerts.alert_pool_counts(self.conn, self.cfg, self.clock.now()), (0, 0))
+
+    def test_single_region_unchanged(self):
+        self.drop_accounts("ok2", "ok3")
+        db.update_account_usage(self.conn, "ok1", used=10000, quota_limit=10000, overage=0, reset_day=None,
+                                read_at=self.clock.now(), region="us-east-1")
+        c = alerts.pool_counts(self.conn, self.cfg, self.clock.now())
+        self.assertEqual((c["available"], c["stopped"]), (1, 1))
+        self.assertEqual(alerts.alert_pool_counts(self.conn, self.cfg, self.clock.now()), (1, 0))
+
+
 class SecretTest(AlertCase):
     def test_webhook_not_in_messages_logs_or_repr(self):
         buf = io.StringIO()
