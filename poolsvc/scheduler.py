@@ -151,6 +151,11 @@ def lines(acct: Optional[dict], slot: Optional[dict], cfg: dict) -> tuple:
     return min(float(cfg["pool_switch_at"]), stop * SWITCH_RATIO), stop
 
 
+def lend_line(acct: Optional[dict], slot: Optional[dict], cfg: dict) -> float:
+    """借出线：和续租换号线完全同口径；硬上限仍由 lines()[1] 保留给展示与套餐边界。"""
+    return lines(acct, slot, cfg)[0]
+
+
 def why_text(why: Optional[str], cfg: dict) -> str:
     text = WHY_TEXT.get(why or "", "")
     return text % int(cfg["pool_max_users"]) if "%d" in text else text
@@ -167,7 +172,7 @@ def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple
         return False, WHY_TOKEN
     slot = db.slot_for(conn, acct["id"], region)
     used, _stale, _missing = effective_reading(slot, now)
-    if used >= lines(acct, slot, cfg)[1]:
+    if used >= lend_line(acct, slot, cfg):
         return False, WHY_STOP
     if holder_count(conn, acct["id"], cfg, now=now) >= cfg["pool_max_users"]:
         return False, WHY_FULL
@@ -284,7 +289,7 @@ def _account_state(conn, account_id: str, cfg: dict, *, now: float, region: str 
     used, stale, _missing = effective_reading(slot, now)
     if a["status"] == "relogin":
         return True, REASON_RELOGIN, stale
-    if used >= lines(a, slot, cfg)[0]:
+    if used >= lend_line(a, slot, cfg):
         return True, REASON_QUOTA, stale
     return False, None, stale
 

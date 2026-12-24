@@ -13,12 +13,11 @@ export function deviceRuleText(pd, isSet, lang) {
 
 export function accountStoppedText(cfg, pd, isSet, lang) {
   const stop = cfg.pool_stop_at, sw = cfg.pool_switch_at;
+  const line = `min(${sw}, 停借线 × 95%)`;
   if (lang === 'zh') {
-    return `某个号在某个区域的已用量达到停借线：号的套餐上限和池停借线 ${stop} 取小的（打开「允许超额」的号只看 ${stop}）。` +
-      `设备自己按自己的设置切号：${deviceRuleText(pd, isSet, lang)}。` +
-      `号池兜底：续租时已用 ≥ min(${sw}, 停借线 × 95%) 也会让设备换号。`;
+    return `某个号在某个区域的已用量达到借出线：${line}；达到后不再借出、续租会换号。硬上限仍是套餐上限和池停借线 ${stop} 取小（打开「允许超额」的号只看 ${stop}）。` +
+      `设备自己按自己的设置切号：${deviceRuleText(pd, isSet, lang)}。`;
   }
-  return `An account in a region reached the stop line: the smaller of the plan limit and the pool stop line ${stop} (accounts with "allow overage" use only ${stop}). ` +
-    `Devices switch by their own settings: ${deviceRuleText(pd, isSet, lang)}. ` +
-    `Pool fallback: on renewal, used >= min(${sw}, stop line x 95%) also tells the device to switch.`;
+  return `An account in a region reached the lending line: min(${sw}, stop line x 95%); it is no longer lent and renewals switch it. The hard cap remains the smaller of the plan limit and pool stop line ${stop} (accounts with "allow overage" use only ${stop}). ` +
+    `Devices switch by their own settings: ${deviceRuleText(pd, isSet, lang)}.`;
 }

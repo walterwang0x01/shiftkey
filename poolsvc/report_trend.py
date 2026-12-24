@@ -190,9 +190,9 @@ def remaining_quota(conn, now: float, cfg=None) -> float:
             continue
         slot = {"used": used, "read_at": read_at, "reset_day": reset_day, "limit": limit}
         used_now = scheduler.effective_reading(slot, now)[0]
-        if used_now >= scheduler.lines({"allow_overage": bool(over)}, slot, sc)[1]:
+        if used_now >= scheduler.lend_line({"allow_overage": bool(over)}, slot, sc):
             continue
-        total += max(limit - used_now, 0.0)
+        total += max(scheduler.lend_line({"allow_overage": bool(over)}, slot, sc) - used_now, 0.0)
     return total
 
 

@@ -226,7 +226,7 @@ def _conditions(conn, cfg, now: float) -> dict:
         aid, alias = a["id"], a["alias"]
         for sl in db.slots_of(conn, aid):
             used = scheduler.effective_reading(sl, now)[0]
-            stop_at = scheduler.lines(a, sl, sc)[1]
+            stop_at = scheduler.lend_line(a, sl, sc)
             if used < stop_at:
                 continue
             where = sl["region"] or "区域未读到"

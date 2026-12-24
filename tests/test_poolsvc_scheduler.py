@@ -81,7 +81,7 @@ class LinesTest(Base):
         self.assertEqual((r.action, r.reason), ("switch", sch.REASON_QUOTA))
 
     def test_stop_line_is_min_of_stop_at_and_plan_limit(self):
-        self.add_acct("A", 9999, limit=10000)
+        self.add_acct("A", 9499, limit=10000)
         self.add_acct("B", 10000, limit=99999)    # 上限再大也按 pool_stop_at 停借
         self.add_acct("C", 100, limit=100)        # 用到套餐上限就停借
         self.add_people("p1")
@@ -118,10 +118,11 @@ class LinesTest(Base):
                          (False, sch.WHY_STOP))
 
     def test_lines_come_from_cfg(self):
-        self.add_acct("A", 500)
+        self.add_acct("A", 300)
         self.add_people("p1")
         cfg = {"pool_switch_at": 400, "pool_stop_at": 600}
         lid = sch.acquire(self.conn, "p1", cfg, now=self.clock.now()).lease["lease_id"]
+        self.set_used("A", 400)
         r = sch.renew(self.conn, lid, "p1", cfg, now=self.clock.now())
         self.assertEqual(r.action, "switch")
         self.assertEqual(r.lease["switch_at"], 400)
@@ -310,7 +311,7 @@ class PickOrderTest(Base):
         self.add_people("p1")
         self.assertEqual(self.pick(), "b")
         self.set_used("b", 9900)
-        self.assertEqual(self.pick(), "b")       # 仍排在缺读数号前面
+        self.assertEqual(self.pick(), "a")       # 到借出线的号不再排在缺读数号前
         self.assertEqual(self.pick(exclude={"b"}), "a")   # 只剩缺读数的才挑它
 
     def test_all_filtered_returns_none(self):
@@ -404,12 +405,13 @@ class SwitchTest(Base):
         self.assertEqual(sch.renew(self.conn, g.lease["lease_id"], "p1", now=self.clock.now()).action, "keep")
 
     def test_acquire_after_switch_line_picks_other_account(self):
-        self.add_acct("A", 9600)
-        self.add_acct("B", 9800)
+        self.add_acct("A", 9400)
+        self.add_acct("B", 9450)
         self.add_people("p1")
-        # A 在 9600：已有租约被判要换，B 更差也比 A 的旧租约强不了——但 A 被排除，只剩 B
+        # A 先可借；续租前到线后不沿用，改挑还没到线的 B。
         g = self.acquire("p1")
         self.assertEqual(g.account_id, "A")
+        self.set_used("A", 9600)
         again = self.acquire("p1")                    # A 已到换号线 9500 以上：不沿用，挑别的
         self.assertEqual(again.account_id, "B")
         self.assertFalse(again.reused)
