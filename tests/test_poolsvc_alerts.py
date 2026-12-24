@@ -492,3 +492,29 @@ class TokenInvalidCooldownTest(AlertCase):
         self.assertFalse(alerts.open_alert(self.conn, alerts.POOL_LOW, "pool", self.clock.now(), dedup="open"))
         self.assertTrue(alerts.open_alert(self.conn, alerts.ACCOUNT_STOP, "ok0", self.clock.now(), dedup="day"))
         self.assertFalse(alerts.open_alert(self.conn, alerts.ACCOUNT_STOP, "ok0", self.clock.now(), dedup="day"))
+
+
+class AccountStopReloginTest(AlertCase):
+    def test_stop_alert_stays_open_while_account_needs_relogin(self):
+        now = self.clock.now()
+        db.update_account_usage(self.conn, "ok0", used=10000, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=now)
+        self.run_alerts()
+        db.set_account_status(self.conn, "ok0", "relogin", now=now + 1)
+        out = self.run_alerts()
+        self.assertEqual(out["resolved"], 0)
+        self.assertEqual(self.rows(alerts.ACCOUNT_STOP), [(alerts.ACCOUNT_STOP, "ok0", 1, 0)])
+
+    def test_stop_alert_recovers_after_relogin_account_is_available_below_line(self):
+        now = self.clock.now()
+        db.update_account_usage(self.conn, "ok0", used=10000, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=now)
+        self.run_alerts()
+        db.set_account_status(self.conn, "ok0", "relogin", now=now + 1)
+        self.run_alerts()
+        db.set_account_status(self.conn, "ok0", "available", now=now + 2)
+        db.update_account_usage(self.conn, "ok0", used=100, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=now + 2)
+        out = self.run_alerts()
+        self.assertGreaterEqual(out["resolved"], 1)
+        self.assertEqual(self.rows(alerts.ACCOUNT_STOP), [(alerts.ACCOUNT_STOP, "ok0", 1, 1)])

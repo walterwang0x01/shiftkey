@@ -535,6 +535,11 @@ def check_alerts(conn, app, now: float) -> dict:
     gone = {r[0] for r in conn.execute("SELECT id FROM accounts WHERE status='disabled' OR token_cipher = x''")}
     for aid, typ, target, was_sent in conn.execute(
             "SELECT id, type, target, sent FROM alerts WHERE handled=0").fetchall():
+        if typ == ACCOUNT_STOP:
+            owner = target.partition("|")[0]
+            state = conn.execute("SELECT status FROM accounts WHERE id=?", (owner,)).fetchone()
+            if state is not None and state[0] == "relogin":
+                continue  # 额度没有恢复，只是账号暂时不可借；保持原停借告警，不能发假恢复。
         if (typ, target) not in cond:
             conn.execute("UPDATE alerts SET handled=1, handled_at=COALESCE(handled_at, ?) WHERE id=?", (now, aid))
             resolved += 1
