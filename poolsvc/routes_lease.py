@@ -376,6 +376,17 @@ def renew(req):
 
 # ---------- 接口 10：换号 ----------
 
+NO_REGION_PROFILE = "no_region_profile"       # 客户端：列表读到了，但没有租约区域的配置
+
+
+def _install_kind(install_error):
+    """install_error 的种类：None（老客户端：没有 install_error 或不带 kind，走原逻辑）、
+    install_failed、no_region_profile；写了别的 kind 一律当 install_failed。"""
+    if install_error is None or install_error.get("kind") is None:
+        return None
+    return NO_REGION_PROFILE if install_error.get("kind") == NO_REGION_PROFILE else "install_failed"
+
+
 @_mapped
 def switch(req):
     lease_id = _lease_id(req)
@@ -395,7 +406,14 @@ def switch(req):
         routes_device_self.sync_hostname(req)
         old = scheduler.check_lease(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id)
         _refuse_if_blocked(conn, who, req.now)
-        if install_error is not None and install_error.get("kind") == "install_failed":
+        kind = _install_kind(install_error)
+        # 号在这个区域没有配置且确实没有这个区域的格子：封（号, 区域），不是设备的错，不记失败次数、不暂停设备。
+        # 区域取租约自己记的，不信客户端。号在该区域有格子（读数在、配置装不上）时不封，按普通 install_failed 处理。
+        region_blocked = kind == NO_REGION_PROFILE and db.block_region(conn, old["account_id"], old["region"], req.now)
+        if region_blocked:
+            audit.write(conn, who.person_id, "account_region_blocked", old["account_id"],
+                        None, {"account_id": old["account_id"], "region": old["region"]}, now=req.now)
+        elif kind is not None:
             n = relogin_guard.record_device_failure(conn, who.device_id, who.person_id, old["account_id"], req.now,
                                                     "本机装号失败（写文件、令牌包格式或切换命令）")
             if n >= relogin_guard.MAX_FAILS:        # 连续失败：收回这条租约，这台设备暂停借新号
@@ -412,8 +430,12 @@ def switch(req):
             pass        # 记录和收回租约照常提交，事务后回 409
         except scheduler.NoAvailableAccount as e:
             _alert(conn, "pool_low", "", req.now)
-            failed = _no_account_text(e)      # 旧租约不动；用量和告警照常提交
+            failed = _no_account_text(e)      # 其他换号原因旧租约不动；用量和告警照常提交
+            if kind is not None:              # 装号失败：旧租约收回，不占名额（客户端下个周期按 lease_revoked 清理）
+                db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
         else:
+            if region_blocked:                # 换号成功后旧租约已记 switched，这里改记 install_failed（只改这一条）
+                conn.execute("UPDATE leases SET end_reason='install_failed' WHERE id=?", (lease_id,))
             _touch_device(conn, grant.lease["lease_id"], who, req.now)
             out = {"lease": _lease_json(conn, grant.lease), "credential": _credential(req, grant.account_id),
                    "reading_stale": grant.reading_stale, "previous_lease_id": str(grant.previous_lease_id)}

@@ -192,7 +192,7 @@ def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple
         return False, WHY_DISABLED
     if acct["status"] == "relogin":
         return False, WHY_RELOGIN
-    if region_missing(conn, acct["id"], region):
+    if db.region_blocked(conn, acct["id"], region) or region_missing(conn, acct["id"], region):
         return False, WHY_NO_REGION
     exp = conn.execute("SELECT token_expires_at FROM accounts WHERE id=?", (acct["id"],)).fetchone()
     if exp is not None and exp[0] is not None and exp[0] - now < short_token.MIN_LEFT_SECS:

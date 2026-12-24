@@ -325,7 +325,8 @@ def lease_renew(lease_id, quota, usage_report=None, login_error=None, credential
 
 def lease_switch(lease_id, reason, quota=None, usage_report=None, install_error=None, **kw):
     """4.4 POST /api/v1/leases/{lease_id}/switch。reason：quota_line、login_failed、manual。
-    install_error：本机装不上上一个号时传 {"kind": "install_failed"}，号池据此数这台设备连续失败几次。"""
+    install_error：本机装不上上一个号时传 {"kind": "install_failed"}，号池据此数这台设备连续失败几次；
+    传 {"kind": "no_region_profile", "region": 区域} 表示借来的号在租约区域没有 Kiro 配置，号池第一次就换号并收回旧租约。"""
     body = {"reason": reason}
     if install_error is not None:
         body["install_error"] = install_error

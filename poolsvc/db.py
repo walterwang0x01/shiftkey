@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记
   read_source TEXT,                         -- 读数来源：job = 号池定时读；空 = 设备上报或入池带的
   PRIMARY KEY (account_id, region)
 );
+CREATE TABLE IF NOT EXISTS region_blocks (  -- 设备报「这个号在这个区域没有 Kiro 配置」：封这个（号, 区域）；该区域有读数时清除
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  region TEXT NOT NULL,
+  at REAL NOT NULL,
+  PRIMARY KEY (account_id, region)
+);
 CREATE TABLE IF NOT EXISTS slot_daily (     -- 号池定时读额度时每天记一份每个槽的已用快照（北京日，当天最后一次读数）；报告页用量趋势读它
   day TEXT NOT NULL,                        -- 北京时间 YYYY-MM-DD
   account_id TEXT NOT NULL,                 -- 不设外键、删号不删：删掉的号当月用过的量仍算在月报里
@@ -417,7 +423,7 @@ def account_removed(conn, account_id: str) -> bool:
 def delete_account(conn, account_id: str) -> bool:
     """彻底删除：账号行和它的槽、租约、用量、对账、换号偏好、保留标记；审计不动。调用方负责事务和先查已移出。"""
     conn.execute("DELETE FROM lease_devices WHERE lease_id IN (SELECT id FROM leases WHERE account_id=?)", (account_id,))
-    for table in ("leases", "usage", "recon", "used_delta", "account_slots"):
+    for table in ("leases", "usage", "recon", "used_delta", "account_slots", "region_blocks"):
         conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
     conn.execute("DELETE FROM handoffs WHERE account_id=? OR target_account=?", (account_id, account_id))
     conn.execute("DELETE FROM config WHERE key=?", ("review_until:" + account_id,))
@@ -482,7 +488,22 @@ def update_account_usage(conn, account_id: str, *, used: float, quota_limit: flo
                  (account_id, region, used, quota_limit, overage, reset_day, read_at, source))
     if region != NO_REGION:
         conn.execute("DELETE FROM account_slots WHERE account_id=? AND region=''", (account_id,))
+        conn.execute("DELETE FROM region_blocks WHERE account_id=? AND region=?", (account_id, region))     # 有读数了：解封
     return True
+
+
+def block_region(conn, account_id: str, region: str, now: float) -> bool:
+    """封一个（号, 区域）。该号在这个区域确实没有格子才封（精确查，不走 slot_for 的回退）；返回是否写了封锁。"""
+    if not region or any(s["region"] == region for s in slots_of(conn, account_id)):
+        return False
+    conn.execute("INSERT INTO region_blocks(account_id, region, at) VALUES (?,?,?) ON CONFLICT(account_id, region) "
+                 "DO UPDATE SET at=excluded.at", (account_id, region, now))
+    return True
+
+
+def region_blocked(conn, account_id: str, region: str) -> bool:
+    return bool(region) and conn.execute("SELECT 1 FROM region_blocks WHERE account_id=? AND region=?",
+                                         (account_id, region)).fetchone() is not None
 
 
 def record_slot_daily(conn, account_id: str, region: str, used: float, now: float) -> None:

@@ -12,6 +12,7 @@ export const ACTION_ZH = {
   account_read_quota: '读额度',
   account_recover_failed: '账号恢复失败',
   account_recovered: '账号已恢复',
+  account_region_blocked: '账号在该区域没有配置，已停借该区域',
   account_relogin: '账号需重新登录',
   account_remove: '移出号池',
   account_rename: '账号改名',
