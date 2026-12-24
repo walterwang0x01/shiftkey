@@ -22,3 +22,13 @@ test('英文版也带真实规则', () => {
   assert.ok(e.includes('plan limit') && e.includes('fixed line 9000') && e.includes('min(9500'));
   assert.equal(deviceRuleText(null, false, 'en'), 'pool default not loaded');
 });
+
+test('号到线停借：借出线是换号线，硬上限另写；中英文都断言原文', () => {
+  const c = { pool_stop_at: 2000, pool_switch_at: 1900 };
+  const z = accountStoppedText(c, null, false, 'zh');
+  assert.ok(z.startsWith('某个号在某个区域的已用量达到借出线：min(1900, 停借线 × 95%)；达到后不再借出、续租会换号。'), z);
+  assert.ok(z.includes('硬上限仍是套餐上限和池停借线 2000 取小（打开「允许超额」的号只看 2000）。'), z);
+  const e = accountStoppedText(c, null, false, 'en');
+  assert.ok(e.startsWith('An account in a region reached the lending line: min(1900, stop line x 95%); it is no longer lent and renewals switch it.'), e);
+  assert.ok(e.includes('The hard cap remains the smaller of the plan limit and pool stop line 2000 (accounts with "allow overage" use only 2000).'), e);
+});
