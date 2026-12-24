@@ -207,7 +207,7 @@ class AccountsPageSourceTest(unittest.TestCase):
         self.assertIn("const BASE = '/api/v1/admin/accounts/'", self.src)
         self.assertEqual(self.src.count("'/api/v1/"), 2)      # 读账号页数据 + BASE
         self.assertIn("method: 'PUT'", self.src)
-        self.assertIn("'/remove', { method: 'POST' }", self.src)
+        self.assertIn("'/remove', { method: 'POST', body: { immediate: removeImmediate } }", self.src)
         self.assertIn("'/overage', { method: 'POST'", self.src)
 
     def test_summary_line_names_every_over_quota_slot_with_the_real_percent(self):
