@@ -38,7 +38,7 @@ export function stopReason(a, regionLabel) {
   }
   if (st === 'available') {
     const s = openSlots(a).find((x) => !x.lendable && x.block_reason !== 'stop_line' && x.block_reason !== 'devices_full' && x.why_text);
-    if (s) return [s.why_text, s.why_text];
+    if (s) return s.block_reason === 'no_region' ? [s.why_text, 'No Kiro configuration in the device region'] : [s.why_text, s.why_text];
   }
   return null;
 }

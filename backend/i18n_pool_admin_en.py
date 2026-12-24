@@ -29,6 +29,7 @@ EN = {
     "pool.admin_why_needs_relogin": "needs re-login",
     "pool.admin_why_disabled": "disabled",
     "pool.admin_why_stop_line": "reached the stop line",
+    "pool.admin_why_no_region": "this account has no Kiro configuration in the device region",
     "pool.admin_why_devices_full": "this account already has {max} devices in use",
     "pool.admin_no_labels": "-",
     "pool.admin_devices_header": "{count} device(s)",

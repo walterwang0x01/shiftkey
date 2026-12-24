@@ -42,9 +42,12 @@ REBALANCE_SPACING = 1800
 # 不借出的原因。页面、sk list、借号失败提示都用这一份（lend_state）
 WHY_RELOGIN, WHY_DISABLED, WHY_STOP, WHY_FULL = "needs_relogin", "disabled", "stop_line", "devices_full"
 WHY_TOKEN = "token_refreshing"      # 访问令牌快过期、号池还没刷新到：先不借，别让一个刷新卡住的号挡住所有借号
+WHY_NO_REGION = "no_region"         # 号在设备所在区域没有 Kiro 配置（有别的区域的格子，没有这个区域的）
 WHY_TEXT = {WHY_RELOGIN: "需要重新登录", WHY_DISABLED: "已停用", WHY_STOP: "已用到停借线",
-            WHY_FULL: DEVICES_FULL_TEXT, WHY_TOKEN: "令牌刷新中，稍后可借"}
+            WHY_FULL: DEVICES_FULL_TEXT, WHY_TOKEN: "令牌刷新中，稍后可借",
+            WHY_NO_REGION: "这个号在设备所在区域没有 Kiro 配置"}
 REASON_RELOGIN = "account_needs_relogin"
+REASON_NO_REGION = "account_no_region"
 REASON_REBALANCE = "rebalance"
 
 
@@ -173,12 +176,24 @@ def why_text(why: Optional[str], cfg: dict) -> str:
     return text % int(cfg["pool_max_users"]) if "%d" in text else text
 
 
+def region_missing(conn, account_id: str, region: str) -> bool:
+    """设备报了区域，这个号有别的区域的格子、却没有这个区域的格子：True（借给这个区域的设备会装号失败）。
+    设备没报区域、号没有任何格子、号只有「区域未读到」那一格：False（保持原行为）。"""
+    if not region:
+        return False
+    r = conn.execute("SELECT COALESCE(SUM(region = ?), 0), COALESCE(SUM(region <> ''), 0) "
+                     "FROM account_slots WHERE account_id=?", (region, account_id)).fetchone()
+    return r[0] == 0 and r[1] > 0
+
+
 def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple:
     """这个号对这个区域的设备现在能不能借：返回 (能借, 原因)。不看标签。"""
     if acct["status"] == "disabled":
         return False, WHY_DISABLED
     if acct["status"] == "relogin":
         return False, WHY_RELOGIN
+    if region_missing(conn, acct["id"], region):
+        return False, WHY_NO_REGION
     exp = conn.execute("SELECT token_expires_at FROM accounts WHERE id=?", (acct["id"],)).fetchone()
     if exp is not None and exp[0] is not None and exp[0] - now < short_token.MIN_LEFT_SECS:
         return False, WHY_TOKEN
@@ -301,6 +316,8 @@ def _account_state(conn, account_id: str, cfg: dict, *, now: float, region: str 
     used, stale, _missing = effective_reading(slot, now)
     if a["status"] == "relogin":
         return True, REASON_RELOGIN, stale
+    if region_missing(conn, account_id, region):
+        return True, REASON_NO_REGION, stale
     if used >= lend_line(a, slot, cfg):
         return True, REASON_QUOTA, stale
     return False, None, stale

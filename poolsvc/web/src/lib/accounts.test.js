@@ -55,3 +55,10 @@ test('需重新登录的号：读数写过期和最后读数时间，中英文�
   assert.equal(reloginReadingText({ reading_state: 'stale', reading_at: 'x' }), null);
   assert.equal(reloginReadingText({ reading_state: 'ok', reading_at: 'x' }), null);
 });
+
+test('没有设备区域配置的号：页面补英文，其他原因原样', () => {
+  const a = acct('k', [slot('eu-central-1', 0, { lendable: false, block_reason: 'no_region', why_text: '这个号在设备所在区域没有 Kiro 配置' })]);
+  assert.deepEqual(stopReason(a, (r) => r), ['这个号在设备所在区域没有 Kiro 配置', 'No Kiro configuration in the device region']);
+  const b = acct('k', [slot('eu-central-1', 0, { lendable: false, block_reason: 'token_refreshing', why_text: '令牌刷新中，稍后可借' })]);
+  assert.deepEqual(stopReason(b, (r) => r), ['令牌刷新中，稍后可借', '令牌刷新中，稍后可借']);
+});
