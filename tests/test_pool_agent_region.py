@@ -142,6 +142,30 @@ class RegionRecheckTests(RegionCase):
         self.assertEqual(self.arn(), EU_ARN)
         self.assertFalse(pool_agent.load_state()["install_failed"])
 
+    def test_db_write_slower_than_the_first_recheck_is_still_seen(self):
+        self.picker = LateWritePicker(self.db, [US_ARN, EU_ARN])
+        p = mock.patch.object(pool_agent, "_default_picker", return_value=(self.picker, "kiro-cli"))
+        p.start()
+        self.addCleanup(p.stop)
+        calls = []
+        step = mock.patch.object(pool_agent, "REGION_RECHECK_SECS", 0.0123)   # 只数重查的那几下，别的 sleep 不算
+        step.start()
+        self.addCleanup(step.stop)
+
+        def sleep_write_on_fourth(secs):
+            if secs != 0.0123:
+                return
+            calls.append(secs)
+            if len(calls) == 4:
+                set_profile(self.db, EU_ARN)       # 前三次重查都还没写上
+
+        with mock.patch.object(pool_agent.time, "sleep", side_effect=sleep_write_on_fourth):
+            self.pool.responses[ACQUIRE] = self.region_grant("eu-central-1")
+            self.tick()
+        self.assertEqual(len(calls), 4)             # 查到就停，不再多等
+        self.assertEqual(self.arn(), EU_ARN)
+        self.assertFalse(pool_agent.load_state()["install_failed"])
+
     def test_real_failure_still_fails_and_logs_masked_reason(self):
         self.picker = LateWritePicker(self.db, [US_ARN, EU_ARN])
         p = mock.patch.object(pool_agent, "_default_picker", return_value=(self.picker, "kiro-cli"))
