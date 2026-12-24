@@ -270,6 +270,9 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "devices", "usage_probe", "TEXT")                                  # 最近一次续租带来的 usage_probe（客户端读本机用量读到了什么，JSON）；老客户端不报，为空
     _add_col(conn, "devices", "usage_probe_at", "REAL")                               # 收到它的时刻
     _add_col(conn, "alerts", "handled_at", "REAL")                                     # 告警恢复/静默收尾的时刻
+    _add_col(conn, "accounts", "recover_fail_n", "INTEGER NOT NULL DEFAULT 0")
+    _add_col(conn, "accounts", "recover_fail_why", "TEXT NOT NULL DEFAULT ''")
+    _add_col(conn, "accounts", "recover_fail_at", "REAL")
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")

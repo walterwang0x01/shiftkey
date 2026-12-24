@@ -75,28 +75,59 @@ def _needs_relogin(conn, aid: str, now: float, why: str) -> None:
             routes_lease._alert(conn, "token_invalid", aid, now)
 
 
+def _recover_retry_secs(fail_n: int) -> int:
+    """确认失效后的持久化复验间隔：1h、2h、4h…，上限 24h。"""
+    return min(24 * 3600, 3600 * (2 ** max(0, int(fail_n) - 1)))
+
+
+def _refresh_error_code(why: str) -> str:
+    """只留 AWS 的短错误码，绝不把回包或令牌写进库。"""
+    import re
+    m = re.search(r"[:：]\s*([A-Za-z0-9_.-]{1,40})$", why or "")
+    return m.group(1) if m else ""
+
+
 def recover_relogin(ctx) -> dict:
-    """自动恢复被误标成「需重新登录」的号：验证通过（relogin_guard.verify_account 返回 ok）才恢复，其余不动。
-    联网在事务外；一轮最多验 RECOVER_MAX_PER_RUN 个，确认失效（dead）的号 RECOVER_RETRY_SECS 内不再验，没结论（unknown）的号 RECOVER_RETRY_UNKNOWN_SECS 后再验。"""
+    """自动恢复被误标成「需重新登录」的号。
+
+    恢复路径强制用长期令牌刷新；dead 的指数退避同时落库并同内存时间取较晚值，unknown 仍按 10 分钟复验。
+    """
     conn, now = ctx.conn, ctx.now
-    nxt = ctx.app.services.setdefault("relogin_recover_next_at", {})      # 号 -> 最早下次验证时刻（内存）
+    nxt = ctx.app.services.setdefault("relogin_recover_next_at", {})
     out = {"recovered": [], "still_bad": [], "unknown": []}
-    ids = [r[0] for r in conn.execute("SELECT id FROM accounts WHERE status='relogin' AND length(token_cipher) > 0 "
-                                      "ORDER BY id")]
-    for aid in [a for a in ids if nxt.get(a, 0) <= now][:relogin_guard.RECOVER_MAX_PER_RUN]:
-        verdict, why = relogin_guard.verify_account(ctx.app, conn, aid, now)
-        nxt[aid] = now + (relogin_guard.RECOVER_RETRY_SECS if verdict == "dead"
-                          else relogin_guard.RECOVER_RETRY_UNKNOWN_SECS)
-        if verdict != "ok":
-            out["still_bad" if verdict == "dead" else "unknown"].append(aid)
+    rows = conn.execute("SELECT id, recover_fail_n, recover_fail_at FROM accounts WHERE status='relogin' "
+                        "AND length(token_cipher)>0 ORDER BY id").fetchall()
+    todo = []
+    for aid, fail_n, fail_at in rows:
+        persisted = (fail_at or 0) + _recover_retry_secs(fail_n or 0) if fail_n else 0
+        if max(nxt.get(aid, 0), persisted) <= now:
+            todo.append(aid)
+    for aid in todo[:relogin_guard.RECOVER_MAX_PER_RUN]:
+        verdict, why = relogin_guard.verify_account(ctx.app, conn, aid, now, require_refresh=True)
+        if verdict == "dead":
+            with db.tx(conn):
+                old = conn.execute("SELECT recover_fail_n FROM accounts WHERE id=?", (aid,)).fetchone()
+                fail_n = (old[0] if old else 0) + 1
+                code = _refresh_error_code(why)
+                conn.execute("UPDATE accounts SET recover_fail_n=?, recover_fail_why=?, recover_fail_at=? WHERE id=?",
+                             (fail_n, code[:200], now, aid))
+                audit.write(conn, ACTOR_RECOVER, "account_recover_failed", aid,
+                            after={"verdict": verdict, "why": code or why}, now=now)
+            nxt[aid] = now + _recover_retry_secs(fail_n)
+            out["still_bad"].append(aid)
             log.warning("relogin_recover: not recovered account=%s verdict=%s why=%s", aid, verdict, why)
-            with db.tx(conn):       # 留下为什么没恢复；dead 的号 1 小时最多一条，unknown 的号 10 分钟最多一条
+            continue
+        if verdict != "ok":
+            nxt[aid] = now + relogin_guard.RECOVER_RETRY_UNKNOWN_SECS
+            out["unknown"].append(aid)
+            log.warning("relogin_recover: not recovered account=%s verdict=%s why=%s", aid, verdict, why)
+            with db.tx(conn):
                 audit.write(conn, ACTOR_RECOVER, "account_recover_failed", aid,
                             after={"verdict": verdict, "why": why}, now=now)
             continue
         with db.tx(conn):
-            if conn.execute("UPDATE accounts SET status='available', updated_at=? WHERE id=? AND status='relogin'",
-                            (now, aid)).rowcount:
+            if conn.execute("UPDATE accounts SET status='available', updated_at=?, recover_fail_n=0, "
+                            "recover_fail_why='', recover_fail_at=NULL WHERE id=? AND status='relogin'", (now, aid)).rowcount:
                 audit.write(conn, ACTOR_RECOVER, "account_recovered", aid, before={"status": "relogin"},
                             after={"status": "available", "why": why}, now=now)
                 out["recovered"].append(aid)
