@@ -8,11 +8,9 @@ macOS 会把沙箱里 `open --args` 带的参数整个丢掉（实测：沙箱�
 进程里看不到）。Chrome 收不到 --incognito 和网址，只是把已经开着的 Chrome 叫到前面。
 所以改用 Chrome 自带的 AppleScript：make new window with properties {mode:"incognito"}。
 第一次用时 macOS 会问「KiroCrew 想控制 Google Chrome」，要点「好」。
-Windows 上直接起 Chrome `--incognito`，找不到 Chrome 就试 Edge `--inprivate`，
-登录结束按记下的进程号关闭。
 
 只打开 kiro-cli 给出的 AWS 登录页（*.awsapps.com 或 device.sso.<区域>.amazonaws.com），
-别的链接一律不开。网址作为参数交给系统模块，不拼进脚本文字里。
+别的链接一律不开。网址作为参数交给 osascript，不拼进脚本文字里。
 
 两段脚本和起 osascript 的事搬到了系统模块（os_mac 等），这里只管查网址、出话。
 """
@@ -36,15 +34,9 @@ APP_DIRS = ["/Applications", os.path.join(HOME, "Applications")]
 _DEVICE_SSO_RE = re.compile(r"^device\.sso\.(?P<region>[a-z0-9-]+)\.amazonaws\.com$")
 
 
-def _is_windows():
-    """当前选中的系统模块是不是 Windows。"""
-    return getattr(os_select.current(), "PLATFORM", "") == "win32"
-
-
 def copy_hint():
     """复制链接的提示，按后台语言出。"""
-    key = "private_browser.copy_hint_windows" if _is_windows() else "private_browser.copy_hint"
-    return i18n.t(key)
+    return i18n.t("private_browser.copy_hint")
 
 
 def allowed_url(url):
@@ -75,23 +67,17 @@ def chrome_installed(exists=os.path.isdir, app_dirs=None):
 
 def open_private(url, runner=None, exists=os.path.isdir, app_dirs=None):
     """返回 (ok, 说明, 窗口号)。窗口号用来在登录结束时关掉这个窗口，拿不到时是 None。"""
-    windows = _is_windows()
     hint = copy_hint()
     if not allowed_url(url):
         return False, i18n.t("private_browser.not_listed", hint=hint), None
-    if not windows and not chrome_installed(exists, app_dirs):
+    if not chrome_installed(exists, app_dirs):
         return False, i18n.t("private_browser.no_chrome", hint=hint), None
     OS = os_select.current()
     said = []
 
     def rec(args, timeout):
         """把调用方那个只收 args 的 runner 包成两个参数，顺手记下原始输出。"""
-        if runner is not None:
-            p = runner(args)
-        elif timeout == 0:
-            p = OS._spawn(args, None)
-        else:
-            p = OS._run(args, None, timeout)
+        p = runner(args) if runner is not None else OS._run(args, None, timeout)
         text = (getattr(p, "stderr", "") or "") + (getattr(p, "stdout", "") or "")
         if isinstance(text, (bytes, bytearray)):
             text = bytes(text).decode("utf-8", "replace")
@@ -100,24 +86,17 @@ def open_private(url, runner=None, exists=os.path.isdir, app_dirs=None):
 
     status, handle = OS.open_private_window(url, runner=rec)
     if status == OS.OK:
-        key = "private_browser.opened_windows" if windows else "private_browser.opened"
-        return True, i18n.t(key), int(handle) if handle else None
-    if status == OS.NO_TOOL and windows:
-        return False, i18n.t("private_browser.no_browser_windows", hint=hint), None
+        return True, i18n.t("private_browser.opened"), int(handle) if handle else None
     if status == OS.TIMEOUT:
-        key = "private_browser.slow_chrome_windows" if windows else "private_browser.slow_chrome"
-        return False, i18n.t(key, hint=hint), None
+        return False, i18n.t("private_browser.slow_chrome", hint=hint), None
     if status == OS.FAILED:
-        if windows:
-            return False, i18n.t("private_browser.cannot_open_windows", hint=hint), None
         text = said[0] if said else ""
         if "-1743" in text:
             return False, (i18n.t("private_browser.automation_1")
                            + i18n.t("private_browser.automation_2", hint=hint)), None
         if "not incognito" in text:
             return False, i18n.t("private_browser.blocked", hint=hint), None
-    key = "private_browser.cannot_open_windows" if windows else "private_browser.cannot_open"
-    return False, i18n.t(key, hint=hint), None
+    return False, i18n.t("private_browser.cannot_open", hint=hint), None
 
 
 def close_private(window, runner=None):

@@ -1,7 +1,7 @@
 """号池报告修复（T99）：月底预测用剩余额度、日均按记录天数、每日图第一天不漏、停借次数按号区去重、差额表排除已移出的号。
 
-数字是虚构的，只保留结构：3 个号 12-23 才入池，当天用量 40、300、10；
-k01 美国当天 700，lp01 当天 30；还能借的号合计 5,720。
+数字取自线上排查（2026-12-23 10:00 北京时间）：loopool-02 当天 45.16、03 当天 308.85、05 当天 11.47，
+kiro-01 美国 676.33，loopool-01 27.25；还能借的号合计约 4,994。
 """
 import unittest
 from types import SimpleNamespace
@@ -16,14 +16,14 @@ NOW = epoch(2026, 12, 23, 2, 0)            # 北京时间 12-23 10:00
 US, EU = "us-east-1", "eu-central-1"
 
 # (账号, 区域, 上限, 现在已用)
-SLOTS = (("lp01", US, 1000, 130.00), ("lp02", US, 1000, 40.00), ("lp03", US, 1000, 300.00),
-         ("lp05", US, 1000, 10.00), ("lp04", US, 1000, 1000), ("k01", US, 10000, 7800.00),
+SLOTS = (("lp01", US, 1000, 131.26), ("lp02", US, 1000, 45.16), ("lp03", US, 1000, 308.85),
+         ("lp05", US, 1000, 11.47), ("lp04", US, 1000, 1000), ("k01", US, 10000, 7808.85),
          ("k01", EU, 10000, 10000), ("k02", US, 10000, 15110), ("k02", EU, 10000, 10000))
-REMAINING = 870.00 + 960.00 + 700.00 + 990.00 + 2200.00          # 没停借的槽还能借的合计 5720.00
+REMAINING = 818.74 + 904.84 + 641.15 + 938.53 + 1691.15          # 借出线以下槽还能借的合计 4994.41
 
 
 class Live(S.SnapCase):
-    """固定的一天的库：5 个能借的槽、4 个已停借的槽，读数是虚构的。"""
+    """线上那天的库：5 个能借的槽、4 个已停借的槽，读数按线上排查还原。"""
 
     def setUp(self):
         super().setUp()
@@ -36,11 +36,11 @@ class Live(S.SnapCase):
 
     def snapshots(self):
         d22, d23, early = epoch(2026, 12, 22, 4), NOW, epoch(2026, 12, 22, 17)      # 12-22 12:00、12-23 10:00、12-23 01:00
-        self.snap("k01", US, 7100.00, d22)
-        self.snap("k01", US, 7800.00, d23)                                          # 当天 700
-        self.snap("lp01", US, 100.00, d22)
-        self.snap("lp01", US, 130.00, d23)                                          # 当天 30
-        for aid, last in (("lp02", 40.00), ("lp03", 300.00), ("lp05", 10.00)):      # 12-23 才入池：当天第一次读 0
+        self.snap("k01", US, 7132.52, d22)
+        self.snap("k01", US, 7808.85, d23)                                          # 当天 676.33
+        self.snap("lp01", US, 104.01, d22)
+        self.snap("lp01", US, 131.26, d23)                                          # 当天 27.25
+        for aid, last in (("lp02", 45.16), ("lp03", 308.85), ("lp05", 11.47)):      # 12-23 才入池：当天第一次读 0
             self.snap(aid, US, 0, early)
             self.snap(aid, US, last, d23)
         for aid, region, used in (("lp04", US, 1000), ("k01", EU, 10000), ("k02", US, 15110), ("k02", EU, 10000)):
@@ -58,14 +58,14 @@ class ForecastTest(Live):
         self.assertAlmostEqual(f["remaining_quota"], REMAINING, places=2)
         self.assertEqual(f["quota_total"], 1000 * 5 + 10000 * 4)               # 总额度 45,000 还在
         db.wipe_account_token(self.conn, "k01", now=NOW)                        # 移出后它的槽不再算
-        self.assertAlmostEqual(self.fc()["remaining_quota"], REMAINING - 2200.00, places=2)
+        self.assertAlmostEqual(self.fc()["remaining_quota"], REMAINING - 1691.15, places=2)
 
-    def test_numbers_say_not_enough(self):
-        """剩余可借约 5,720，按日均推到月底要用的量比它大，不够。旧算法拿 45,000 比，说「够」。"""
+    def test_real_numbers_say_not_enough(self):
+        """剩余可借约 4,994，近 7 天日均约 755，到月底还有约 8.6 天：要用约 6,477，不够。旧算法拿 45,000 比，说「够」。"""
         self.snapshots()
         f = self.fc()
-        self.assertAlmostEqual(f["used_so_far"], 1080.00, places=2)
-        self.assertAlmostEqual(f["daily_avg"], 1080.00 / (34 / 24), places=2)
+        self.assertAlmostEqual(f["used_so_far"], 44415.59, places=2)            # T110：已用含接入前用量（基线），和页面头部同口径
+        self.assertAlmostEqual(f["daily_avg"], 1069.06 / (34 / 24), places=2)    # 日均仍只算接入后的增量
         self.assertTrue(f["will_run_out"])
         self.assertEqual(f["exhaust_date"], "2026-12-30")
         self.assertAlmostEqual(f["predicted_month_total"], f["used_so_far"] + f["daily_avg"] * f["days_left"], places=1)
@@ -115,30 +115,30 @@ class DailyFirstDayTest(Live):
     def test_first_snapshot_day_counts_last_minus_first_reading_of_the_day(self):
         self.snapshots()
         days = self.daily()
-        self.assertAlmostEqual(days["2026-12-23"], 1080.00, places=2)           # 旧算法少算 lp02、lp03、lp05 当天的量
+        self.assertAlmostEqual(days["2026-12-23"], 1069.06, places=2)           # 旧算法 703.58，少了 loopool-02、03、05
         self.assertIsNone(days["2026-12-22"])                                   # 12-22 只有一份读数的槽：不画
-        self.assertAlmostEqual(self.trend()["compare"]["this_total"], 1080.00, places=2)
+        self.assertAlmostEqual(self.trend()["compare"]["this_total"], 1069.06, places=2)
 
-    def test_lp02_40_is_in_the_point(self):
+    def test_loopool_02_45_16_is_in_the_point(self):
         self.snap("lp02", US, 0, epoch(2026, 12, 22, 17))
-        self.snap("lp02", US, 40.00, NOW)
-        self.assertAlmostEqual(self.daily()["2026-12-23"], 40.00, places=2)
+        self.snap("lp02", US, 45.16, NOW)
+        self.assertAlmostEqual(self.daily()["2026-12-23"], 45.16, places=2)
 
     def test_amount_before_the_first_reading_is_not_counted(self):
         self.snap("lp02", US, 3000, epoch(2026, 12, 22, 17))                    # 接入前已经累计 3000
-        self.snap("lp02", US, 3040.00, NOW)
-        self.assertAlmostEqual(self.daily()["2026-12-23"], 40.00, places=2)
+        self.snap("lp02", US, 3045.16, NOW)
+        self.assertAlmostEqual(self.daily()["2026-12-23"], 45.16, places=2)
 
     def test_legacy_first_day_row_without_first_reading_stays_baseline(self):
         self.conn.execute("INSERT INTO slot_daily(day, account_id, region, used, read_at, first_used) "
-                          "VALUES ('2026-12-23','lp02','%s',35.00,?,NULL)" % US, (NOW,))
+                          "VALUES ('2026-12-23','lp02','%s',45.16,?,NULL)" % US, (NOW,))
         self.assertIsNone(self.daily()["2026-12-23"])
 
     def test_second_read_of_a_legacy_row_fills_first_reading_from_the_old_value(self):
         self.conn.execute("INSERT INTO slot_daily(day, account_id, region, used, read_at, first_used) "
-                          "VALUES ('2026-12-23','lp02','%s',35,?,NULL)" % US, (NOW - 3600,))
-        self.snap("lp02", US, 40.00, NOW)
-        self.assertAlmostEqual(self.daily()["2026-12-23"], 5.00, places=2)
+                          "VALUES ('2026-12-23','lp02','%s',40,?,NULL)" % US, (NOW - 3600,))
+        self.snap("lp02", US, 45.16, NOW)
+        self.assertAlmostEqual(self.daily()["2026-12-23"], 5.16, places=2)
 
     def test_today_point_says_until_when(self):
         self.snapshots()
@@ -203,27 +203,27 @@ class ReconFirstReadingTest(Live):
         return {(d, a): v for d, a, v in self.conn.execute("SELECT day, account_id, account_delta FROM recon")}
 
     def test_jump_before_and_on_the_first_snapshot_day_is_replaced_by_the_curve_value(self):
-        self.snap("k01", US, 7100.00, epoch(2026, 12, 22, 2))
-        self.snap("k01", US, 7800.00, epoch(2026, 12, 22, 14))                  # 12-22 当天 700.00
+        self.snap("k01", US, 7116.7, epoch(2026, 12, 22, 2))
+        self.snap("k01", US, 7808.85, epoch(2026, 12, 22, 14))                  # 12-22 当天 692.15
         self.used_delta("2026-12-20", "k01", US, 1500)                          # 第一份快照之前
-        self.used_delta("2026-12-22", "k01", US, 6990.00)                       # 含第一次读数的跳变
+        self.used_delta("2026-12-22", "k01", US, 6993.77)                       # 含第一次读数的跳变
         self.used_delta("2026-12-23", "k01", US, 10)
         self.used_delta("2026-12-22", "lp01", US, 5)                            # 没有快照的槽：原样
         self.run_job()
         got = self.recon()
-        self.assertAlmostEqual(got[("2026-12-22", "k01")], 700.00, places=2)
+        self.assertAlmostEqual(got[("2026-12-22", "k01")], 692.15, places=2)
         self.assertAlmostEqual(got[("2026-12-23", "k01")], 10, places=6)
         self.assertEqual(got[("2026-12-22", "lp01")], 5)
         self.assertEqual(got.get(("2026-12-20", "k01"), 0), 0)
 
     def test_old_recon_rows_with_the_jump_are_recomputed(self):
-        self.snap("k01", US, 7100.00, epoch(2026, 12, 22, 2))
-        self.snap("k01", US, 7800.00, epoch(2026, 12, 22, 14))
-        self.used_delta("2026-12-22", "k01", US, 6990.00)
+        self.snap("k01", US, 7116.7, epoch(2026, 12, 22, 2))
+        self.snap("k01", US, 7808.85, epoch(2026, 12, 22, 14))
+        self.used_delta("2026-12-22", "k01", US, 6993.77)
         self.conn.execute("INSERT INTO recon(day, account_id, account_delta, reported_sum, diff) VALUES "
-                          "('2026-12-22','k01',6990.00,0,6990.00)")
+                          "('2026-12-22','k01',6993.77,0,6993.77)")
         self.run_job()
-        self.assertAlmostEqual(self.recon()[("2026-12-22", "k01")], 700.00, places=2)
+        self.assertAlmostEqual(self.recon()[("2026-12-22", "k01")], 692.15, places=2)
         self.assertEqual(self.run_job(), 0)                                      # 再跑一次没有要改的
 
     def test_slot_without_first_reading_is_unchanged_when_no_snapshot_exists(self):

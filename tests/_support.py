@@ -38,36 +38,6 @@ if BACKEND not in sys.path:
 ORIGINAL_HOME = os.path.expanduser("~")
 PROCESS_TMP_HOME = tempfile.mkdtemp(prefix="shiftkey-test-home-")
 os.environ["HOME"] = PROCESS_TMP_HOME
-if sys.platform == "win32":
-    # Windows 的 ntpath.expanduser("~") 只认 USERPROFILE，不认测试里改的 HOME；
-    # 让测试进程里 HOME 优先，所有临时目录守门和测试里的 HOME 改向才一致。
-    import ntpath
-    _REAL_EXPANDUSER = ntpath.expanduser
-
-    def _expanduser(path):
-        text = os.fspath(path)
-        home = os.environ.get("HOME")
-        if home and (text == "~" or text.startswith("~/") or text.startswith("~\\")):
-            return home if text == "~" else os.path.join(home, text[2:])
-        return _REAL_EXPANDUSER(path)
-
-    ntpath.expanduser = _expanduser
-    # 测试只许用假 CLI 和临时目录：把 PATH 收到临时目录和真的 sqlite3 命令所在目录，
-    # 既碰不到这台电脑上的真 kiro-cli，也不会因为 PATH 里有慢目录拖慢导入。
-    _path_dirs = [PROCESS_TMP_HOME]
-    for _tool in ("sqlite3", "node", "git"):
-        _found = shutil.which(_tool)
-        if _found:
-            _dir = os.path.dirname(_found)
-            if _dir not in _path_dirs:
-                _path_dirs.append(_dir)
-    os.environ["PATH"] = os.pathsep.join(_path_dirs)
-    # 测试在后台/无终端里跑：stdin 不能是终端，免得交互确认卡在 input()。
-    try:
-        if sys.stdin is not None and sys.stdin.isatty():
-            sys.stdin = io.StringIO("")
-    except Exception:
-        pass
 atexit.register(shutil.rmtree, PROCESS_TMP_HOME, True)
 
 import account_store  # noqa: E402
@@ -485,33 +455,12 @@ def fake_cli(output=WHOAMI, returncode=0):
     return runner
 
 
-def _sql_exec(path, sql):
-    """在当前进程里用标准库 sqlite3 跑 SQL（不依赖系统的 sqlite3 命令）。"""
-    import sqlite3
-    conn = sqlite3.connect(path)
-    try:
-        conn.executescript(sql)
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _sql_rows(path, sql):
-    """在当前进程里用标准库 sqlite3 读行。"""
-    import sqlite3
-    conn = sqlite3.connect(path)
-    try:
-        return conn.execute(sql).fetchall()
-    finally:
-        conn.close()
-
-
 def set_token(db, text):
     """把数据库里登录令牌那一行改成 text（和真 kiro-cli 一样存文字）。"""
     value = str(text).replace("'", "''")
     sql = ("INSERT INTO auth_kv(key, value) VALUES('" + keychain.SERVICE_TOKEN + "', '" + value
            + "') ON CONFLICT(key) DO UPDATE SET value=excluded.value;")
-    _sql_exec(db, sql)
+    subprocess.run(["sqlite3", db], input=sql, text=True, check=True)
 
 
 def cli_from_db(db, mapping, default=None):
@@ -559,17 +508,19 @@ def make_db(path, auth_rows=None, state_rows=None):
         stmts.append(f"INSERT INTO auth_kv VALUES ('{k}', '{v}');")
     for k, v in (STATE_ROWS if state_rows is None else state_rows):
         stmts.append(f"INSERT INTO state VALUES ('{k}', '{v}');")
-    _sql_exec(path, "\n".join(stmts))
+    subprocess.run(["sqlite3", path], input="\n".join(stmts), text=True, check=True)
 
 
 def read_kv(path):
-    rows = _sql_rows(path, "SELECT key, hex(value) FROM auth_kv ORDER BY key;")
-    return {("" if k is None else str(k)): ("" if v is None else str(v)) for k, v in rows}
+    out = subprocess.run(["sqlite3", path, "SELECT key, hex(value) FROM auth_kv ORDER BY key;"],
+                         capture_output=True, text=True, check=True).stdout
+    return dict(line.split("|", 1) for line in out.splitlines() if "|" in line)
 
 
 def read_state(path):
-    rows = _sql_rows(path, "SELECT key, hex(value) FROM state ORDER BY key;")
-    return {("" if k is None else str(k)): ("" if v is None else str(v)) for k, v in rows}
+    out = subprocess.run(["sqlite3", path, "SELECT key, hex(value) FROM state ORDER BY key;"],
+                         capture_output=True, text=True, check=True).stdout
+    return dict(line.split("|", 1) for line in out.splitlines() if "|" in line)
 
 
 # 同一个账号的两个 Kiro 区域（假的 ARN）
@@ -593,7 +544,7 @@ def set_state_region(path, value):
     sql = ("INSERT INTO state(key, value) VALUES('auth.idc.region', '"
            + str(value).replace("'", "''")
            + "') ON CONFLICT(key) DO UPDATE SET value=excluded.value;")
-    _sql_exec(path, sql)
+    subprocess.run(["sqlite3", path], input=sql, text=True, check=True)
 
 
 def set_profile(path, arn, name=""):
@@ -605,7 +556,7 @@ def set_profile(path, arn, name=""):
                             "device_code_disabled": False}).replace("'", "''")
         sql = ("INSERT INTO state(key, value) VALUES('api.codewhisperer.profile', '" + value + "') "
                "ON CONFLICT(key) DO UPDATE SET value=excluded.value;")
-    _sql_exec(path, sql)
+    subprocess.run(["sqlite3", path], input=sql, text=True, check=True)
 
 
 class TempCase(unittest.TestCase):

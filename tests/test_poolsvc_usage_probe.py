@@ -78,6 +78,14 @@ class PeopleViewTest(P.WebCase):
         self.assertEqual(dev["dev-pa"]["usage_probe"]["at"], http_app.rfc3339(self.clock.now() - 30))
         self.assertIsNone(dev["dev-old"]["usage_probe"])
 
+    def test_first_lease_at_is_the_devices_earliest_lease_or_none(self):
+        self.assertIsNone(self.devices()["dev-pa"]["first_lease_at"])
+        self.add_account("acc1", "号一")
+        for lid, at in ((1, 2000.0), (2, 1000.0)):
+            self.conn.execute("INSERT INTO leases(id, account_id, person_id, expires_at, created_at, device_id) VALUES (?,?,?,?,?,?)",
+                              (lid, "acc1", "pa", 9e9, at, "dev-pa"))
+        self.assertEqual(self.devices()["dev-pa"]["first_lease_at"], http_app.rfc3339(1000.0))
+
 
 if __name__ == "__main__":
     unittest.main()

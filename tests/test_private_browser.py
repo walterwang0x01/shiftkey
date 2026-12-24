@@ -24,7 +24,7 @@ DEVICE_URL = "https://d-1234567890.awsapps.com/start/#/device?user_code=QRST-567
 
 def chrome(installed=True):
     """假的「Chrome.app 在不在」。"""
-    return lambda path: installed and path.replace("\\", "/").endswith("/Google Chrome.app")
+    return lambda path: installed and path.endswith("/Google Chrome.app")
 
 
 class AllowedUrlTests(unittest.TestCase):

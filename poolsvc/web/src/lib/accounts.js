@@ -16,6 +16,11 @@ export const sortRank = (a) => {
 };
 export const sortAccounts = (list) => list.slice().sort((x, y) => sortRank(x) - sortRank(y) || x.alias.localeCompare(y.alias));
 
+// 需重新登录的号：最后读数只供排查，不能当作当前额度。返回 [中文, 英文]；别的读数返回 null
+export const reloginReadingText = (s) => (s && s.reading_state === 'relogin_stale'
+  ? [`读数过期，最后读数 ${s.reading_at || '--'}，需重新登录`, `Reading stale; last read ${s.reading_at || '--'}; re-login required`]
+  : null);
+
 // 超出额度的百分比：5110 / 10000 = 51
 export const overPct = (s) => (s.limit > 0 ? Math.round((s.overage / s.limit) * 100) : 0);
 
@@ -33,7 +38,7 @@ export function stopReason(a, regionLabel) {
   }
   if (st === 'available') {
     const s = openSlots(a).find((x) => !x.lendable && x.block_reason !== 'stop_line' && x.block_reason !== 'devices_full' && x.why_text);
-    if (s) return [s.why_text, s.why_text];
+    if (s) return s.block_reason === 'no_region' ? [s.why_text, 'No Kiro configuration in the device region'] : [s.why_text, s.why_text];
   }
   return null;
 }

@@ -47,9 +47,9 @@ def _alert(conn, type_, target, *, now):
     conn.execute("INSERT INTO alerts(type, target, created_at) VALUES (?,?,?)", (type_, target, now))
 
 
-def _resolve(conn, type_):
+def _resolve(conn, type_, *, now):
     """这一类告警对应的问题这次没出现：把没处理的标成已处理（T11 不再发）。"""
-    conn.execute("UPDATE alerts SET handled=1 WHERE type=? AND handled=0", (type_,))
+    conn.execute("UPDATE alerts SET handled=1, handled_at=COALESCE(handled_at, ?) WHERE type=? AND handled=0", (now, type_))
 
 
 def revoke_person(conn, person_id: str, *, now: float, by: str = ACTOR) -> dict:
@@ -142,7 +142,7 @@ def _sync_roles(conn, client, cfg, now) -> tuple[list, bool]:
         log.warning("feishu_sync: would leave fewer than %d admins, roles kept", routes_admin.MIN_ADMINS)
         _alert(conn, ALERT_ADMIN_GROUP_SMALL, cfg.feishu_admin_group, now=now)
         return [], False
-    _resolve(conn, ALERT_ADMIN_GROUP_SMALL)
+    _resolve(conn, ALERT_ADMIN_GROUP_SMALL, now=now)
     return changed, False
 
 
@@ -167,5 +167,5 @@ def sync_all(ctx) -> dict:
     if failed or group_failed:
         _alert(ctx.conn, ALERT_FEISHU_FAILED, "", now=ctx.now)
     else:
-        _resolve(ctx.conn, ALERT_FEISHU_FAILED)
+        _resolve(ctx.conn, ALERT_FEISHU_FAILED, now=ctx.now)
     return {"revoked": revoked, "reactivated": reactivated, "role_changed": changed, "lookup_failed": failed, "group_failed": group_failed}

@@ -162,9 +162,10 @@ def _regions(conn, sc: dict, now: float) -> list:
                                                 "used_sum": 0.0, "limit_sum": 0.0, "overage_sum": 0.0, "overage_slots": []})
             row["total_slots"] += 1
             row["available_slots"] += 1 if scheduler.lend_state(conn, acct, sl["region"], sc, now=now)[0] else 0
-            row["used_sum"] += sl["used"]
-            row["limit_sum"] += sl["limit"]
-            row["overage_sum"] += sl["overage"]
+            if acct["status"] != "relogin":
+                row["used_sum"] += sl["used"]
+                row["limit_sum"] += sl["limit"]
+                row["overage_sum"] += sl["overage"]
             if sl["overage"] > 0:       # 超额是哪个号：只带别名（邮箱只留 @ 前面）和超额数
                 row["overage_slots"].append({"alias": (acct["alias"] or "").split("@")[0] or None, "overage": sl["overage"]})
     return sorted(out.values(), key=lambda r: (r["region"] == "", r["region"]))
@@ -210,7 +211,7 @@ def _device_count(conn, aid: str, region, now: float) -> int:
 
 # 最近一次租约怎么结束的。数据里没记原因（老数据）就写 unknown，不猜
 _END_STATE = {"released": "released", "switched": "switched", "revoked": "revoked",
-              "install_failed": "install_failed", "expired": "expired"}
+              "account_removed": "account_removed", "install_failed": "install_failed", "expired": "expired"}
 
 
 def _last_lease(conn, aid: str, now: float) -> dict:
@@ -228,17 +229,20 @@ def _last_lease(conn, aid: str, now: float) -> dict:
     return {"state": "expired", "ended_at": _ts(exp), "device": dname}
 
 
-def _reading_json(sl, now: float) -> dict:
-    """一份读数（一个槽）的页面字段。sl 为 None 表示还没有读数。"""
+def _reading_json(sl, now: float, status: str = "available") -> dict:
+    """一份读数（一个槽）的页面字段。relogin 的最后读数仅供排查，不能当作当前额度。"""
     sl = sl or {"used": 0.0, "limit": 0.0, "overage": 0.0, "reset_day": None, "read_at": None}
+    stale = status == "relogin" or sl["read_at"] is None or sl["read_at"] < now - READING_STALE_SECS
+    state = "relogin_stale" if status == "relogin" else ("stale" if stale else "ok")
     return {"used": sl["used"], "limit": sl["limit"], "overage": sl["overage"], "reset_at": sl["reset_day"],
-            "reading_at": _ts(sl["read_at"]),
-            "reading_stale": sl["read_at"] is None or sl["read_at"] < now - READING_STALE_SECS}
+            "reading_at": _ts(sl["read_at"]), "reading_stale": stale, "reading_state": state}
 
 
 def _lend_json(conn, acct: dict, region: str, cfg: dict, now: float) -> dict:
     """能不能借、为什么不借：和借号同一个 scheduler.lend_state，sk list 也读这几个字段。"""
     ok, why = scheduler.lend_state(conn, acct, region, cfg, now=now)
+    # stop_at 是硬上限，能不能借看 switch_at（lend_state 用 scheduler.lend_line = 换号线）。
+    # stop_at 的值和接口都不变；发给设备的租约 stop_at 也仍是硬上限（scheduler._view）。
     sw, st = scheduler.lines(acct, db.slot_for(conn, acct["id"], region), cfg)
     return {"lendable": ok, "why": why, "block_reason": why, "why_text": scheduler.why_text(why, cfg), "switch_at": sw, "stop_at": st,
             "max_devices": int(cfg["pool_max_users"])}
@@ -261,12 +265,12 @@ def accounts(req):
         slots = []
         for sl in db.slots_of(conn, aid):       # 一个区域一行；区域为空的写「区域未读到」
             su = _slot_users(conn, aid, sl["region"], now)
-            slots.append(dict(_reading_json(sl, now), region=sl["region"], region_known=bool(sl["region"]),
+            slots.append(dict(_reading_json(sl, now, status), region=sl["region"], region_known=bool(sl["region"]),
                               device_count=_device_count(conn, aid, sl["region"], now),
                               users=list(su.values()), **_lend_json(conn, acct, sl["region"], cfg, now)))
         item = {"account_id": aid, "alias": alias, "labels": json.loads(tags),
                 "status": _STATUS_OUT.get(status, status), "removed": db.account_removed(conn, aid)}
-        item.update(_reading_json(db.slot_for(conn, aid, ""), now))   # 顶层是账号级读数（老字段，sk list 用）
+        item.update(_reading_json(db.slot_for(conn, aid, ""), now, status))   # 顶层是账号级读数（老字段，sk list 用）
         item.update({
             "last_borrowed_at": _ts(last_lease), "last_lease": _last_lease(conn, aid, now), "user_count": len(users), "users": list(users.values()),
             "device_count": _device_count(conn, aid, None, now), "allow_overage": acct["allow_overage"],

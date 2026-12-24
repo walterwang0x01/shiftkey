@@ -167,8 +167,10 @@ def pool_quota_total(conn) -> tuple[float | None, int]:
     """号池总额度：没移出的号（含需重新登录的）、上限已知（> 0）的槽的上限之和。一个号有几个区域槽就加几份
     （美东、欧洲各是一份独立额度）。上限未知（<= 0）的槽不加，只数个数。返回 (总额度或 None, 上限未知的槽数)。"""
     total, known, unknown = 0.0, 0, 0
-    for limit, in conn.execute("SELECT s.quota_limit FROM account_slots s JOIN accounts a ON a.id = s.account_id "
+    for limit, status in conn.execute("SELECT s.quota_limit, a.status FROM account_slots s JOIN accounts a ON a.id = s.account_id "
                                "WHERE NOT " + db.REMOVED_SQL):
+        if status == "relogin":
+            continue
         if limit and limit > 0:
             total += limit
             known += 1
@@ -183,16 +185,18 @@ def remaining_quota(conn, now: float, cfg=None) -> float:
     cfg = cfg or config.Config()
     sc = {"pool_stop_at": config.get(conn, cfg, "pool_stop_at"), "pool_switch_at": config.get(conn, cfg, "pool_switch_at")}
     total = 0.0
-    for aid, over, used, limit, read_at, reset_day in conn.execute(
-            "SELECT s.account_id, a.allow_overage, s.used, s.quota_limit, s.read_at, s.reset_day FROM account_slots s "
+    for aid, over, used, limit, read_at, reset_day, status in conn.execute(
+            "SELECT s.account_id, a.allow_overage, s.used, s.quota_limit, s.read_at, s.reset_day, a.status FROM account_slots s "
             "JOIN accounts a ON a.id = s.account_id WHERE NOT " + db.REMOVED_SQL):
+        if status == "relogin":
+            continue
         if not limit or limit <= 0:
             continue
         slot = {"used": used, "read_at": read_at, "reset_day": reset_day, "limit": limit}
         used_now = scheduler.effective_reading(slot, now)[0]
-        if used_now >= scheduler.lines({"allow_overage": bool(over)}, slot, sc)[1]:
+        if used_now >= scheduler.lend_line({"allow_overage": bool(over)}, slot, sc):
             continue
-        total += max(limit - used_now, 0.0)
+        total += max(scheduler.lend_line({"allow_overage": bool(over)}, slot, sc) - used_now, 0.0)
     return total
 
 
@@ -222,7 +226,8 @@ def forecast(conn, now: float, cfg=None) -> dict:
     recorded = max((now - win_start) / 86400, 1e-9) if first is not None else 0.0
     if reads:
         got = _snap_days(conn, year, month)
-        used, rows = sum(got.values()), len(got)
+        # 已用含接入号池之前的用量（和报告页「本月已用」同口径）；日均只看接入后的增量（got）。
+        used, rows = sum(_snap_days(conn, year, month, with_baseline=True).values()), len(got)
         win_used = sum(v for k, v in got.items() if k >= datetime.fromtimestamp(win_start, BEIJING).strftime("%Y-%m-%d"))
     else:
         used, rows = _sum(conn, lo, min(hi, now + 1))

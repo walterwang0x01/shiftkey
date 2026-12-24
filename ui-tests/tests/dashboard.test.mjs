@@ -1,4 +1,4 @@
-// 仪表盘风：额度条、按钮行「更多」折叠。只测外观结构，行为在别的文件里。
+// 仪表盘风：额度环形进度、按钮行「更多」折叠。只测外观结构，行为在别的文件里。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mountPage, click, gone, txt, byText } from "./harness.mjs";
@@ -8,30 +8,35 @@ const q = (app, id) => app.container.querySelector(`[data-testid="${id}"]`);
 const base = { "GET /list": LIST, "GET /pool": POOL };
 const HIDDEN = ["usage-export-open", "diagnose-open", "auto-toggle", "alerts-toggle"];
 
-test("现在卡：额度条按已用百分比画，剩余数字和从前一样", async () => {
+test("现在卡：环形进度按已用百分比画，中间文字和从前一样", async () => {
   const app = await mountPage(base);
   try {
     const card = q(app, "current-card");
-    const bar = card.querySelector(".kf-bar");
-    assert.equal(bar.getAttribute("role"), "progressbar");
-    assert.equal(bar.getAttribute("aria-valuenow"), "10");
+    const ring = card.querySelector(".kf-ring");
+    assert.equal(ring.getAttribute("role"), "progressbar");
+    assert.equal(ring.getAttribute("aria-valuenow"), "10");
+    assert.ok(ring.contains(q(app, "current-remaining")), "剩余额度在环中间");
     assert.equal(txt(q(app, "current-remaining")), "剩 900 / 1,000");
-    assert.equal(bar.querySelector(".kf-bar-fill").style.width, "10%", "已用 10%：条只填 10%");
+    const fill = ring.querySelector(".kf-ring-fill");
+    const len = 2 * Math.PI * 46;
+    assert.ok(Math.abs(Number(fill.getAttribute("stroke-dashoffset")) - len * 0.9) < 0.01,
+      "已用 10%：环只填 10%");
     assert.ok(q(app, "current-meta"), "原有读数说明还在");
   } finally { await app.unmount(); }
 });
 
-test("下一个卡：有下一个账号时额度条和「切过去」都在", async () => {
+test("下一个卡：有下一个账号时环和「切过去」都在", async () => {
   const next = POOL.slots[1];
   const app = await mountPage({ ...base, "GET /pool": { ...POOL, next } });
   try {
     const bar = q(app, "next-bar");
     assert.equal(bar.getAttribute("aria-valuenow"), "20");
-    assert.equal(bar.querySelector(".kf-bar-fill").style.width, "20%");
+    assert.ok(bar.contains(q(app, "next-remaining")));
     assert.equal(txt(q(app, "next-remaining")), "剩 800 / 1,000");
     assert.ok(q(app, "next-switch"), "切过去按钮还在");
   } finally { await app.unmount(); }
 });
+
 test("按钮行：默认只露 备份当前/导入/导出，更多展开后其余 5 个都点得到", async () => {
   const app = await mountPage(base);
   try {

@@ -29,7 +29,6 @@ EN = {
     "pool_state.switched_to": "Switched to \"{name}\" {region}",
     "pool_state.push_error": "Push failed",
     "pool_state.push_failed_log": "Kiro Crew notification failed ({why}), fell back to osascript: {text}",
-    "pool_state.push_failed_log_windows": "Kiro Crew notification failed ({why}), fell back to a system notification: {text}",
     "pool_state.push_failed_unknown": "unknown reason",
     "pool_state.feishu_failed_log": "Feishu notification failed ({why})",
     "pool_state.feishu_send_error": "sending failed",
@@ -206,8 +205,6 @@ EN = {
     "dg.file_mode_bad": "File {name} is {mode}",
     "dg.permissions_fix_hint": "Set ~/.shiftkey to 700 and the files inside to 600; the self-check does not change them for you.",
     "dg.permissions_ok": "Only you can read it",
-    "dg.permissions_not_applicable": ("Not applicable (Windows does not use file permission bits; backup "
-                                      "files are protected by the current user's DPAPI key)"),
     "dg.expired_label": "Expired backups",
     "dg.expired_backups": "{count} backups have expired logins",
     "dg.period": ".",
@@ -218,7 +215,6 @@ EN = {
     "dg.backup_migrate_hint": "Restarting the ShiftKey backend encrypts them automatically.",
     "dg.backup_encrypt_next_start": "ShiftKey will encrypt them the next time it starts.",
     "dg.backup_unreadable": "The keychain could not be read right now (exit code {why})",
-    "dg.backup_unreadable_windows": "Cannot read the current user's DPAPI backup key file right now (state {why})",
     "dg.backup_key_missing": "The backup key is gone; existing encrypted backups cannot be decrypted",
     "dg.item_error": "This check failed",
     "dg.retry_later": "Run the self-check again later.",
@@ -244,7 +240,6 @@ EN = {
     "account_store.not_logged_in_save": "Does not look signed in right now; run kiro-cli login in a terminal first, then back up",
     "account_store.no_token_db_missing": "Cannot get the login token: the kiro-cli database {path} does not exist (never logged in, or it lives elsewhere)",
     "account_store.no_token_sqlite": "Cannot get the login token: cannot read the kiro-cli database {path}; there is no sqlite3 command and the built-in reader failed too. Install it: apt install sqlite3",
-    "account_store.no_token_sqlite_windows": "Cannot get the login token: cannot read the kiro-cli database {path}; there is no sqlite3 command and the built-in reader failed too. Make sure the database is not locked by another program, or install a sqlite3 command and try again",
     "account_store.no_token_db": "Cannot get the login token: no {key} row in the auth_kv table of the kiro-cli database {path} (not logged in; run kiro-cli login first)",
     "account_store.no_token_keychain": "Cannot get the login token (the system keychain may have denied access)",
     "account_store.saved_backup": "Backed up \"{name}\" ({email})",
@@ -409,6 +404,8 @@ EN = {
     "kiro_api.missing_backup_info": "The backup is missing what it needs to refresh the login; {next}",
     "kiro_api.refresh_failed": "Refreshing the login failed (HTTP {status})",
     "kiro_api.refresh_no_token": "The refresh reply has no access token",
+    "kiro_api.refresh_account_revoked": "This account's login was revoked; sign in to this account again",
+    "kiro_api.refresh_client_invalid": "This login's client is no longer valid; sign in to this account again",
     "kiro_api.unknown_region": "Unknown region",
     "kiro_api.what_list": "listing regions",
     "kiro_api.list_bad_shape": "The list-regions reply has an unexpected shape",
@@ -442,14 +439,6 @@ EN = {
     "private_browser.automation_2": ("find KiroCrew, tick Google Chrome, and try again; or {hint}"),
     "private_browser.blocked": "Chrome refuses to open an incognito window (it may be disabled by policy). {hint}",
     "private_browser.opened": "Opened an incognito window in Chrome; sign in with the other account there",
-    "private_browser.copy_hint_windows": ("Tap \"Copy link\", open an incognito window in Chrome with "
-                                          "Ctrl+Shift+N (or an InPrivate window in Edge with Ctrl+Shift+N), "
-                                          "and paste it there."),
-    "private_browser.no_browser_windows": "Chrome or Edge was not found. {hint}",
-    "private_browser.slow_chrome_windows": "The browser took too long; try again later, or {hint}",
-    "private_browser.cannot_open_windows": "Could not open a browser incognito window. {hint}",
-    "private_browser.opened_windows": ("Opened an incognito window in a browser (Chrome incognito or Edge "
-                                       "InPrivate); sign in with the other account there"),
     # ---- export_import: export / import ----
     "export_import.empty_password": "The password must not be empty",
     "export_import.not_ours": "This is not a ShiftKey export file",
@@ -485,9 +474,6 @@ EN = {
     "process_check.exit_code": "pgrep exited with code {code}",
     "process_check.timeout": "pgrep timed out",
     "process_check.failed": "pgrep could not run",
-    "process_check.exit_code_windows": "Process list PowerShell exited with code {code}",
-    "process_check.timeout_windows": "Process list timed out",
-    "process_check.failed_windows": "The process list command could not run",
     # ---- switch_check: checking right after a switch ----
     "switch_check.reverted": ("Switched to {where}, but it did not take ({why}); "
                               "the old login has been put back."),

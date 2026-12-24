@@ -166,8 +166,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(result["error"], "")
         self.assertEqual(result["checked_at"], self.now)
         path = os.path.join(self.root, "update.json")
-        if os.name != "nt":
-            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["latest"], "v1.1.0")
 

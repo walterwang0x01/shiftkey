@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记
   read_source TEXT,                         -- 读数来源：job = 号池定时读；空 = 设备上报或入池带的
   PRIMARY KEY (account_id, region)
 );
+CREATE TABLE IF NOT EXISTS region_blocks (  -- 设备报「这个号在这个区域没有 Kiro 配置」：封这个（号, 区域）；该区域有读数时清除
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  region TEXT NOT NULL,
+  at REAL NOT NULL,
+  PRIMARY KEY (account_id, region)
+);
 CREATE TABLE IF NOT EXISTS slot_daily (     -- 号池定时读额度时每天记一份每个槽的已用快照（北京日，当天最后一次读数）；报告页用量趋势读它
   day TEXT NOT NULL,                        -- 北京时间 YYYY-MM-DD
   account_id TEXT NOT NULL,                 -- 不设外键、删号不删：删掉的号当月用过的量仍算在月报里
@@ -147,7 +153,8 @@ CREATE TABLE IF NOT EXISTS alerts (
   target TEXT NOT NULL DEFAULT '',
   created_at REAL NOT NULL,
   sent INTEGER NOT NULL DEFAULT 0,
-  handled INTEGER NOT NULL DEFAULT 0
+  handled INTEGER NOT NULL DEFAULT 0,
+  handled_at REAL
 );
 -- 以下三张是登录、配置用的辅助表（v8 第 4 节说「其余实现时补」）
 CREATE TABLE IF NOT EXISTS config (
@@ -252,6 +259,7 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "usage", "region", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "leases", "device_id", "TEXT")
     _add_col(conn, "leases", "end_reason", "TEXT")
+    _add_col(conn, "leases", "home_region", "TEXT NOT NULL DEFAULT ''")      # 跨区域借出时设备自己的区域；空 = 和 region 相同
     for col, ddl in (("revoked_at", "REAL"), ("revoked_by", "TEXT"), ("deleted_at", "REAL"), ("deleted_by", "TEXT")):
         _add_col(conn, "devices", col, ddl)
     _add_col(conn, "accounts", "allow_overage", "INTEGER NOT NULL DEFAULT 0")
@@ -268,6 +276,10 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "devices", "upgrade_fail_reason", "TEXT NOT NULL DEFAULT ''")      # 失败原因（一句话）
     _add_col(conn, "devices", "usage_probe", "TEXT")                                  # 最近一次续租带来的 usage_probe（客户端读本机用量读到了什么，JSON）；老客户端不报，为空
     _add_col(conn, "devices", "usage_probe_at", "REAL")                               # 收到它的时刻
+    _add_col(conn, "alerts", "handled_at", "REAL")                                     # 告警恢复/静默收尾的时刻
+    _add_col(conn, "accounts", "recover_fail_n", "INTEGER NOT NULL DEFAULT 0")
+    _add_col(conn, "accounts", "recover_fail_why", "TEXT NOT NULL DEFAULT ''")
+    _add_col(conn, "accounts", "recover_fail_at", "REAL")
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")
@@ -329,20 +341,24 @@ def _expiry_of(token: str):
         return None
 
 
+# 号回到可借时清掉自动恢复的失败计数（jobs_token_refresh.recover_relogin 按它退避）
+RECOVER_FAIL_CLEAR = "recover_fail_n=0, recover_fail_why='', recover_fail_at=NULL"
+
+
 def upsert_account(conn, key: bytes, account_id: str, alias: str, token: str, *, now: float,
                    tags=None) -> bool:
     """入池或更新令牌。令牌加密后才落库。返回 True 表示新增，False 表示更新。
 
-    更新时：换令牌，状态回到可借；已有的用量读数、标签（tags 为 None 时）保持不变。"""
+    更新时：换令牌，状态回到可借，自动恢复的失败计数清零；已有的用量读数、标签（tags 为 None 时）保持不变。"""
     cipher = crypto.encrypt(key, token, _aad(account_id))
     exists = conn.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone()
     if exists:
         if tags is None:
-            conn.execute("UPDATE accounts SET alias=?, token_cipher=?, status='available', updated_at=? "
-                         "WHERE id=?", (alias, cipher, now, account_id))
+            conn.execute("UPDATE accounts SET alias=?, token_cipher=?, status='available', updated_at=?, "
+                         + RECOVER_FAIL_CLEAR + " WHERE id=?", (alias, cipher, now, account_id))
         else:
             conn.execute("UPDATE accounts SET alias=?, token_cipher=?, status='available', tags=?, "
-                         "updated_at=? WHERE id=?",
+                         "updated_at=?, " + RECOVER_FAIL_CLEAR + " WHERE id=?",
                          (alias, cipher, json.dumps(list(tags), ensure_ascii=False), now, account_id))
         conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=?", (_expiry_of(token), account_id))
         return False
@@ -408,7 +424,7 @@ def account_removed(conn, account_id: str) -> bool:
 def delete_account(conn, account_id: str) -> bool:
     """彻底删除：账号行和它的槽、租约、用量、对账、换号偏好、保留标记；审计不动。调用方负责事务和先查已移出。"""
     conn.execute("DELETE FROM lease_devices WHERE lease_id IN (SELECT id FROM leases WHERE account_id=?)", (account_id,))
-    for table in ("leases", "usage", "recon", "used_delta", "account_slots"):
+    for table in ("leases", "usage", "recon", "used_delta", "account_slots", "region_blocks"):
         conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
     conn.execute("DELETE FROM handoffs WHERE account_id=? OR target_account=?", (account_id, account_id))
     conn.execute("DELETE FROM config WHERE key=?", ("review_until:" + account_id,))
@@ -418,7 +434,8 @@ def delete_account(conn, account_id: str) -> bool:
 def set_account_status(conn, account_id: str, status: str, *, now: float) -> bool:
     if status not in ACCOUNT_STATUSES:
         raise ValueError("bad account status: %s" % status)
-    cur = conn.execute("UPDATE accounts SET status=?, updated_at=? WHERE id=?", (status, now, account_id))
+    clear = ", " + RECOVER_FAIL_CLEAR if status == "available" else ""      # 回到可借：自动恢复的失败计数清零
+    cur = conn.execute("UPDATE accounts SET status=?, updated_at=?" + clear + " WHERE id=?", (status, now, account_id))
     return cur.rowcount == 1
 
 
@@ -472,7 +489,22 @@ def update_account_usage(conn, account_id: str, *, used: float, quota_limit: flo
                  (account_id, region, used, quota_limit, overage, reset_day, read_at, source))
     if region != NO_REGION:
         conn.execute("DELETE FROM account_slots WHERE account_id=? AND region=''", (account_id,))
+        conn.execute("DELETE FROM region_blocks WHERE account_id=? AND region=?", (account_id, region))     # 有读数了：解封
     return True
+
+
+def block_region(conn, account_id: str, region: str, now: float) -> bool:
+    """封一个（号, 区域）。该号在这个区域确实没有格子才封（精确查，不走 slot_for 的回退）；返回是否写了封锁。"""
+    if not region or any(s["region"] == region for s in slots_of(conn, account_id)):
+        return False
+    conn.execute("INSERT INTO region_blocks(account_id, region, at) VALUES (?,?,?) ON CONFLICT(account_id, region) "
+                 "DO UPDATE SET at=excluded.at", (account_id, region, now))
+    return True
+
+
+def region_blocked(conn, account_id: str, region: str) -> bool:
+    return bool(region) and conn.execute("SELECT 1 FROM region_blocks WHERE account_id=? AND region=?",
+                                         (account_id, region)).fetchone() is not None
 
 
 def record_slot_daily(conn, account_id: str, region: str, used: float, now: float) -> None:
@@ -543,10 +575,10 @@ def revoke_lease(conn, lease_id: int, *, now: float, reason: str | None = None) 
     return cur.rowcount == 1
 
 
-def revoke_leases_of_account(conn, account_id: str, *, now: float) -> int:
+def revoke_leases_of_account(conn, account_id: str, *, now: float, reason: str = "revoked") -> int:
     """收回某号的全部有效租约，返回条数。"""
-    return conn.execute("UPDATE leases SET revoked_at=?, end_reason='revoked' WHERE account_id=? AND revoked_at IS NULL",
-                        (now, account_id)).rowcount
+    return conn.execute("UPDATE leases SET revoked_at=?, end_reason=? WHERE account_id=? AND revoked_at IS NULL",
+                        (now, reason, account_id)).rowcount
 
 
 def revoke_leases_of_person(conn, person_id: str, *, now: float) -> int:

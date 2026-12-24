@@ -124,8 +124,7 @@ class StateFileTests(unittest.TestCase):
         self.state.record_pool([])
 
         data = self.read_state()
-        if os.name != "nt":
-            self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
         self.assertEqual(data["version"], 1)
         self.assertIsInstance(data["updated_at"], int)
         self.assertEqual(set(data["current"]),
@@ -227,6 +226,11 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(status[("b", "eu-central-1")], "expired")
         self.assertEqual(status[("c", "us-east-1")], "no_kiro")
 
+    def test_auth_error_reasons_remain_expired(self):
+        for reason in ("token_rejected", "account_revoked", "client_invalid"):
+            self.assertEqual(state_file.slot_status(
+                {"error": {"kind": "auth", "reason": reason}}, 95), "expired")
+
     def test_a_slot_without_a_reading_is_unknown(self):
         self.seed()
 
@@ -245,7 +249,6 @@ class ScriptTests(unittest.TestCase):
         return subprocess.run(["/bin/sh", SCRIPT], env=env, capture_output=True,
                               text=True, timeout=30)
 
-    @unittest.skipIf(os.name == "nt", "SwiftBar shell script is run with /bin/sh")
     def test_the_script_parses(self):
         run = subprocess.run(["/bin/sh", "-n", SCRIPT], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -264,7 +267,6 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip().split("\n"), menu.split("\n"))
 
-    @unittest.skipIf(os.name == "nt", "SwiftBar shell script is run with /bin/sh")
     def test_without_a_state_file_it_says_sk_unknown(self):
         home = tempfile.mkdtemp(prefix="shiftkey-sw-")
         self.addCleanup(shutil.rmtree, home, True)

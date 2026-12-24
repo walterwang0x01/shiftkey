@@ -1,6 +1,6 @@
 import {
   React, h, useState, useEffect,
-  api, Btn, Modal, modalTitle,
+  api, Btn, Modal,
 } from "./core.mjs";
 import { t } from "./i18n.mjs";
 
@@ -42,7 +42,7 @@ function DiagnoseModal(props) {
         : h("div", { className: "kf-warn" }, t("dg.no_items"));
 
   return h(Modal, { onClose: props.onClose },
-    modalTitle("pulse", "accent", t("dg.title")),
+    h("h3", null, t("dg.title")),
     h("p", null, t("dg.intro")),
     body,
     state && typeof state.total_seconds === "number"

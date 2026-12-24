@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import re
 import contextlib
 import hashlib
 import http.client
@@ -66,7 +65,7 @@ class Upgrade(E2ECase):
         base = pool_build.collect(REPO)
         self.assertIn("backend/cli.py", base)
         new = dict(base)
-        new["app.json"] = re.sub(rb'"version": "[^"]*"', b'"version": "9.9.9"', base["app.json"], count=1)
+        new["app.json"] = base["app.json"].replace(b'"version": "1.9.3"', b'"version": "9.9.9"')
         self.assertNotEqual(new["app.json"], base["app.json"])
         old = dict(base)
         old["backend/notes.py"] = base["backend/notes.py"] + b"\n# old copy\n"
@@ -662,10 +661,10 @@ class ReportBorrowedOnRerun(unittest.TestCase):
         return res.stdout
 
     def test_already_borrowed_before_the_rerun_is_reported(self):
-        self.account("pool-srv-02-abc123")
-        self.state({"lease_id": "7", "local_name": "pool-srv-02-abc123"}, ["pool-srv-02-abc123"])
-        out = self.report(before="pool-srv-02-abc123")
-        self.assertIn("借到了号 pool-srv-02-abc123", out)
+        self.account("pool-loopool-02-abc123")
+        self.state({"lease_id": "7", "local_name": "pool-loopool-02-abc123"}, ["pool-loopool-02-abc123"])
+        out = self.report(before="pool-loopool-02-abc123")
+        self.assertIn("借到了号 pool-loopool-02-abc123", out)
         self.assertNotIn("还没借到号", out)
 
     def test_really_no_lease_still_says_not_borrowed(self):

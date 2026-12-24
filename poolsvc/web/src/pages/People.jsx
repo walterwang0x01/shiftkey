@@ -3,16 +3,18 @@ import { Table, Tag, Button, Input, Space, Card, Modal, Alert, Typography, Empty
 import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
+import { useMinWidth } from '../useMinWidth.js';
 import { Page, Pending, SHOW_PENDING } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
-import { fmt, regionName, ago } from '../lib/format.js';
+import { regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
-import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, personLabel } from '../lib/devices.js';
+import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, monthCreditText, personLabel } from '../lib/devices.js';
 import { setFocus } from '../lib/focus.js';
 
 export default function People() {
   const { t, lang, mobile, isAdmin, go } = useApp();
+  const wide = useMinWidth(1024);      // 1024 以下人员表是卡片（base.css 的 .tablet-card），不给横向滚动
   const { message } = AntApp.useApp();
   const list = useLoad(() => fetchAll('/api/v1/web/people', 100), []);
   const people = list.data || [];
@@ -28,7 +30,7 @@ export default function People() {
   const [typed, setTyped] = useState('');
 
   // 一行一台设备；没有设备的人单独列在下面
-  const all = useMemo(() => people.flatMap((p) => p.devices.map((d) => ({ ...d, person: p, usage: p.month_usage.reduce((s, u) => s + u.credit, 0) }))), [people]);
+  const all = useMemo(() => people.flatMap((p) => p.devices.map((d) => ({ ...d, person: p }))), [people]);
   const rows = useMemo(() => filterDevices(all, view, q), [all, q, view]);
   const noDevice = people.filter((p) => p.person_id !== 'server-pool' && p.devices.length === 0);
 
@@ -70,7 +72,7 @@ export default function People() {
       if (!x.text) return null;
       return <Typography.Text type={x.level === 'ok' ? 'secondary' : 'warning'} style={{ fontSize: 12 }} data-testid={'people-probe-' + d.device_id}>{x.text}</Typography.Text>; } },
     { title: t('自动切换', 'Auto-switch'), key: 's', responsive: ['lg'], render: (_, d) => (d.revoked ? null : <SettingsTags s={d.settings} own={d.settings.mode === 'own'} accounts={accounts} />) },
-    { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => a.usage - b.usage, render: (_, d) => fmt(Math.round(d.usage * 100) / 100) },
+    { title: t('本月用量', 'Month usage'), key: 'u', responsive: ['md'], sorter: (a, b) => (a.month_credit ?? -1) - (b.month_credit ?? -1), render: (_, d) => monthCreditText(d) },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, render: (_, d) => (!d.revoked ? (
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
@@ -98,7 +100,7 @@ export default function People() {
           <Segmented value={view} onChange={setView} options={[{ value: 'use', label: t('使用中', 'In use') }, { value: 'lease', label: t('在借号', 'Borrowing') }, { value: 'none', label: t('没借号', 'Idle') }, { value: 'revoked', label: t('已吊销', 'Revoked') }]} />
           <Pending need={t('批量吊销、收回、设置的接口', 'bulk revoke / reclaim / settings endpoints')}>{t('批量操作', 'Bulk actions')}</Pending>
         </Space>
-        <Table rowKey="device_id" size="middle" dataSource={rows} columns={columns} scroll={{ x: 760 }} data-testid="people-table"
+        <Table className="tablet-card" rowKey="device_id" size="middle" dataSource={rows} columns={columns} scroll={wide ? { x: 760 } : undefined} data-testid="people-table"
           onRow={(d) => ({ 'data-testid': 'people-row-' + d.device_id, style: d.revoked ? { opacity: 0.55 } : undefined })}
           pagination={{ pageSize: 8, showSizeChanger: true, showTotal: (n) => t(`共 ${n} 台`, `${n} total`), size: mobile ? 'small' : 'default' }}
           summary={() => (noDevice.length > 0 ? (

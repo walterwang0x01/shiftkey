@@ -19,7 +19,7 @@ DIST = os.path.join(os.path.dirname(HERE), "ui", "dist")
 STATIC_TEST_IDS = {
     "account-details", "account-expand", "account-filters", "account-menu",
     "account-name", "account-note", "account-row", "account-search", "accounts-table",
-    "alerts-card", "alerts-log", "alerts-toggle", "amount-line-error", "amount-line-input", "amount-line-near-total", "amount-line-save",
+    "alerts-card", "alerts-log", "alerts-toggle", "amount-line-error", "amount-line-input", "amount-line-save",
     "app-version", "auto-card",
     "auto-check",
     "auto-reminder", "auto-result", "auto-slot", "auto-slot-error", "auto-switch-toggle",
@@ -31,11 +31,10 @@ STATIC_TEST_IDS = {
     "diagnose-item", "diagnose-open", "drift-reminder", "expired-more", "expired-reminder",
     "feishu-block", "feishu-clear", "feishu-form", "feishu-save", "feishu-secret",
     "feishu-state", "feishu-test", "feishu-webhook", "hidden-attention", "hidden-tag", "hide-mi", "language-row",
-    "language-select", "list-error", "list-retry",
-    "current-empty", "current-empty-login", "current-empty-save", "empty-login", "empty-save", "empty-import",
+    "language-select",
     "login-company-link-clear", "login-company-link-input", "login-expired", "login-new",
     "manual-switch-gate", "more-tools", "more-toggle",
-    "line-near-total", "next-bar", "next-card", "next-empty", "next-gap", "next-line", "next-meta", "next-remaining", "next-switch",
+    "next-bar", "next-card", "next-empty", "next-meta", "next-remaining", "next-switch",
     "note-cancel", "note-clear", "note-input", "note-mi", "note-save", "order-drag-hint",
     "order-full-hint", "order-list", "order-next", "order-now", "order-reset",
     "order-ring-hint", "overage-reminder", "pick-mode", "pick-most", "pick-order",
@@ -179,10 +178,7 @@ class CardsTest(unittest.TestCase):
         """「现在」卡上一个按钮都没有。"""
         body = body_after(read("cards.mjs"), "function CurrentCard", "function NextCard")
         self.assertTrue(body, "CurrentCard 找得到")
-        # 没登录时的空状态是例外：顶卡里放「登录新账号」「备份当前」两个按钮（在最后一个分支里）。
-        normal = body.split(": !data.current_email")[0]
-        self.assertNotIn("Btn", normal)
-        self.assertIn("Btn", body.split(": !data.current_email")[1])
+        self.assertNotIn("Btn", body)
         self.assertNotIn('"button"', body)
 
     def test_next_card_switch_still_asks_first(self):

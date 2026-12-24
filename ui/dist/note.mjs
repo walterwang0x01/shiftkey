@@ -1,6 +1,6 @@
 // 账号备注：一句最多 30 个字的话，只存在这台电脑上，导出时会带上。
 import { t } from "./i18n.mjs";
-import { h, Btn, Modal, modalTitle, api, useState } from "./core.mjs";
+import { h, Btn, Modal, api, useState } from "./core.mjs";
 
 function NoteModal(props) {
   const [value, setValue] = useState(props.note || "");
@@ -19,7 +19,7 @@ function NoteModal(props) {
     });
   };
   return h(Modal, { onClose: () => { if (!working) props.onClose(); } },
-    modalTitle("note", "accent", t("note.title", { name: props.name })),
+    h("h3", null, t("note.title", { name: props.name })),
     h("input", { className: "kf-input", value, maxLength: 30, "data-testid": "note-input",
       placeholder: t("note.hint"),
       onChange: (e) => setValue(e.target.value),

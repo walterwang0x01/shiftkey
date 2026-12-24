@@ -12,6 +12,7 @@ from .http_app import rfc3339
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,59}$")
 _INTS = ("sessions", "rows", "v2_turns", "dropped")
+_EXTRA_INTS = ("homes", "homes_read", "sessions", "rows", "by_fp", "by_segment", "dropped")
 _TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
 
@@ -19,6 +20,23 @@ def _text(v, limit):
     if not isinstance(v, str) or any(ord(c) < 32 or ord(c) == 127 for c in v):
         return ""
     return v[:limit]
+
+
+def _int(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10_000_000 else 0
+
+
+def _clean_extra(raw):
+    """其他 HOME（Loop 等）的读取情况：只收计数、最多 6 条 {glob, homes}、出错类型名。"""
+    if not isinstance(raw, dict) or not any(k in raw for k in _EXTRA_INTS):
+        return None
+    out = {k: _int(raw.get(k)) for k in _EXTRA_INTS}
+    roots = raw.get("roots")
+    out["roots"] = [{"glob": _text(r.get("glob"), 120), "homes": _int(r.get("homes"))}
+                    for r in roots[:6] if isinstance(r, dict)] if isinstance(roots, list) else []
+    err = raw.get("error")
+    out["error"] = err if isinstance(err, str) and _NAME.match(err) else ""
+    return out
 
 
 def clean(raw):
@@ -34,6 +52,9 @@ def clean(raw):
     out["last_turn_at"] = last if isinstance(last, str) and _TIME.match(last) else None
     err = raw.get("error")
     out["error"] = err if isinstance(err, str) and _NAME.match(err) else ""
+    extra = _clean_extra(raw.get("extra"))
+    if extra is not None:
+        out["extra"] = extra
     return out
 
 

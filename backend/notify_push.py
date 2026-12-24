@@ -1,12 +1,11 @@
 """把提醒推到 Kiro Crew 的通知中心，点开落到 ShiftKey 自己的页面。
 
-系统通知在 macOS 上常归在「脚本编辑器」名下，点开只会新建一个空文稿，没法指定去哪。
+osascript 弹的通知归在「脚本编辑器」名下，点开只会新建一个空文稿，没法指定去哪。
 Kiro Crew 给 App 的通知接口不一样：带上 App 令牌 POST /api/notifications/push，
 通知归到本 App 名下，点开走 url 指定的页面。
 
 频道必须在 app.json 的 notifications.channels 里声明过；推送失败由调用方退回
-系统通知（macOS 用 osascript，Windows 用 PowerShell Toast），并把原因记进「最近记录」。
-令牌和网关地址复用 running_check 的那一套：
+osascript，并把原因记进「最近记录」。令牌和网关地址复用 running_check 的那一套：
 KIROCREW_GATEWAY_ORIGIN、KIROCREW_PROXY_SECRET、KIROCREW_GATEWAY_ORIGIN_PROOF。
 """
 from __future__ import annotations

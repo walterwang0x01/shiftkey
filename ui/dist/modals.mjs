@@ -1,6 +1,6 @@
 import {
   React, h, useState, useEffect,
-  CRON_NOTICE, api, toBase64, Btn, Ico, modalTitle, Modal, Field, fmtN, fmtSeen,
+  CRON_NOTICE, api, toBase64, Btn, Modal, Field, fmtN, fmtSeen,
 } from "./core.mjs";
 import { regionShort } from "./format.mjs";
 import { t } from "./i18n.mjs";
@@ -67,7 +67,7 @@ function RegionModal(props) {
   }
 
   return h(Modal, { onClose: close },
-    modalTitle("globe", "accent", t("md214")),
+    h("h3", null, t("md214")),
     h("p", null, t("md215")),
     body,
     h("div", { className: "kf-warn", style: { marginTop: "12px" } }, CRON_NOTICE),
@@ -90,7 +90,7 @@ function ExportModal(props) {
     });
   };
   return h(Modal, { onClose: props.onClose },
-    modalTitle("download", "accent", t("md218")),
+    h("h3", null, t("md218")),
     result
       ? h(React.Fragment, null,
           h("p", null, t("xm05", { size: result.size })),
@@ -155,7 +155,7 @@ function ImportModal(props) {
   const ready = !!password && (!!fileB64 || !!path.trim());
 
   return h(Modal, { onClose: props.onClose },
-    modalTitle("upload", "accent", t("md229")),
+    h("h3", null, t("md229")),
     done
       ? h(React.Fragment, null,
           h("p", null, done.msg || t("md230")),
@@ -196,7 +196,7 @@ function TextModal(props) {
     });
   };
   return h(Modal, { onClose: props.onClose },
-    modalTitle("edit", "accent", props.title),
+    h("h3", null, props.title),
     props.hint ? h("p", null, props.hint) : null,
     h(Field, { label: props.label || t("md241") },
       h("input", { className: "kf-input", value, onChange: (e) => setValue(e.target.value),
@@ -209,13 +209,12 @@ function TextModal(props) {
 
 function ConfirmModal(props) {
   return h(Modal, { onClose: props.onClose },
-    modalTitle(props.icon || "info", props.tone || "accent", props.title),
+    h("h3", null, props.title),
     h("p", null, props.text),
-    props.hint ? h("div", { className: "kf-callout" }, h(Ico, { n: "info", s: 14 }), props.hint) : null,
     props.notice ? h("div", { className: "kf-warn" }, props.notice) : null,
     h("div", { className: "kf-rowend" },
       h(Btn, { onClick: props.onClose }, t("md244")),
-      h(Btn, { solid: !props.danger, danger: !!props.danger, onClick: props.onConfirm }, props.confirm || t("md245"))));
+      h(Btn, { solid: true, onClick: props.onConfirm }, props.confirm || t("md245"))));
 }
 
 function UsageExportModal(props) {
@@ -232,7 +231,7 @@ function UsageExportModal(props) {
     });
   };
   return h(Modal, { onClose: props.onClose },
-    modalTitle("chart", "accent", t("usage_export.open")),
+    h("h3", null, t("usage_export.open")),
     result
       ? h(React.Fragment, null,
           h("p", null, t("usage_export.done", { rows: result.rows })),

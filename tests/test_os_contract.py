@@ -519,7 +519,7 @@ class OsContractTests(unittest.TestCase):
                 with open(path, "w") as f:
                     f.write("x")
                 mod.chmod_private(path, 0o600)
-                if name != "os_windows" and os.name != "nt":
+                if name != "os_windows":
                     self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, name)
                 mod.chmod_private(os.path.join(d, "missing"), 0o600)   # 不存在也不抛
 

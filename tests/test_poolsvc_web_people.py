@@ -87,6 +87,22 @@ class PeopleDataTest(WebCase):
         self.assertEqual(devs["dev-pu2"]["os"], "Linux")
         self.assertEqual(by["pa"]["devices"][0]["name"], "笔记本")
 
+    def test_device_month_credit_is_its_own_not_the_person_total(self):
+        self.add_usage("r5", "pu", "dev-pu2", "acc1", 2)
+        self.add_usage("old2", "pu", "dev-pu2", "acc1", 50, when=self.clock.now() - 90 * 86400)
+        _, d, _ = self.get("/api/v1/web/people")
+        dev = {x["device_id"]: x for p in d["items"] for x in p["devices"]}
+        self.assertEqual(dev["dev-pu1"]["month_credit"], 22)
+        self.assertEqual(dev["dev-pu2"]["month_credit"], 2)
+        self.assertEqual(dev["dev-pa"]["month_credit"], 3)
+
+    def test_device_without_month_report_has_no_credit_not_zero(self):
+        db.add_device(self.conn, "dev-none", "pu", "tok-none", now=self.clock.now())
+        self.add_usage("old3", "pu", "dev-none", "acc1", 9, when=self.clock.now() - 90 * 86400)
+        _, d, _ = self.get("/api/v1/web/people")
+        dev = {x["device_id"]: x for p in d["items"] for x in p["devices"]}
+        self.assertIsNone(dev["dev-none"]["month_credit"])
+
     def test_last_report_time_is_latest_usage_end(self):
         _, d, _ = self.get("/api/v1/web/people")
         dev = {x["device_id"]: x for p in d["items"] for x in p["devices"]}

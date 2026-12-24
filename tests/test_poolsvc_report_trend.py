@@ -148,7 +148,7 @@ class ForecastTest(TrendCase):
         self.assertAlmostEqual(f["recorded_days"], 4 + 20 / 24, places=3)         # 12-12 0 点到 12-16 20 点，不是从 1 号算
         self.assertAlmostEqual(f["daily_avg"], 22 / (4 + 20 / 24), places=4)
         self.assertAlmostEqual(f["predicted_month_total"], 22 + f["daily_avg"] * (15 + 4 / 24), places=2)
-        self.assertEqual((f["quota_total"], f["remaining_quota"]), (100, 100))
+        self.assertEqual((f["quota_total"], f["remaining_quota"]), (100, 95))
         self.assertFalse(f["will_run_out"])
         self.assertEqual(f["resets_on"], "2027-01-01")
 
@@ -185,13 +185,13 @@ class ForecastAlertTest(A.AlertCase):
 
     def test_orange_alert_once_per_day_then_again_next_day(self):
         self.clock.set(NOW)
-        self.use("u1", 30000, epoch(2026, 12, 12))                    # 还能借 4 x 10000，近 7 天日均约 6200，约 12-23 用完
+        self.use("u1", 30000, epoch(2026, 12, 12))                    # 借出线为硬上限的 95%，约 12-22 用完
         self.run_alerts()
         self.run_alerts()
         self.assertEqual([r[:2] for r in self.rows(alerts.QUOTA_FORECAST)], [("quota_forecast", "pool")])
         self.assertEqual(alerts.CARD_META[alerts.QUOTA_FORECAST][1], alerts.notify.ORANGE)
         self.assertIn("月底前额度会用完", str(self.sent))
-        self.assertIn("2026-12-23", str(self.sent))
+        self.assertIn("2026-12-22", str(self.sent))
         self.clock.set(NOW + A.DAY)
         self.run_alerts()
         self.assertEqual(len(self.rows(alerts.QUOTA_FORECAST)), 2)

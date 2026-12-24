@@ -111,8 +111,7 @@ class ExportImportTests(AccountCliCase):
     def test_export_writes_a_private_file_and_import_reads_it_back(self):
         code, lines = self.run_cli("export", self.path, "mine", env=PASS)
         self.assertEqual(code, 0, lines)
-        if os.name != "nt":
-            self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
         other = self.other_store()
         with mock.patch.object(cli, "STORE", other):
             code, lines = self.run_cli("import", self.path, env=PASS)

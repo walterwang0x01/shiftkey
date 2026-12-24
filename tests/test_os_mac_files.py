@@ -63,8 +63,7 @@ class ChmodPrivateTests(_support.TempCase):
 
         os_mac.chmod_private(path, 0o600)
 
-        if os.name != "nt":
-                self.assertEqual(mode_of(path), 0o600)
+        self.assertEqual(mode_of(path), 0o600)
 
     def test_a_missing_path_never_raises(self):
         try:
@@ -86,8 +85,7 @@ class StoreWiringTests(_support.TempCase):
         account_store._replace_file(path, "x")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "x")
-        if os.name != "nt":
-                self.assertEqual(mode_of(path), 0o600)
+        self.assertEqual(mode_of(path), 0o600)
 
     def test_a_chmod_that_fails_still_writes_the_file(self):
         path = os.path.join(self.tmp, "f.json")
@@ -95,8 +93,7 @@ class StoreWiringTests(_support.TempCase):
             account_store._replace_file(path, "x")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "x")
-        if os.name != "nt":
-                self.assertEqual(mode_of(path), 0o600, "mkstemp 建的就是 0600")
+        self.assertEqual(mode_of(path), 0o600, "mkstemp 建的就是 0600")
 
     def test_both_steps_go_through_the_selected_module(self):
         fake = mock.Mock()
@@ -136,8 +133,7 @@ class BackupWiringTests(_support.TempCase):
             self.assertTrue(backup_files._write_backup_file(
                 self.store, self.tmp, "whoami.json", "hi"))
         path = os.path.join(self.tmp, "whoami.json")
-        if os.name != "nt":
-                self.assertEqual(mode_of(path), 0o600)
+        self.assertEqual(mode_of(path), 0o600)
 
     def test_a_replace_that_fails_cleans_up_and_raises(self):
         fake = mock.Mock()

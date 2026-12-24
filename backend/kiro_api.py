@@ -61,10 +61,11 @@ def offline_msg():
 class ApiError(Exception):
     """kind：auth = 登录不能用了，要重新登录；network = 连不上，过一会再试；other = 其他。"""
 
-    def __init__(self, kind, msg):
+    def __init__(self, kind, msg, reason=None):
         super().__init__(msg)
         self.kind = kind
         self.msg = msg
+        self.reason = reason
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -134,6 +135,24 @@ def _headers(access_token, target):
             "X-Amz-Target": target, "User-Agent": _USER_AGENT}
 
 
+def _refresh_auth_error(text):
+    """刷新令牌被拒时只认明确的错误码；别把不认识的回包当成具体原因。
+    令牌被拒（token_rejected）仍用原来那句「登录已过期，要重新登录这个账号」。"""
+    error = _json(text).get("error")
+    error = error if isinstance(error, str) else None      # {"error": ["x"]} 这类回包按不认识处理，不抛 TypeError
+    known = {
+        "invalid_grant": ("token_rejected", "kiro_api.relogin"),
+        "expired_token": ("token_rejected", "kiro_api.relogin"),
+        "access_denied": ("account_revoked", "kiro_api.refresh_account_revoked"),
+        "invalid_client": ("client_invalid", "kiro_api.refresh_client_invalid"),
+        "unauthorized_client": ("client_invalid", "kiro_api.refresh_client_invalid"),
+    }.get(error)
+    if known:
+        reason, key = known
+        return ApiError("auth", i18n.t(key), reason=reason)
+    return ApiError("auth", relogin_msg())
+
+
 def refresh(idc_region, client_id, client_secret, refresh_token, post=http_post):
     """用刷新令牌换一个新的访问令牌。返回 {"access_token", "expires_in", "refresh_token"}。
 
@@ -149,7 +168,7 @@ def refresh(idc_region, client_id, client_secret, refresh_token, post=http_post)
                         {"Content-Type": "application/x-amz-json-1.1",
                          "User-Agent": _OIDC_USER_AGENT}, body)
     if status in (400, 401, 403):
-        raise ApiError("auth", relogin_msg())
+        raise _refresh_auth_error(text)
     if status != 200:
         raise ApiError("network" if status == 429 or status >= 500 else "other",
                        i18n.t("kiro_api.refresh_failed", status=status))

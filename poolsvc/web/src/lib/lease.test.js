@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { leaseEndText, neverConnected, neverConnectedText } from './lease.js';
 
 test('每种状态都有中英文', () => {
-  const states = ['none', 'active', 'released', 'switched', 'revoked', 'install_failed', 'expired', 'unknown'];
+  const states = ['none', 'active', 'released', 'switched', 'revoked', 'account_removed', 'install_failed', 'expired', 'unknown'];
   for (const state of states) {
     assert.ok(leaseEndText({ state }, 'zh').length > 0);
     assert.ok(leaseEndText({ state }, 'en').length > 0);

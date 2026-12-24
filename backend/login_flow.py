@@ -3,9 +3,8 @@
 给 kiro-cli 一个单独的 HOME（在 ~/.shiftkey/staging/ 下面），在那里跑
 `kiro-cli login --use-device-flow`（带 --identity-provider/--region，不带 --license），
 登上并选好 Kiro 区域后，把那里的登录存成备份，再删掉单独目录。实测 kiro-cli 的登录
-只存在 kiro-cli 的数据目录里的 data.sqlite3（具体位置由 os_select 选中的系统模块
-给出；钥匙串那两条是旧版本留下的），所以换了单独 HOME 就是一个干净的、和当前账号
-互不影响的登录环境。
+只存在 $HOME/Library/Application Support/kiro-cli/data.sqlite3 里（钥匙串那两条是
+旧版本留下的），所以换了 HOME 就是一个干净的、和当前账号互不影响的登录环境。
 当前账号、正在跑的对话都不受影响，所以不用先做运行检查。
 
 kiro-cli 先存下登录，再去取这个账号能用的 Kiro 区域并选一个；没有终端时它弹不出
@@ -276,9 +275,8 @@ class LoginFlow:
 
     def _new_staging_home(self):
         """建一个只有自己能读的单独 HOME；先清掉上次异常退出留下的（里面可能有令牌）。"""
-        OS = os_select.current()
         os.makedirs(self.staging_root, mode=0o700, exist_ok=True)
-        OS.chmod_private(self.staging_root, 0o700)
+        os.chmod(self.staging_root, 0o700)
         for entry in os.listdir(self.staging_root):
             shutil.rmtree(os.path.join(self.staging_root, entry), ignore_errors=True)
         return tempfile.mkdtemp(prefix="add-", dir=self.staging_root)

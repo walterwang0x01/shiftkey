@@ -73,15 +73,14 @@ def load(root=None):
 
 def save(data, root=None):
     path = _path(root)
-    OS = os_select.current()
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     data["log"] = data.get("log", [])[-LOG_KEEP:]
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pool-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        OS.chmod_private(tmp, 0o600)
-        OS.replace_file(tmp, path)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
     except OSError:
         try:
             os.unlink(tmp)
@@ -577,14 +576,11 @@ class PoolState:
 
     def _log_push_failures(self, alerts, reasons):
         """推送失败记进最近记录；单独加锁重读，免得盖掉同时发生的别的改动。"""
-        windows = getattr(os_select.current(), "PLATFORM", "") == "win32"
-        log_key = ("pool_state.push_failed_log_windows" if windows
-                   else "pool_state.push_failed_log")
         with self.lock:
             data = load(self.root)
             for alert, why in zip(alerts, reasons):
                 self._log(data, i18n.t(
-                    log_key,
+                    "pool_state.push_failed_log",
                     why=why or i18n.t("pool_state.push_failed_unknown"),
                     text=alert["text"][:100]))
             save(data, self.root)
@@ -672,9 +668,7 @@ class PoolState:
                           "reading": r, "full": is_full(r, today, line),
                           "level": alert_level(r, threshold), "overage": overage_amount(r),
                           "line": line,
-                          "prediction": usage_history.forecast(
-                              history, k, r, now, line=line,
-                              amount=cfg.get("threshold_amount") if k not in lines else None),
+                          "prediction": usage_history.forecast(history, k, r, now, line=line),
                           "overage_cost": round(cost, 2),
                           "error": data["errors"].get(k)})
         nxt = next_slot(ordered_slots(slots, cfg["order"], cfg["skip"]), cur,
@@ -685,8 +679,6 @@ class PoolState:
                 "pool_refreshed": data["pool_refreshed"],
                 # switch_at 是「当前格」的线：自动切换要等它到多少才切走
                 "next": dict(nxt, switch_at=lines.get(cur, threshold)) if nxt else None,
-                # 只给页面显示用：当前格实际生效的是固定用量线时的数（和 reached() 同一个先后顺序）
-                "switch_amount": cfg.get("threshold_amount") if cur not in lines else None,
                 "slots": slots, "log": list(reversed(data["log"][-10:]))}
 
 

@@ -81,8 +81,6 @@ function fmtRemaining(seconds) {
 function predictionText(p, now) {
   if (!p) return "";
   if (p.status === "estimate") {
-    if (p.amount) return t("format.forecast_amount", { time: fmtForecastTime(p.estimate_at, now),
-      remaining: fmtRemaining(p.seconds_remaining), amount: fmtN(p.amount), hours: p.window_hours });
     return t("format.forecast_line", { time: fmtForecastTime(p.estimate_at, now),
       remaining: fmtRemaining(p.seconds_remaining), line: p.line, hours: p.window_hours });
   }

@@ -27,12 +27,12 @@ class AccountsDataTest(W.WebBase):
         self.assertEqual(a, {
             "account_id": "a1", "alias": "别名a1", "labels": ["team_a", "backup"], "status": "available", "removed": False,
             "used": 1234.5, "limit": 10000, "overage": 12.5, "reset_at": "2027-01-01",
-            "reading_at": http_ts(now - 60), "reading_stale": False, "last_borrowed_at": http_ts(now - 300),
+            "reading_at": http_ts(now - 60), "reading_stale": False, "reading_state": "ok", "last_borrowed_at": http_ts(now - 300),
             "last_lease": {"state": "active", "ended_at": None, "device": None},
             "user_count": 1, "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}],
             "device_count": 1, "allow_overage": False, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
             "slots": [{"region": "", "region_known": False, "used": 1234.5, "limit": 10000, "overage": 12.5,
-                       "reset_at": "2027-01-01", "reading_at": http_ts(now - 60), "reading_stale": False,
+                       "reset_at": "2027-01-01", "reading_at": http_ts(now - 60), "reading_stale": False, "reading_state": "ok",
                        "device_count": 1, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
                        "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}]}],
             "in_review": False})
@@ -163,7 +163,7 @@ class AccountsDataTest(W.WebBase):
             self.assertNotIn(secret, raw)
         body = json.loads(raw)
         allowed = {"account_id", "alias", "labels", "status", "used", "limit", "overage", "reset_at",
-                   "reading_at", "reading_stale", "last_borrowed_at", "last_lease", "user_count", "users", "in_review", "slots",
+                   "reading_at", "reading_stale", "reading_state", "last_borrowed_at", "last_lease", "user_count", "users", "in_review", "slots",
                    "device_count", "allow_overage", "lendable", "why", "block_reason", "why_text", "switch_at", "stop_at",
                    "max_devices", "removed"}
         self.assertEqual(set(body["items"][0]), allowed)
@@ -207,7 +207,7 @@ class AccountsPageSourceTest(unittest.TestCase):
         self.assertIn("const BASE = '/api/v1/admin/accounts/'", self.src)
         self.assertEqual(self.src.count("'/api/v1/"), 2)      # 读账号页数据 + BASE
         self.assertIn("method: 'PUT'", self.src)
-        self.assertIn("'/remove', { method: 'POST' }", self.src)
+        self.assertIn("'/remove', { method: 'POST', body: { immediate: removeImmediate } }", self.src)
         self.assertIn("'/overage', { method: 'POST'", self.src)
 
     def test_summary_line_names_every_over_quota_slot_with_the_real_percent(self):
@@ -234,6 +234,22 @@ class AccountsPageSourceTest(unittest.TestCase):
 def http_ts(ts):
     from poolsvc.http_app import rfc3339
     return rfc3339(ts)
+
+
+class ReloginReadingStateTest(AccountsDataTest):
+    def test_relogin_reading_is_always_stale_and_tagged(self):
+        now = self.clock.now()
+        self.add_account("a1", status="relogin", used=321, limit=1000, read_at=now)
+        item = self.items()["items"][0]
+        self.assertEqual((item["reading_state"], item["reading_stale"]), ("relogin_stale", True))
+        self.assertEqual((item["slots"][0]["reading_state"], item["slots"][0]["reading_stale"]), ("relogin_stale", True))
+
+
+class ReloginReadingPageTest(AccountsPageSourceTest):
+    def test_relogin_stale_uses_bilingual_unavailable_reading_text(self):
+        # 文字在 lib/accounts.js 的 reloginReadingText 里（accounts.test.js 断言中英文）；页面先走这句再看有没有读数
+        self.assertIn("const relogin = reloginReadingText(s);", self.src)
+        self.assertLess(self.src.index("reloginReadingText(s)"), self.src.index("if (!s.reading_at)"))
 
 
 if __name__ == "__main__":

@@ -29,11 +29,6 @@ REAL_SCREEN = (
 )
 
 
-def setUpModule():
-    if os.name == "nt":
-        raise unittest.SkipTest("profile picker drives a POSIX pseudo-terminal")
-
-
 class ParseTests(unittest.TestCase):
     def test_real_screen(self):
         items = profile_picker.parse_menu(profile_picker.screen_text(REAL_SCREEN.encode()))

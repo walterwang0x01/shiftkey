@@ -5,7 +5,7 @@ import { h } from "./core.mjs";
 import { AmountLine } from "./amount-line.mjs";
 
 function ManualSwitchGate(props) {
-  const { cfg, save, slots } = props;
+  const { cfg, save } = props;
   const on = !!(cfg && cfg.manual_switch_gate);
   return h("div", { className: "kf-fine", style: { marginTop: "8px" } },
     h("label", { className: "kf-order-skip" },
@@ -14,7 +14,7 @@ function ManualSwitchGate(props) {
         "data-testid": "manual-switch-gate" }),
       t("manual_gate.label")),
     h("div", { className: "kf-fine" }, t("manual_gate.note")),
-    h(AmountLine, { cfg, save, slots }));
+    h(AmountLine, { cfg, save }));
 }
 
 export { ManualSwitchGate };

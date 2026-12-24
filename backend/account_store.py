@@ -581,7 +581,7 @@ class AccountStore:
         rows = self._db_rows()[0]
         token = keychain.read_secret(keychain.SERVICE_TOKEN, self.keychain_runner, kv_rows=rows)
         if not token:
-            if getattr(os_select.current(), "PLATFORM", "") == "darwin":
+            if os_select.current().__name__ == "os_mac":
                 return False, i18n.t("account_store.no_token_keychain")
             return False, self._no_token_db_msg(db_existed)
         devreg = keychain.read_secret(keychain.SERVICE_DEVREG, self.keychain_runner, kv_rows=rows)
@@ -619,10 +619,7 @@ class AccountStore:
             return i18n.t("account_store.no_token_db_missing", path=self.db_path)
         if (self.sql_runner is None and not shutil.which(self.sqlite_bin)
                 and not self._sqlite_ok("SELECT 1;")[0]):
-            key = ("account_store.no_token_sqlite_windows"
-                   if getattr(os_select.current(), "PLATFORM", "") == "win32"
-                   else "account_store.no_token_sqlite")
-            return i18n.t(key, path=self.db_path)
+            return i18n.t("account_store.no_token_sqlite", path=self.db_path)
         return i18n.t("account_store.no_token_db", path=self.db_path,
                       key=keychain.SERVICE_TOKEN)
 

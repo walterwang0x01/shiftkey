@@ -30,28 +30,32 @@ USE_AS_IS_SECS = 600            # 访问令牌还有这么久就直接用，不�
 ACTOR = "system:relogin-guard"
 
 
-def verify_account(app, conn, aid: str, now: float):
-    """号池自己验这个号。返回 (verdict, why)：verdict 是 ok / dead / unknown，why 是一句话，不含令牌和邮箱。
+def verify_account(app, conn, aid: str, now: float, *, require_refresh: bool = False):
+    """号池自己验这个号。require_refresh=True 时必须实际刷新长期令牌后才可恢复。
+    返回 (verdict, why)：verdict 是 ok / dead / unknown，why 是一句话，不含令牌和邮箱。
     不开事务；只在刷新拿到新令牌包时开一个短事务写回。"""
-    with account_lock.of(aid):          # 和定时刷新共用：同一个号同一时刻只有一边刷新
-        try:
-            text, cipher = db.read_account_token_with_cipher(conn, app.key, aid)
-            stored = json.loads(text)
-        except Exception as e:
-            log.warning("relogin_guard: cannot read account=%s type=%s", aid, type(e).__name__)
-            return "unknown", "读不出令牌包"
-        exp = short_token.access_expiry(stored)
-        if exp is not None and exp - now > USE_AS_IS_SECS:
-            new = stored                # 访问令牌还够用：不刷新，免得和别处抢着换长期令牌
-        else:
+    try:
+        with account_lock.of(app.cfg.data_dir, aid):
             try:
-                new = short_token.refresh(stored, app.services.get("oidc_post") or kiro_login.http_post, now)
-            except short_token.RefreshError as e:
-                return ("dead" if e.permanent else "unknown"), str(e)
-            with db.tx(conn):
-                written = db.write_account_token(conn, app.key, aid, json.dumps(new), now=now, expect_cipher=cipher)
-            if not written:
-                return "unknown", "刷新期间令牌被换过"
+                text, cipher = db.read_account_token_with_cipher(conn, app.key, aid)
+                stored = json.loads(text)
+            except Exception as e:
+                log.warning("relogin_guard: cannot read account=%s type=%s", aid, type(e).__name__)
+                return "unknown", "读不出令牌包"
+            exp = short_token.access_expiry(stored)
+            if not require_refresh and exp is not None and exp - now > USE_AS_IS_SECS:
+                new = stored
+            else:
+                try:
+                    new = short_token.refresh(stored, app.services.get("oidc_post") or kiro_login.http_post, now)
+                except short_token.RefreshError as e:
+                    return ("dead" if e.permanent else "unknown"), str(e)
+                with db.tx(conn):
+                    written = db.write_account_token(conn, app.key, aid, json.dumps(new), now=now, expect_cipher=cipher)
+                if not written:
+                    return "unknown", "刷新期间令牌被换过"
+    except account_lock.LockTimeout:
+        return "unknown", "号正在刷新"
     try:
         access = short_token._parse(new)[3]["access_token"]
     except Exception:

@@ -2,7 +2,7 @@
 // The chart function is pure: it takes the series and the days and returns SVG
 // nodes. All words come from the i18n tables; this file has no copy of its own.
 import { t } from "./i18n.mjs";
-import { h, Btn, Modal, modalTitle, api, useState, useEffect } from "./core.mjs";
+import { h, Btn, Modal, api, useState, useEffect } from "./core.mjs";
 
 // One colour and one dash pattern per line, so lines differ without colour too.
 const COLORS = ["var(--accent)", "var(--warn)", "var(--ok)", "var(--muted)"];
@@ -186,7 +186,7 @@ function CurveModal(props) {
   const toggle = { display: "inline-flex", gap: "6px", alignItems: "center" };
 
   return h(Modal, { onClose: props.onClose },
-    modalTitle("chart", "accent", t("curve.title", { name: props.name })),
+    h("h3", null, t("curve.title", { name: props.name })),
     h("div", { style: toggle },
       h("button", { type: "button", className: "kf-btn" + (days === 7 ? " solid" : ""),
         "data-testid": "curve-7", "aria-pressed": days === 7,

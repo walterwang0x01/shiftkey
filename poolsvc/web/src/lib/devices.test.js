@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText, probeText } from './devices.js';
+import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText, probeText, monthCreditText } from './devices.js';
 
 const person = { name: '张三', person_id: 'p1' };
 const live = { device_id: 'a', name: 'ip-1', revoked: false, lease: { alias: 'x' }, person };
@@ -103,4 +103,38 @@ test('用量读取：五种情况和老客户端', () => {
   assert.equal(probeText({ usage_probe: base }, 'en').text, 'Read 3 session(s), last turn 10:02');
   assert.equal(probeText({ usage_probe: { ...base, dropped: 5 } }, 'en').text, 'Read sessions but none belong to an account (5 turns)');
   assert.equal(z(null, { revoked: true }).text, '');
+});
+
+test('用量读取：归不到号的轮次都早于第一次借号，说清是借号前的对话', () => {
+  const first = '2026-12-23T08:00:00Z';
+  const old = { v: 1, home: '/root', v2_db: false, v3_dir: true, sessions: 3, rows: 26, v2_turns: 0, dropped: 26, last_turn_at: '2026-12-22T08:00:00Z', error: '' };
+  const z = (p, extra = {}) => probeText({ usage_probe: p, first_lease_at: first, ...extra }, 'zh');
+  assert.equal(z(old).text, '26 轮都是借号前的对话，不算');
+  assert.equal(z(old).level, 'ok');
+  assert.equal(probeText({ usage_probe: old, first_lease_at: first }, 'en').text, 'All 26 turns are from before borrowing; not counted');
+  // 从没借过号：也是借号前的对话
+  assert.equal(z(old, { first_lease_at: null }).text, '26 轮都是借号前的对话，不算');
+  // 老服务端没带 first_lease_at：保留原提示
+  assert.equal(probeText({ usage_probe: old }, 'zh').text, '读到会话但都归不到号（26 轮）');
+  // 借号期间的对话也归不到号：保留原提示
+  assert.equal(z({ ...old, last_turn_at: '2026-12-23T09:00:00Z' }).text, '读到会话但都归不到号（26 轮）');
+});
+
+test('本月用量：这台设备自己的数；没有上报写 --', () => {
+  assert.equal(monthCreditText({ month_credit: 0.126543 }), '0.13');
+  assert.equal(monthCreditText({ month_credit: null }), '--');
+  assert.equal(monthCreditText({}), '--');
+});
+
+test('用量读取：Loop 等其他目录的读取情况', () => {
+  const at = new Date(2026, 11, 23, 10, 2).toISOString();
+  const base = { v: 1, home: '/root', v2_db: false, v3_dir: true, sessions: 0, rows: 0, v2_turns: 0, dropped: 0, last_turn_at: at, error: '' };
+  const extra = { homes: 243, homes_read: 40, sessions: 90, rows: 120, by_fp: 100, by_segment: 15, dropped: 5, roots: [] };
+  const r = probeText({ usage_probe: { ...base, extra } }, 'zh');
+  assert.equal(r.text, '/root/.kiro/sessions 里没有会话；另有 243 个目录（Loop 等），近 24 小时读到 120 轮：按令牌 100、按时间 15，5 轮归不到号');
+  assert.equal(r.level, 'ok');
+  assert.equal(probeText({ usage_probe: { ...base, extra: { ...extra, rows: 0 } } }, 'zh').level, 'warn');
+  assert.equal(probeText({ usage_probe: { ...base, extra: { homes: 3, error: 'OSError' } } }, 'en').text,
+    "No sessions in /root/.kiro/sessions; other roots failed (OSError)");
+  assert.equal(probeText({ usage_probe: base }, 'zh').text, '/root/.kiro/sessions 里没有会话');
 });

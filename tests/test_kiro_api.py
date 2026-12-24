@@ -66,13 +66,61 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(ctx.exception.kind, "auth")
         self.assertEqual(post.calls, [])
 
-    def test_refused_grant_is_relogin(self):
+    def test_refused_grant_is_auth_for_each_refusal_status(self):
         for status in (400, 401, 403):
             with self.assertRaises(kiro_api.ApiError) as ctx:
                 kiro_api.refresh("us-east-1", "C", "S", "R",
                                  post=FakePost((status, {"error": "invalid_grant"})))
             self.assertEqual(ctx.exception.kind, "auth")
+            self.assertEqual(ctx.exception.reason, "token_rejected")
+
+    def test_known_refresh_errors_have_a_reason_and_localized_copy(self):
+        relogin = {"zh": "登录已过期，要重新登录这个账号",          # 令牌被拒仍用原来那句
+                   "en": "This login has expired; sign in to this account again"}
+        client = {"zh": "这个登录的客户端已失效，请重新登录这个账号",
+                  "en": "This login's client is no longer valid; sign in to this account again"}
+        cases = (("invalid_grant", "token_rejected", relogin),
+                 ("expired_token", "token_rejected", relogin),
+                 ("unauthorized_client", "client_invalid", client),
+                 ("access_denied", "account_revoked",
+                  {"zh": "这个账号的登录已被撤销，请重新登录这个账号",
+                   "en": "This account's login was revoked; sign in to this account again"}),
+                 ("invalid_client", "client_invalid",
+                  {"zh": "这个登录的客户端已失效，请重新登录这个账号",
+                   "en": "This login's client is no longer valid; sign in to this account again"}))
+        self.addCleanup(kiro_api.i18n.set_ui_lang, "zh")
+        for lang in ("zh", "en"):
+            kiro_api.i18n.set_ui_lang(lang)
+            for error, reason, copy in cases:
+                with self.assertRaises(kiro_api.ApiError) as ctx:
+                    kiro_api.refresh("us-east-1", "C", "S", "R",
+                                     post=FakePost((400, {"error": error})))
+                self.assertEqual(ctx.exception.kind, "auth")
+                self.assertEqual(ctx.exception.reason, reason)
+                self.assertEqual(ctx.exception.msg, copy[lang])
+
+    def test_non_string_error_code_is_an_api_error_not_a_type_error(self):
+        for payload in ({"error": ["x"]}, {"error": {"code": "invalid_grant"}}, {"error": 7}):
+            try:
+                kiro_api.refresh("us-east-1", "C", "S", "R", post=FakePost((400, payload)))
+                got = None
+            except Exception as e:      # noqa: BLE001  要看抛出来的是什么类型
+                got = e
+            self.assertIsInstance(got, kiro_api.ApiError, payload)
+            self.assertEqual((got.kind, got.reason, got.msg), ("auth", None, kiro_api.relogin_msg()), payload)
+
+    def test_unknown_or_non_json_refusal_keeps_the_generic_relogin_message(self):
+        for payload in ({"error": "other"}, "not json"):
+            with self.assertRaises(kiro_api.ApiError) as ctx:
+                kiro_api.refresh("us-east-1", "C", "S", "R", post=FakePost((400, payload)))
+            self.assertEqual(ctx.exception.kind, "auth")
+            self.assertIsNone(ctx.exception.reason)
             self.assertEqual(ctx.exception.msg, kiro_api.relogin_msg())
+
+    def test_api_error_reason_defaults_to_none(self):
+        self.assertIsNone(kiro_api.ApiError("auth", "expired").reason)
+        self.assertEqual(kiro_api.ApiError("auth", "expired", reason="token_rejected").reason,
+                         "token_rejected")
 
     def test_refresh_and_usage_requests_identify_as_shiftkey(self):
         post = FakePost((200, {"accessToken": "NEW", "expiresIn": 3600}),

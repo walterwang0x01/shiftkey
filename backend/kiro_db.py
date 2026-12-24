@@ -56,9 +56,6 @@ def _run_python(script, db_path, busy_ms):
     """
     out = []
     conn = None
-    if "\0" in str(db_path):
-        # Windows 的 sqlite3 会把路径截在第一个 NUL，不能当它读的是原路径
-        return False, ""
     try:
         uri = pathlib.Path(db_path).resolve().as_uri() + "?mode=rw"
         conn = sqlite3.connect(uri, uri=True, timeout=busy_ms / 1000.0, isolation_level=None)

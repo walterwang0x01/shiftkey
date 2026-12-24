@@ -83,11 +83,6 @@ def snapshot(root):
     return out
 
 
-def setUpModule():
-    if os.name == "nt":
-        raise unittest.SkipTest("fixture uses POSIX shell scripts as fake kiro-cli and POSIX file modes")
-
-
 class ExportCase(TempCase):
     """每个用例一套临时 HOME、一个假 kiro-cli、一份假数据库。"""
 

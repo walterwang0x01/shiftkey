@@ -35,7 +35,7 @@ class AccountLastLeaseTest(W.WebBase):
     def test_each_end_reason_is_reported(self):
         self.add_account("a1")
         for reason, want in (("released", "released"), ("switched", "switched"), ("revoked", "revoked"),
-                             ("install_failed", "install_failed")):
+                             ("account_removed", "account_removed"), ("install_failed", "install_failed")):
             lid = self.lease()
             self.assertTrue(db.revoke_lease(self.conn, lid, now=self.clock.now(), reason=reason))
             a = self.last()["last_lease"]

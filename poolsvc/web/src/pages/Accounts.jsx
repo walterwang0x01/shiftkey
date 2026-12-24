@@ -7,7 +7,7 @@ import { Page, Pending } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import AddAccountModal from '../components/AddAccount.jsx';
 import { fmt, pctOf, regionName, ago, labelsValid, noReading } from '../lib/format.js';
-import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason, deviceUsers, summaryType } from '../lib/accounts.js';
+import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason, deviceUsers, summaryType, reloginReadingText } from '../lib/accounts.js';
 import { takeFocus } from '../lib/focus.js';
 import { leaseEndText } from '../lib/lease.js';
 
@@ -18,6 +18,8 @@ const BASE = '/api/v1/admin/accounts/';
 function SlotCell({ s, t, unread }) {
   if (!s) return unread ? <Typography.Text type="secondary">{t('还没读到', 'Not read yet')}</Typography.Text>
     : <Tooltip title={t('这个区没开通', 'Not enabled in this region')}><span style={{ color: FAINT }}>--</span></Tooltip>;
+  const relogin = reloginReadingText(s);
+  if (relogin) return <Typography.Text type="secondary">{t(...relogin)}</Typography.Text>;
   if (!s.reading_at) return <Typography.Text type="secondary">{t('读不到额度', 'No reading')}</Typography.Text>;
   const over = s.overage > 0;
   const p = pctOf(s);
@@ -47,6 +49,7 @@ export default function Accounts() {
   const [labelsFor, setLabelsFor] = useState(null);
   const [labelsVal, setLabelsVal] = useState([]);
   const [removeFor, setRemoveFor] = useState(null);
+  const [removeImmediate, setRemoveImmediate] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const [deleteFor, setDeleteFor] = useState(null);
   const [reading, setReading] = useState(false);
@@ -98,7 +101,7 @@ export default function Accounts() {
   };
   const doRemove = async () => {
     const a = removeFor;
-    if (await act(() => api(BASE + encodeURIComponent(a.account_id) + '/remove', { method: 'POST' }), t(`已移出 ${a.alias}`, `Removed ${a.alias}`))) { setRemoveFor(null); setConfirmText(''); }
+    if (await act(() => api(BASE + encodeURIComponent(a.account_id) + '/remove', { method: 'POST', body: { immediate: removeImmediate } }), t(`已移出 ${a.alias}`, `Removed ${a.alias}`))) { setRemoveFor(null); setConfirmText(''); setRemoveImmediate(false); }
   };
 
   const columns = [
@@ -144,7 +147,7 @@ export default function Accounts() {
         if (key === 'relogin') setRelogin(a);
         if (key === 'read') refresh(a.account_id);
         if (key === 'overage') askOverage(a);
-        if (key === 'remove') setRemoveFor(a);
+        if (key === 'remove') { setRemoveFor(a); setRemoveImmediate(false); }
         if (key === 'delete') setDeleteFor(a);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'accounts-menu-' + a.account_id} /></Dropdown>) }] : []),
   ];
@@ -219,9 +222,15 @@ export default function Accounts() {
         <Typography.Paragraph>{t('请输入账号名确认：', 'Type the alias to confirm: ')}<Typography.Text code>{deleteFor && deleteFor.alias}</Typography.Text></Typography.Paragraph>
         <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder={deleteFor ? deleteFor.alias : ''} data-testid="accounts-delete-input" />
       </Modal>
-      <Modal open={!!removeFor} title={t('移出 ', 'Remove ') + (removeFor ? removeFor.alias : '') + '？'} onCancel={() => { setRemoveFor(null); setConfirmText(''); }} okText={t('确认移出', 'Remove')} cancelText={t('取消', 'Cancel')}
+      <Modal open={!!removeFor} title={t('移出 ', 'Remove ') + (removeFor ? removeFor.alias : '') + '？'} onCancel={() => { setRemoveFor(null); setConfirmText(''); setRemoveImmediate(false); }} okText={t('确认移出', 'Remove')} cancelText={t('取消', 'Cancel')}
         okButtonProps={{ danger: true, disabled: !removeFor || confirmText !== removeFor.alias, 'data-testid': 'accounts-remove-confirm' }} onOk={doRemove}>
-        {removeFor && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t(`正在用它的 ${removeFor.device_count} 台设备会被收回，下次续租时换号。令牌从池里删除，不能恢复，再入池要重新登录。账号会先留在「已移出」里，可在那里彻底删除。`, `Devices using it (${removeFor.device_count}) are reclaimed and switch at the next renewal. The token is deleted for good; re-adding needs a new sign-in. The row stays under "Removed", where you can delete it for good.`)} />}
+        {removeFor && <><Select value={removeImmediate ? 'immediate' : 'seamless'} onChange={(v) => setRemoveImmediate(v === 'immediate')} style={{ width: '100%', marginBottom: 12 }} options={[
+          { value: 'seamless', label: t('移除并让设备无缝换号', 'Remove and let devices switch seamlessly') },
+          { value: 'immediate', label: t('移除并立刻断开', 'Remove and disconnect immediately') },
+        ]} data-testid="accounts-remove-mode" />
+        <Alert type="error" showIcon style={{ marginBottom: 12 }} message={removeImmediate
+          ? t(`正在用它的 ${removeFor.device_count} 台设备会被收回。设备下个周期删号，本机登录令牌到期前仍可用。`, `Devices using it (${removeFor.device_count}) are reclaimed. They delete it next cycle; the local login may work until its token expires.`)
+          : t(`正在用它的 ${removeFor.device_count} 台设备会在约 60 秒内尝试无缝换号。令牌从池里删除，不能恢复，再入池要重新登录。`, `Devices using it (${removeFor.device_count}) try to switch seamlessly within about 60 seconds. The pool token is deleted for good; re-adding needs a new sign-in.`)} /></>}
         <Typography.Paragraph>{t('请输入账号名确认：', 'Type the alias to confirm: ')}<Typography.Text code>{removeFor && removeFor.alias}</Typography.Text></Typography.Paragraph>
         <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} placeholder={removeFor ? removeFor.alias : ''} data-testid="accounts-remove-input" />
       </Modal>

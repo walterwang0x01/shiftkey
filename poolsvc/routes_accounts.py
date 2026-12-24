@@ -133,13 +133,31 @@ def _must_exist(conn, aid):
         raise ApiError(404, "not_found", "没有这个账号")
 
 
+def _remove_body(req) -> dict:
+    """移除接口兼容老调用方：无 body、空 body 或非 JSON 都走默认无缝换号。"""
+    raw = getattr(req, "body", b"")
+    if not raw:
+        return {}
+    try:
+        body = req.json()
+    except ApiError as e:
+        if e.code == "invalid_request":
+            return {}
+        raise
+    return body if isinstance(body, dict) else {}
+
+
 def remove(req):
     conn, aid, actor = req.conn, req.params["account_id"], req.identity.person_id
+    body = _remove_body(req)
+    immediate = body.get("immediate", False)
+    if not isinstance(immediate, bool):
+        raise _bad("immediate 必须是 true 或 false")
     _must_exist(conn, aid)
     with db.tx(conn):
         lease_ids = [r[0] for r in conn.execute(
             "SELECT id FROM leases WHERE account_id=? AND revoked_at IS NULL", (aid,))]
-        scheduler.revoke_by_account(conn, aid, now=req.now)    # 和 T07 同一条收回路径
+        scheduler.revoke_by_account(conn, aid, now=req.now, reason="revoked" if immediate else "account_removed")
         for lid in lease_ids:
             audit.write(conn, actor, "lease_revoke", str(lid), now=req.now)
         before = _status(conn, aid)

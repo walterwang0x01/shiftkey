@@ -46,8 +46,7 @@ class HistoryTests(_support.TempCase):
         self.assertFalse(self.record(NOW + 60, 30))
         self.assertEqual([p["used"] for p in self.points()], [10.0, 20.0])
         mode = stat.S_IMODE(os.stat(os.path.join(self.tmp, "history.json")).st_mode)
-        if os.name != "nt":
-            self.assertEqual(mode, 0o600)
+        self.assertEqual(mode, 0o600)
 
     def test_clock_going_back_keeps_the_later_point_and_sorts_by_time(self):
         self.assertTrue(self.record(NOW, 20))
@@ -74,19 +73,6 @@ class HistoryTests(_support.TempCase):
         self.assertEqual(got["estimate_at"], NOW + 13500)
         self.assertEqual(got["seconds_remaining"], 13500)
         self.assertEqual(got["used_24h"], 100)
-
-    def test_amount_line_aims_at_the_used_amount_not_the_percent(self):
-        self.record(NOW - 1800, 100)
-        self.record(NOW, 200)
-        loaded = usage_history.load(self.tmp)
-        got = usage_history.forecast(loaded, KEY, self.points()[-1], NOW, amount=500)
-        # 速度 100 / 1800 秒，从 200 涨到 500 要 5400 秒；不看 95%。
-        self.assertEqual(got["status"], "estimate")
-        self.assertEqual(got["seconds_remaining"], 5400)
-        self.assertEqual(got["amount"], 500)
-        done = usage_history.forecast(loaded, KEY, self.points()[-1], NOW, amount=150)
-        self.assertEqual(done["status"], "passed")
-        self.assertNotIn("amount", self.forecast())
 
     def test_forecast_starts_from_this_reading_not_the_last_sample(self):
         self.record(NOW - 7200, 90)

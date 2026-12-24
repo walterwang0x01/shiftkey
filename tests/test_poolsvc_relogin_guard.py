@@ -203,7 +203,12 @@ class SharedRefreshTests(GuardCase):
     def test_valid_access_token_is_used_as_is_without_refreshing(self):
         self.app.services["oidc_post"] = self.slow_oidc
         self.assertEqual(relogin_guard.verify_account(self.app, self.conn, "a1", self.clock.now())[0], "ok")
-        self.assertEqual(self.net["calls"], 0)                  # a1 还有约 20000 秒：不碰长期令牌
+        self.assertEqual(self.net["calls"], 0)                  # 设备路径：a1 还有约 20000 秒，不碰长期令牌
+
+    def test_recovery_mode_refreshes_even_when_access_token_is_valid(self):
+        self.app.services["oidc_post"] = self.slow_oidc
+        self.assertEqual(relogin_guard.verify_account(self.app, self.conn, "a1", self.clock.now(), require_refresh=True)[0], "ok")
+        self.assertEqual(self.net["calls"], 1)
 
     def test_access_token_about_to_expire_is_refreshed(self):
         self.account("a3", expires_in=relogin_guard.USE_AS_IS_SECS - 60)
@@ -427,3 +432,24 @@ class StateTsvTests(S.PoolCase):
         out = short_token.short_of(good)
         self.assertEqual(self.files_of(out)["state.tsv"], self.files_of(good)["state.tsv"])
         self.assertIsNone(short_token._state_fixed(self.files_of(out), short_token._parse(out)[3]))
+
+
+class ForcedRecoveryRefreshTests(RecoverJobTests):
+    def test_recovery_refuses_to_restore_when_fresh_access_token_cannot_refresh(self):
+        self.mark("a1")
+        self.oidc = (400, {"error": "invalid_grant"})
+        out = self.run_job()
+        self.assertEqual((out["recovered"], out["still_bad"], self.status("a1")), ([], ["a1"], "relogin"))
+        row = self.conn.execute("SELECT recover_fail_n, recover_fail_why, recover_fail_at FROM accounts WHERE id='a1'").fetchone()
+        self.assertEqual((row[0], row[1]), (1, "invalid_grant"))
+        self.assertIsNotNone(row[2])
+
+    def test_dead_recovery_backoff_doubles_and_persists(self):
+        self.mark("a1")
+        self.oidc = (400, {"error": "invalid_grant"})
+        self.run_job()
+        self.assertEqual(self.run_job(3599), {"recovered": [], "still_bad": [], "unknown": []})
+        self.run_job(1)
+        row = self.conn.execute("SELECT recover_fail_n FROM accounts WHERE id='a1'").fetchone()
+        self.assertEqual(row[0], 2)
+        self.assertEqual(self.run_job(7199), {"recovered": [], "still_bad": [], "unknown": []})

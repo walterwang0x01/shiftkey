@@ -84,7 +84,7 @@ class FiveAlertsTest(AlertCase):
     def test_sync_job_resolves_its_alerts_when_next_run_is_clean(self):
         from poolsvc import jobs_feishu_sync as fs
         fs._alert(self.conn, fs.ALERT_FEISHU_FAILED, "", now=self.clock.now())
-        fs._resolve(self.conn, fs.ALERT_FEISHU_FAILED)
+        fs._resolve(self.conn, fs.ALERT_FEISHU_FAILED, now=self.clock.now())
         self.run_alerts()
         self.assertEqual(self.sent, [])
 
@@ -116,8 +116,8 @@ class FiveAlertsTest(AlertCase):
         self.run_alerts()
         self.assertEqual(self.rows(alerts.POOL_LOW), [(alerts.POOL_LOW, "pool", 1, 0)])
 
-    def test_just_below_stop_line_no_alert(self):
-        db.update_account_usage(self.conn, "ok0", used=9999, quota_limit=10000, overage=0,
+    def test_just_below_lending_line_no_alert(self):
+        db.update_account_usage(self.conn, "ok0", used=9499, quota_limit=10000, overage=0,
                                 reset_day=None, read_at=self.clock.now())
         self.run_alerts()
         self.assertEqual(self.rows(), [])
@@ -470,6 +470,50 @@ class RegisterTest(AlertCase):
         self.clock.advance(301)
         self.assertIn("alerts", runner.run_due())
         self.assertEqual(len(self.sent), 1)
+
+
+class TokenInvalidCooldownTest(AlertCase):
+    def test_recently_recovered_token_invalid_stays_quiet_for_six_hours(self):
+        # 跨 UTC 日界：这里不会被“同一天最多一条”的既有规则掩盖。
+        now = 2 * DAY + 23 * 3600
+        self.conn.execute("INSERT INTO alerts(type, target, created_at, sent, handled, handled_at) VALUES (?,?,?,?,?,?)",
+                          (alerts.TOKEN_INVALID, "ok0", now, 1, 1, now))
+        self.assertFalse(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 2 * 3600, dedup="day"))
+        self.assertTrue(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 6 * 3600 + 1, dedup="day"))
+
+    def test_other_day_dedup_rules_are_unchanged(self):
+        now = self.clock.now()
+        self.assertTrue(alerts.open_alert(self.conn, alerts.POOL_LOW, "pool", now, dedup="open"))
+        self.clock.advance(DAY)
+        self.assertFalse(alerts.open_alert(self.conn, alerts.POOL_LOW, "pool", self.clock.now(), dedup="open"))
+        self.assertTrue(alerts.open_alert(self.conn, alerts.ACCOUNT_STOP, "ok0", self.clock.now(), dedup="day"))
+        self.assertFalse(alerts.open_alert(self.conn, alerts.ACCOUNT_STOP, "ok0", self.clock.now(), dedup="day"))
+
+
+class AccountStopReloginTest(AlertCase):
+    def test_stop_alert_stays_open_while_account_needs_relogin(self):
+        now = self.clock.now()
+        db.update_account_usage(self.conn, "ok0", used=10000, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=now)
+        self.run_alerts()
+        db.set_account_status(self.conn, "ok0", "relogin", now=now + 1)
+        out = self.run_alerts()
+        self.assertEqual(out["resolved"], 0)
+        self.assertEqual(self.rows(alerts.ACCOUNT_STOP), [(alerts.ACCOUNT_STOP, "ok0", 1, 0)])
+
+    def test_stop_alert_recovers_after_relogin_account_is_available_below_line(self):
+        now = self.clock.now()
+        db.update_account_usage(self.conn, "ok0", used=10000, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=now)
+        self.run_alerts()
+        db.set_account_status(self.conn, "ok0", "relogin", now=now + 1)
+        self.run_alerts()
+        db.set_account_status(self.conn, "ok0", "available", now=now + 2)
+        db.update_account_usage(self.conn, "ok0", used=100, quota_limit=10000, overage=0,
+                                reset_day=None, read_at=now + 2)
+        out = self.run_alerts()
+        self.assertGreaterEqual(out["resolved"], 1)
+        self.assertEqual(self.rows(alerts.ACCOUNT_STOP), [(alerts.ACCOUNT_STOP, "ok0", 1, 1)])
 
 
 if __name__ == "__main__":

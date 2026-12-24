@@ -250,7 +250,6 @@ class Case(unittest.TestCase):
             env=dict(self.env, KIROCREW_GATEWAY_ORIGIN_PROOF="wrong"), opener=self.gateway)
         self.assertEqual(bad_proof["status"], "problem")
 
-    @unittest.skipIf(os.name == "nt", "POSIX permission bits do not exist on Windows")
     def test_permissions_are_checked_without_changing_them(self):
         self.good_file()
         with mock.patch.object(diagnose.os, "chmod") as chmod:
@@ -302,7 +301,6 @@ class Case(unittest.TestCase):
         item = diagnose.check_processes(self.pgrep(3, ""))
         self.assertIn("98%", item["advice"])
 
-    @unittest.skipIf(os.name == "nt", "POSIX permission bits do not exist on Windows")
     def test_run_is_read_only_and_uses_only_allowed_cli_commands(self):
         self.good_file()
         with mock.patch.object(diagnose.os, "chmod") as chmod, \

@@ -247,3 +247,32 @@ class LabelsKeepTest(AccCase):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class RemoveReasonTest(AccCase):
+    def test_default_remove_marks_account_removed_but_immediate_keeps_revoked(self):
+        self.call("POST", BASE + "/push", body=item())
+        lid = self.lease("acc_1", "pu")
+        self.assertEqual(self.call("POST", BASE + "/acc_1/remove")[0], 200)
+        self.assertEqual(self.conn.execute("SELECT end_reason FROM leases WHERE id=?", (lid,)).fetchone()[0], "account_removed")
+        self.call("POST", BASE + "/push", body=item())
+        lid2 = self.lease("acc_1", "pv")
+        self.assertEqual(self.call("POST", BASE + "/acc_1/remove", body={"immediate": True})[0], 200)
+        self.assertEqual(self.conn.execute("SELECT end_reason FROM leases WHERE id=?", (lid2,)).fetchone()[0], "revoked")
+
+
+class RemoveBodyCompatibilityTest(AccCase):
+    def test_empty_and_non_json_remove_bodies_default_to_seamless_removal(self):
+        for raw in (b"", b"not json"):
+            self.call("POST", BASE + "/push", body=item())
+            lid = self.lease("acc_1", "pu")
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            c.request("POST", BASE + "/acc_1/remove", body=raw,
+                      headers={"Authorization": "Bearer " + self.tok["pa"], "Content-Type": "application/json"})
+            resp = c.getresponse()
+            body = json.loads(resp.read())
+            c.close()
+            self.assertEqual((resp.status, body), (200, {"account_id": "acc_1", "revoked_leases": 1}))
+            self.assertEqual(self.conn.execute("SELECT end_reason FROM leases WHERE id=?", (lid,)).fetchone()[0], "account_removed")
+            self.conn.execute("DELETE FROM leases")
+            self.conn.execute("DELETE FROM accounts WHERE id='acc_1'")

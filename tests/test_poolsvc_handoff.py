@@ -16,9 +16,12 @@ class HandoffTest(T.Base):
         self.add_acct("B", 100)
         self.add_acct("C", 50)
 
+    def acquire(self, person, **kw):
+        return sch.acquire(self.conn, person, {"pool_spread": 0}, now=self.clock.now(), **kw)
+
     def switch(self, i):
         p = ("p1", "p2", "p3")[i]
-        return sch.switch(self.conn, self.leases[i], p, now=self.clock.now(), device_id="d-" + p)
+        return sch.switch(self.conn, self.leases[i], p, {"pool_spread": 0}, now=self.clock.now(), device_id="d-" + p)
 
     def test_later_devices_go_to_the_same_target(self):
         self.assertEqual(self.switch(0).account_id, "C")

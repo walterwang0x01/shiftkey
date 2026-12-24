@@ -29,6 +29,7 @@ ZH = {
     "pool.admin_why_needs_relogin": "需要重新登录",
     "pool.admin_why_disabled": "已停用",
     "pool.admin_why_stop_line": "已用到停借线",
+    "pool.admin_why_no_region": "这个号在设备所在区域没有 Kiro 配置",
     "pool.admin_why_devices_full": "这个号已有 {max} 台设备在用",
     "pool.admin_no_labels": "-",
     "pool.admin_devices_header": "共 {count} 台设备",

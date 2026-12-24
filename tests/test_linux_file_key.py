@@ -24,10 +24,6 @@ def no_keyring(op, value=None):
 def has_keyring(op, value=None):
     return None
 
-def setUpModule():
-    if os.name == "nt":
-        raise unittest.SkipTest("Linux-only file key with POSIX permission bits")
-
 
 class FileKeyReadTests(TempCase):
     def setUp(self):
