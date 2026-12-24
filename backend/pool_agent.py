@@ -37,6 +37,9 @@ STATE_FILE = "pool-agent.json"
 CURSOR_FILE = "pool-usage-cursor.json"
 NAME_PREFIX = "pool-"
 DROP_REPORT_CODES = frozenset({"invalid_request", "account_not_leased"})   # 带用量包时收到这两种拒绝，丢掉待发包
+# 选完后读库不对时再读一次前的等待。0.5 秒：比 profile_picker 的 SETTLE(0.3) 稍长，够 kiro-cli 退出后把选择落进库，
+# 又不会让一次失败多拖感觉得到的时间；只重读一次。
+REGION_RECHECK_SECS = 0.5
 NO_REGION_PROFILE = "no_region_profile"       # install_error 的种类：列表读到了，但没有租约区域的配置（服务端据此立刻换号收回）
 INSTALL_TRIES = 3     # 一个周期里最多试装几个号（含第一个）；都装不上就停在原来的登录上，下个周期再试
 KEEP_FPS = 100        # shortcut: 记下的令牌指纹只留最近这些；老令牌早已过期，对应的 HOME 轮次也早报完了
@@ -178,6 +181,12 @@ def _current_region(store):
         return ""
 
 
+def _mask_arn(arn):
+    """日志用：只留区域和末 4 位，不带账号段。"""
+    arn = arn or ""
+    return f"{profile_picker.region_of(arn) or '?'}:...{arn[-4:]}" if arn else "none"
+
+
 def _default_picker():
     """区域选择器和 kiro-cli 的位置（测试可换）。"""
     import cli
@@ -200,8 +209,14 @@ def _match_region(store, name, region):
     if not arn:
         return False, i18n.t("pool.agent_no_region_profile", region=region), (NO_REGION_PROFILE if items else "")
     ok, why = picker.select_profile(cli_path, arn)
-    if store.current_profile()["arn"] != arn:
-        return False, why or i18n.t("pool.agent_region_not_changed", region=region), ""
+    now = store.current_profile()["arn"]
+    if now != arn:
+        # shortcut: one recheck only, no loop; kiro-cli may write its db a moment after the menu exits
+        time.sleep(REGION_RECHECK_SECS)
+        now = store.current_profile()["arn"]
+    if now != arn:
+        base = why or i18n.t("pool.agent_region_not_changed", region=region)
+        return False, f"{base} [select_ok={bool(ok)}; read_back={_mask_arn(now)}; want={_mask_arn(arn)}]", ""
     return store.update_backup(name)[0], "", ""
 
 
