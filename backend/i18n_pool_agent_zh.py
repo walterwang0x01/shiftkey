@@ -14,6 +14,7 @@ ZH = {
     "pool.agent_report_dropped": "[{time}] 号池拒绝了用量包（{code}），已丢掉这个包，下个周期不带它重试",
     "pool.agent_usage_error": "[{time}] 读本机用量出错（{kind}），这个周期不报用量；续租照常",
     "pool.agent_install_failed": "[{time}] 导入或切换借来的号失败：{why}",
+    "pool.agent_not_logged_in": "[{time}] 借号失败，当前未登录",
     "pool.agent_bad_grant": "号池返回的租约或令牌包格式不对",
     "pool.agent_no_region_profile": "借来的号在 {region} 区没有 Kiro 配置",
     "pool.agent_region_not_changed": "借来的号没能切到 {region} 区",

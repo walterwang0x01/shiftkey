@@ -523,6 +523,7 @@ class _Tick:
             return
         self.committed()
         if not self.grant(res.data or {}, "pool.agent_borrowed") and not self.retry_install():
+            self.note_not_logged_in()
             return
         quota = _quota(self.read_quota, self.clock)    # 借到后立即读一次真实额度
         if quota is None:
@@ -543,8 +544,19 @@ class _Tick:
         if not self.settle(res):
             return
         self.committed()
-        if not self.grant(res.data or {}, "pool.agent_switched") and not install_error:
-            self.retry_install()
+        if not self.grant(res.data or {}, "pool.agent_switched") and (install_error or not self.retry_install()):
+            self.note_not_logged_in()
+
+    def note_not_logged_in(self):
+        """借号最终失败（一个周期里所有尝试都装不上）：本机现在没有登录就再说一句，有登录不加。
+        借号失败会退回借号前的登录，借号前没登录就退回未登录，状态上却只显示借了号。
+        判断用本机登录表里有没有令牌行（同 login_row_lost），读不出来就不说。"""
+        try:
+            logged_in = self.store.login_rows().get(keychain_token_row) is not None
+        except Exception:
+            return
+        if not logged_in:
+            self.say("pool.agent_not_logged_in")
 
     def install_error(self):
         """换号时带给服务端的装号失败原因：上一次是「该区域没有配置」就带它，其余照旧 install_failed。"""
