@@ -27,6 +27,7 @@ def register(app):
     app.route("PUT", base + "/{account_id}/labels", labels, auth.ADMIN)
     app.route("POST", base + "/{account_id}/keep", keep, auth.ADMIN)
     app.route("POST", base + "/{account_id}/overage", overage, auth.ADMIN)
+    app.route("POST", base + "/{account_id}/dedicated", dedicated, auth.ADMIN)
     app.route("POST", base + "/read-quota", read_quota, auth.ADMIN)
 
 
@@ -196,6 +197,22 @@ def labels(req):
         audit.write(conn, req.identity.person_id, "account_labels_update", aid,
                     before={"labels": old}, after={"labels": new}, now=req.now)
     return {"account_id": aid, "labels": new}
+
+
+def dedicated(req):
+    """专用开关（只管理员）：打开后这个号只借给在人员页指定了它的设备，其他设备挑号时跳过它。"""
+    conn, aid = req.conn, req.params["account_id"]
+    on = (req.json() if req.body else {}).get("dedicated")
+    if not isinstance(on, bool):
+        raise _bad("dedicated 必须是 true 或 false")
+    _must_exist(conn, aid)
+    with db.tx(conn):
+        before = db.account_dedicated(conn, aid)
+        conn.execute("UPDATE accounts SET dedicated=?, updated_at=? WHERE id=?", (int(on), req.now, aid))
+        if before != on:
+            audit.write(conn, req.identity.person_id, "account_dedicated", aid,
+                        before={"dedicated": before}, after={"dedicated": on}, now=req.now)
+    return {"account_id": aid, "dedicated": on}
 
 
 def overage(req):

@@ -2,6 +2,7 @@
 // 新增写审计的动作时，要在这里加一条；tests/test_poolsvc_audit_actions.py 会检查代码里每个动作都有说明。
 export const ACTION_ZH = {
   account_contribute: '设备贡献账号',
+  account_dedicated: '专用开关变化',
   account_delete: '彻底删除账号',
   account_import: '导入账号',
   account_keep: '保留闲置账号',
@@ -25,10 +26,12 @@ export const ACTION_ZH = {
   config_update: '改配置',
   device_delete: '删除设备记录',
   device_install_failed: '设备装号失败',
+  device_pin_set: '设备指定账号',
   device_register: '设备接入',
   device_rename: '设备改名',
   device_revoke: '吊销设备',
   device_settings_set: '改设备设置',
+  device_unpause: '解除设备暂停借号',
   lease_acquire: '借出账号',
   lease_expire: '租约过期',
   lease_release: '释放账号',

@@ -9,7 +9,7 @@
 设备装号失败（record_device_failure）：devices 表记 install_fail_count / install_fail_at / install_fail_reason。
 连续 MAX_FAILS 次后 BLOCK_SECS 内不再借新号给它（blocked）；这段时间内告警表里有一条 device_install_failed。
 设备有一次不带 login_error 的续租（说明装上了）就清零。
-shortcut: 暂停到时间自动解除（BLOCK_SECS），没有管理页上的「解除」按钮；要手动解除时把这台设备的 install_fail_count 清零即可。
+暂停到时间自动解除（BLOCK_SECS）；管理员也可以在人员页点「解除暂停」（routes_admin.unpause_device）提前解除。
 """
 from __future__ import annotations
 

@@ -76,6 +76,7 @@ def people(req):
                     "upgrade_fail_reason": ufail_why, "upgrade_fail_at": _ts(ufail_at),   # 最近一次自动升级失败；成功后清空
                     "replaced_revoked": old_at is not None or old_n > 0,
                     "replaced_revoked_at": _ts(old_at),
+                    "pin": db.pin_view(conn, db.device_pin(conn, did)),     # 管理员指定的号；没指定为 null
                     **device_settings.device_view(conn, did, now), **fails.get(did, {})}
                    for did, dname, dos, revoked, last, joined, rat, rby, rby_name, old_n, old_at, renew, cbuild, cpending, ufail_at, ufail_why in conn.execute(
                        "SELECT d.id, d.name, d.os, d.revoked, "

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Table, Tag, Button, Input, Space, Card, Modal, Alert, Typography, Empty, Dropdown, Segmented, Tooltip, App as AntApp } from 'antd';
-import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined } from '@ant-design/icons';
+import { Table, Tag, Button, Input, Space, Card, Modal, Alert, Typography, Empty, Dropdown, Segmented, Tooltip, Select, Radio, App as AntApp } from 'antd';
+import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined, PlayCircleOutlined, PushpinOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { useMinWidth } from '../useMinWidth.js';
@@ -9,7 +9,7 @@ import { useApp } from '../ctx.jsx';
 import { SettingsTags, DeviceDrawer, usePoolAccounts } from '../components/DeviceSettings.jsx';
 import { regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
-import { DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, monthCreditText, personLabel } from '../lib/devices.js';
+import { pinText, DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, monthCreditText, personLabel } from '../lib/devices.js';
 import { setFocus } from '../lib/focus.js';
 
 export default function People() {
@@ -24,6 +24,10 @@ export default function People() {
   const [drawer, setDrawer] = useState(null);
   const [revokeDev, setRevokeDev] = useState(null);
   const [deleteDev, setDeleteDev] = useState(null);
+  const [unpauseDev, setUnpauseDev] = useState(null);
+  const [pinDev, setPinDev] = useState(null);
+  const [pinAcct, setPinAcct] = useState(null);
+  const [pinMode, setPinMode] = useState('prefer');
   const [revokeP, setRevokeP] = useState(null);
   const [renameDev, setRenameDev] = useState(null);
   const [newName, setNewName] = useState('');
@@ -50,6 +54,7 @@ export default function People() {
       <span>{v} <Typography.Text type="secondary" style={{ fontSize: 12 }}>({d.os})</Typography.Text>{d.revoked && <Tag color="error" bordered={false} style={{ marginLeft: 6 }}>{t('已吊销', 'Revoked')}</Tag>}
         {neverConnected(d) && <Tooltip title={neverConnectedTip(lang)}><Tag color="warning" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-never-' + d.device_id}>{neverConnectedText(lang)}</Tag></Tooltip>}
         {installPausedText(d, lang) && <Tooltip title={installPausedText(d, lang)}><Tag color="error" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-paused-' + d.device_id}>{installPausedText(d, lang)}</Tag></Tooltip>}
+        {pinText(d.pin, lang) && <Tag color="purple" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-pin-' + d.device_id}>{pinText(d.pin, lang)}</Tag>}
         {d.replaced_revoked && <Tooltip title={replacedTip(d, lang)}><Tag color="processing" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-replaced-' + d.device_id}>{t('替换了已吊销的旧设备', 'Replaced a revoked device')}</Tag></Tooltip>}</span>) },
     ...(view === 'revoked' ? [{ title: t('吊销时间和吊销人', 'Revoked at / by'), key: 'rv', sorter: (a, b) => Date.parse(a.revoked_at || 0) - Date.parse(b.revoked_at || 0), render: (_, d) => <span data-testid={'people-revoked-' + d.device_id}>{revokedText(d, lang)}</span> }] : []),
     { title: t('客户端版本', 'Client version'), key: 'cv', responsive: ['lg'], render: (_, d) => {
@@ -77,6 +82,8 @@ export default function People() {
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
         { key: 'ren', icon: <EditOutlined />, label: t('改名', 'Rename') },
+        { key: 'pin', icon: <PushpinOutlined />, label: t('指定账号', 'Pin account') },
+        d.install_paused && { key: 'unpause', icon: <PlayCircleOutlined />, label: t('解除暂停借号', 'Resume borrowing') },
         SHOW_PENDING && { key: 'rec', icon: <RollbackOutlined />, disabled: true, label: t('强制收回借的号（待后端）', 'Force reclaim lease (needs backend)') },
         { type: 'divider' },
         { key: 'rev', icon: <StopOutlined />, danger: true, label: t('吊销设备', 'Revoke device') },
@@ -84,6 +91,8 @@ export default function People() {
       ].filter(Boolean), onClick: ({ key }) => {
         if (key === 'set') setDrawer(d);
         if (key === 'ren') { setRenameDev(d); setNewName(d.name); }
+        if (key === 'unpause') setUnpauseDev(d);
+        if (key === 'pin') { setPinDev(d); setPinAcct(d.pin ? d.pin.account_id : null); setPinMode(d.pin ? d.pin.mode : 'prefer'); }
         if (key === 'rev') setRevokeDev(d);
         if (key === 'revp') setRevokeP(d.person);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'people-menu-' + d.device_id} /></Dropdown>) : (canDelete(d, isAdmin) && (
@@ -127,6 +136,29 @@ export default function People() {
         <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('这台设备的租约立刻收回，号池不再给它发令牌；在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。', 'The lease ends now and the pool issues no more tokens. Online devices are cut off within 1 minute; devices that are off, within 1 hour at most. Accounts need no re-login.')} />
         <Typography.Paragraph>{t('请输入设备名确认：', 'Type the device name to confirm: ')}<Typography.Text code>{revokeDev && revokeDev.name}</Typography.Text></Typography.Paragraph>
         <Input value={typed} onChange={(e) => setTyped(e.target.value)} data-testid="people-revoke-input" />
+      </Modal>
+      <Modal open={!!pinDev} title={t('指定账号 ', 'Pin account for ') + (pinDev ? pinDev.name : '')} onCancel={() => setPinDev(null)} okText={t('保存', 'Save')} cancelText={t('取消', 'Cancel')}
+        okButtonProps={{ 'data-testid': 'people-pin-confirm' }}
+        onOk={async () => {
+          try {
+            await api('/api/v1/admin/devices/' + encodeURIComponent(pinDev.device_id) + '/pin', { method: 'PUT', body: { account_id: pinAcct, mode: pinMode } });
+            message.success(pinAcct ? t('已指定账号', 'Account pinned') : t('已取消指定', 'Pin removed')); setPinDev(null); list.reload();
+          } catch (e) { message.error(e.message); }
+        }}>
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Select allowClear style={{ width: '100%' }} value={pinAcct} onChange={(v) => setPinAcct(v ?? null)} placeholder={t('不指定（照常从号池挑）', 'None (pick from the pool as usual)')} data-testid="people-pin-account"
+            options={accounts.filter((a) => !a.removed).map((a) => ({ value: a.account_id, label: a.alias + (a.dedicated ? t('（专用）', ' (dedicated)') : '') }))} />
+          <Radio.Group value={pinMode} onChange={(e) => setPinMode(e.target.value)} disabled={!pinAcct} data-testid="people-pin-mode">
+            <Radio value="prefer">{t('优先：能借就借它，借不了照常挑别的号', 'Preferred: use it when it can lend, otherwise pick another account')}</Radio>
+            <Radio value="only">{t('只借这个：它借不了就不借', 'Only this: borrow nothing when it cannot lend')}</Radio>
+          </Radio.Group>
+          <Alert type="info" showIcon message={t('停借线、每个号最多几台设备、需重新登录这些规则照旧。设备下一次续租时换到指定的号。', 'Stop lines, the per-account device limit and re-login still apply. The device moves to the pinned account at its next renewal.')} />
+        </Space>
+      </Modal>
+      <Modal open={!!unpauseDev} title={t('解除暂停借号 ', 'Resume borrowing for ') + (unpauseDev ? unpauseDev.name : '')} onCancel={() => setUnpauseDev(null)} okText={t('解除暂停借号', 'Resume borrowing')} cancelText={t('取消', 'Cancel')}
+        okButtonProps={{ 'data-testid': 'people-unpause-confirm' }}
+        onOk={() => revoke('/api/v1/admin/devices/' + encodeURIComponent(unpauseDev.device_id) + '/unpause', t(`${unpauseDev.name} 已恢复借号`, `${unpauseDev.name} can borrow again`), () => setUnpauseDev(null))}>
+        <Alert type="info" showIcon message={t('清零这台设备的装号失败次数，下一轮就能借号，装号失败告警一起关掉。如果再连续装号失败 2 次，还会自动暂停 1 小时。', 'Clears this device\'s install-failure count so it can borrow on its next round, and closes the install-failure alert. If it fails to install twice in a row again, it is paused for 1 hour again.')} />
       </Modal>
       <Modal open={!!deleteDev} title={t('删除记录 ', 'Delete record ') + (deleteDev ? deleteDev.name : '')} onCancel={() => setDeleteDev(null)} okText={t('确认删除', 'Delete')} cancelText={t('取消', 'Cancel')}
         okButtonProps={{ danger: true, 'data-testid': 'people-delete-confirm' }}

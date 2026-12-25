@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import audit, auth, config, db, jobs_device_cleanup, servers_db
+from . import alerts, audit, auth, config, db, jobs_device_cleanup, relogin_guard, servers_db
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -33,6 +33,8 @@ def register(app):
     app.route("GET", "/api/v1/admin/people", people, auth.VIEWER)
     app.route("POST", "/api/v1/admin/devices/{device_id}/revoke", revoke_device, auth.ADMIN)
     app.route("POST", "/api/v1/admin/devices/{device_id}/delete", delete_device, auth.ADMIN)
+    app.route("POST", "/api/v1/admin/devices/{device_id}/unpause", unpause_device, auth.ADMIN)
+    app.route("PUT", "/api/v1/admin/devices/{device_id}/pin", pin_device, auth.ADMIN, max_body=1024)
     app.route("POST", "/api/v1/admin/people/{person_id}/revoke", revoke_person, auth.ADMIN)
     app.route("GET", "/api/v1/admin/audit", audit_list, auth.VIEWER)
     app.route("GET", "/api/v1/admin/config", config_get, auth.VIEWER)
@@ -206,6 +208,57 @@ def revoke_device(req):
     # 设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录
     return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
             "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。"}
+
+
+def unpause_device(req):
+    """管理员手动解除「连续装号失败、暂停借新号」（relogin_guard）：失败计数清零，关掉这台设备的装号失败告警，写审计。
+    没在暂停的设备照样返回 200（was_paused=false），不写审计。之后再连续失败照样会再暂停。"""
+    conn, who, now = req.conn, req.identity, req.now
+    device_id = req.params["device_id"]
+    with db.tx(conn):
+        row = conn.execute("SELECT install_fail_count, install_fail_reason FROM devices "
+                           "WHERE id=? AND deleted_at IS NULL", (device_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "没有这台设备")
+        paused = relogin_guard.blocked(conn, device_id, now)
+        conn.execute("UPDATE devices SET install_fail_count=0, install_fail_reason='' WHERE id=?", (device_id,))
+        if paused:
+            closed = alerts.close_device_alerts(conn, device_id, now, who.person_id, types=(alerts.DEVICE_INSTALL_FAILED,),
+                                                reason="device_unpaused")
+            audit.write(conn, who.person_id, "device_unpause", device_id,
+                        {"install_fail_count": row[0]}, {"install_fail_count": 0, "alerts_closed": closed}, now=now)
+    return {"device_id": device_id, "was_paused": paused}
+
+
+def pin_device(req):
+    """给设备指定账号（或取消）。body: {"account_id": 账号 id 或 null, "mode": "prefer"（默认）或 "only"}。
+    指定的号要存在且没移出。只改借号时的挑号顺序，停借线、名额、需重新登录照旧（scheduler._pin_allows）。"""
+    conn, who, now = req.conn, req.identity, req.now
+    device_id = req.params["device_id"]
+    body = req.json() if req.body else {}
+    if not isinstance(body, dict):
+        raise ApiError(400, "invalid_request", "请求体必须是对象")
+    aid, mode = body.get("account_id"), body.get("mode", "prefer")
+    if aid is not None and not isinstance(aid, str):
+        raise ApiError(400, "invalid_request", "account_id 必须是字符串或 null")
+    if aid is not None and mode not in db.PIN_MODES:
+        raise ApiError(400, "invalid_request", "mode 必须是 prefer 或 only")
+    with db.tx(conn):
+        if conn.execute("SELECT 1 FROM devices WHERE id=? AND deleted_at IS NULL", (device_id,)).fetchone() is None:
+            raise ApiError(404, "not_found", "没有这台设备")
+        if aid is not None:
+            if conn.execute("SELECT 1 FROM accounts WHERE id=?", (aid,)).fetchone() is None:
+                raise ApiError(404, "not_found", "没有这个账号")
+            if db.account_removed(conn, aid):
+                raise ApiError(409, "account_removed", "这个号已移出号池，不能指定")
+        before = db.device_pin(conn, device_id)
+        db.set_device_pin(conn, device_id, aid, mode)
+        after = db.device_pin(conn, device_id)
+        if before != after:
+            audit.write(conn, who.person_id, "device_pin_set", device_id,
+                        {"account_id": before[0] if before else None, "mode": before[1] if before else None},
+                        {"account_id": after[0] if after else None, "mode": after[1] if after else None}, now=now)
+        return {"device_id": device_id, "pin": db.pin_view(conn, after)}
 
 
 def delete_device(req):

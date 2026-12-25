@@ -50,6 +50,8 @@ WHY_TEXT = {WHY_RELOGIN: "需要重新登录", WHY_DISABLED: "已停用", WHY_ST
 REASON_RELOGIN = "account_needs_relogin"
 REASON_NO_REGION = "account_no_region"
 REASON_REBALANCE = "rebalance"
+REASON_PIN = "pinned"           # 设备被指定了另一个号，而且那个号现在能借：续租时叫设备换过去
+PIN_ONLY_TEXT = "这台设备只借指定的号，它现在借不了"
 
 
 class SchedulerError(Exception):
@@ -142,7 +144,7 @@ def effective_reading(acct: Optional[dict], now: float):
     return used, False, False
 
 
-ACCOUNT_COLS = "id, alias, tags, status, last_lease_at, allow_overage"
+ACCOUNT_COLS = "id, alias, tags, status, last_lease_at, allow_overage, dedicated"
 
 
 def _account(conn, account_id: str) -> Optional[dict]:
@@ -154,7 +156,22 @@ def _acct_row(r) -> Optional[dict]:
     if r is None:
         return None
     return {"id": r[0], "alias": r[1], "tags": r[2], "status": r[3], "last_lease_at": r[4],
-            "allow_overage": bool(r[5])}
+            "allow_overage": bool(r[5]), "dedicated": bool(r[6])}
+
+
+def _pin_allows(acct: dict, pin) -> bool:
+    """指定和专用的过滤：专用号只给指定了它的设备；「只借这个」的设备只看它指定的号。"""
+    mine = pin is not None and pin[0] == acct["id"]
+    if acct.get("dedicated") and not mine:
+        return False
+    return mine or pin is None or pin[1] != "only"
+
+
+def _pin_first(ids: list, pin) -> list:
+    """「优先」：指定的号在候选里就排到第一个。"""
+    if pin is not None and pin[0] in ids:
+        return [pin[0]] + [x for x in ids if x != pin[0]]
+    return ids
 
 
 def lines(acct: Optional[dict], slot: Optional[dict], cfg: dict) -> tuple:
@@ -338,18 +355,20 @@ def _spread_score(conn, acct: dict, region: str, cfg: dict, *, now: float):
 
 
 def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: Iterable = (),
-               exclude: Iterable = (), region: str = "", why: Optional[set] = None) -> list:
+               exclude: Iterable = (), region: str = "", why: Optional[set] = None, device_id=None) -> list:
     """按 v8 6.3 过滤并排好序的候选号（账号 id 列表，第一个最优）。
 
     过滤：lend_state 不可借（到停借线、名额满、状态不是可借）；标签不允许；在 exclude 里（刚换下来的号）。
     读数取「账号 + 设备所在区域」的槽（db.slot_for）。服务端不替设备挑区域。
-    排序：离 stop_at 最远（已用最小）-> 当前人数少 -> 最后被借时间最早 -> 账号 id；读数缺失的排在最后。"""
+    排序：离 stop_at 最远（已用最小）-> 当前人数少 -> 最后被借时间最早 -> 账号 id；读数缺失的排在最后。
+    device_id：这台设备被指定的号（优先排第一 / 只借它）和专用号的过滤（_pin_allows）。"""
     skip = set(exclude)
+    pin = db.device_pin(conn, device_id)
     rows = conn.execute("SELECT %s FROM accounts" % ACCOUNT_COLS).fetchall()
     ranked = []
     for r in rows:
         a = _acct_row(r)
-        if a["id"] in skip or not _tags_ok(a["tags"], person_groups):
+        if a["id"] in skip or not _tags_ok(a["tags"], person_groups) or not _pin_allows(a, pin):
             continue
         ok, reason = lend_state(conn, a, region, cfg, now=now)
         if not ok:
@@ -362,19 +381,20 @@ def candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: It
             (1 if missing else 0, used, n, a["last_lease_at"] or 0.0, a["id"])
         ranked.append((key, a["id"]))
     ranked.sort(key=lambda x: x[0])
-    return [aid for _k, aid in ranked]
+    return _pin_first([aid for _k, aid in ranked], pin)
 
 
 def cross_candidates(conn, person_id: str, cfg: dict, *, now: float, person_groups: Iterable = (),
-                     exclude: Iterable = (), home_region: str = "") -> list:
+                     exclude: Iterable = (), home_region: str = "", device_id=None) -> list:
     """pool_cross_region 开着、设备所在区域一个候选都没有时：对每个号的其他区域格子各判一次，返回 (号, 区域) 对，
     第一个最优。只借上限大于 0、该号没开允许超额的格子；借出线照 lines() 算，已超额或到线的格子 lend_state 不放行。
     排序键和 candidates 一致（同一个 _spread_score 口径）。"""
     skip = set(exclude)
+    pin = db.device_pin(conn, device_id)
     ranked = []
     for r in conn.execute("SELECT %s FROM accounts" % ACCOUNT_COLS).fetchall():
         a = _acct_row(r)
-        if a["id"] in skip or a["allow_overage"] or not _tags_ok(a["tags"], person_groups):
+        if a["id"] in skip or a["allow_overage"] or not _tags_ok(a["tags"], person_groups) or not _pin_allows(a, pin):
             continue
         for slot in db.slots_of(conn, a["id"]):
             other = slot["region"]
@@ -387,7 +407,10 @@ def cross_candidates(conn, person_id: str, cfg: dict, *, now: float, person_grou
                 (1 if missing else 0, used, holder_count(conn, a["id"], cfg, now=now), a["last_lease_at"] or 0.0, a["id"])
             ranked.append((key, a["id"], other))
     ranked.sort(key=lambda x: x[0])
-    return [(aid, other) for _k, aid, other in ranked]
+    out = [(aid, other) for _k, aid, other in ranked]
+    if pin is not None:
+        out = [x for x in out if x[0] == pin[0]] + [x for x in out if x[0] != pin[0]]
+    return out
 
 
 def pick_account(conn, person_id: str, cfg=None, *, now: float, person_groups: Iterable = (),
@@ -410,7 +433,7 @@ def _claim_best(conn, person_id: str, cfg: dict, *, now: float, person_groups, e
     """按顺序试候选号，占名额失败（被别人抢先）就试下一个。都不行抛 NoAvailableAccount。"""
     why: set = set()
     cands = candidates(conn, person_id, cfg, now=now, person_groups=person_groups, exclude=exclude,
-                       region=region, why=why)
+                       region=region, why=why, device_id=device_id)
     for aid in cands:
         lid = _claim(conn, aid, person_id, cfg, now=now, region=region, device_id=device_id)
         if lid is not None:
@@ -419,12 +442,15 @@ def _claim_best(conn, person_id: str, cfg: dict, *, now: float, person_groups, e
         why.add(WHY_FULL)           # 刚被别人抢满
     if not cands and region and cfg.get("pool_cross_region"):
         for aid, other in cross_candidates(conn, person_id, cfg, now=now, person_groups=person_groups,
-                                           exclude=exclude, home_region=region):
+                                           exclude=exclude, home_region=region, device_id=device_id):
             lid = _claim(conn, aid, person_id, cfg, now=now, region=other, device_id=device_id, home_region=region)
             if lid is not None:
                 _u, stale, _m = effective_reading(db.slot_for(conn, aid, other), now)
                 return Grant(lease=_view(conn, lid, cfg), account_id=aid, reading_stale=stale)
             why.add(WHY_FULL)
+    pin = db.device_pin(conn, device_id)
+    if pin is not None and pin[1] == "only":
+        raise NoAvailableAccount(PIN_ONLY_TEXT)
     raise no_account(why, cfg)
 
 
@@ -478,7 +504,7 @@ def _rebalance_target(conn, lease: dict, cfg: dict, *, now: float, person_groups
     old_used = effective_reading(old_slot, now)[0]
     old_each = max(0.0, lend_line(old, old_slot, cfg) - old_used) / old_n
     for aid in candidates(conn, lease["person_id"], cfg, now=now, person_groups=person_groups,
-                          exclude={old_id}, region=lease["region"]):
+                          exclude={old_id}, region=lease["region"], device_id=lease["device_id"]):
         target = _account(conn, aid)
         target_n = holder_count(conn, aid, cfg, now=now)
         if target_n > old_n - 2:
@@ -502,10 +528,20 @@ def renew(conn, lease_id: int, person_id: str, cfg=None, *, now: float,
     row = check_lease(conn, lease_id, person_id, cfg, now=now, device_id=device_id)
     _extend(conn, lease_id, cfg, now=now)
     need_switch, reason, _stale = _account_state(conn, row["account_id"], cfg, now=now, region=row["region"])
-    if not need_switch and cfg.get("pool_rebalance") and _rebalance_target(conn, row, cfg, now=now, person_groups=person_groups):
-        need_switch, reason = True, REASON_REBALANCE
+    pin = db.device_pin(conn, device_id or row["device_id"])
+    if not need_switch and pin is not None and pin[0] != row["account_id"] and _pin_lendable(conn, pin[0], row, cfg, now):
+        need_switch, reason = True, REASON_PIN          # 指定的号能借了：换过去
+    if not need_switch and pin is None and cfg.get("pool_rebalance") and \
+            _rebalance_target(conn, row, cfg, now=now, person_groups=person_groups):
+        need_switch, reason = True, REASON_REBALANCE    # 指定了号的设备不参与迁移
     view = _view(conn, lease_id, cfg)
     return RenewResult(action="switch" if need_switch else "keep", reason=reason, lease=view)
+
+
+def _pin_lendable(conn, account_id: str, lease: dict, cfg: dict, now: float) -> bool:
+    """续租时看指定的号能不能借给这台设备：按租约区域判 lend_state。"""
+    acct = _account(conn, account_id)
+    return acct is not None and lend_state(conn, acct, lease["home_region"] or lease["region"], cfg, now=now)[0]
 
 
 def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_groups: Iterable = (),
@@ -522,7 +558,7 @@ def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_
                             region=home, device_id=dev)
     else:
         grant = None
-        if home == old["region"]:       # 一起换号只在新旧区域相同时用
+        if home == old["region"] and db.device_pin(conn, dev) is None:   # 一起换号只在新旧区域相同、设备没指定号时用
             grant = _claim_handoff(conn, old, person_id, cfg, now=now, person_groups=person_groups, exclude=skip,
                                    device_id=dev)
         if grant is None:
@@ -546,7 +582,7 @@ def _claim_handoff(conn, old: dict, person_id: str, cfg: dict, *, now: float, pe
     target = _account(conn, row[0])
     lid = None
     if (target is not None and target["id"] not in exclude and _tags_ok(target["tags"], person_groups)
-            and lend_state(conn, target, old["region"], cfg, now=now)[0]):
+            and not target["dedicated"] and lend_state(conn, target, old["region"], cfg, now=now)[0]):
         lid = _claim(conn, target["id"], person_id, cfg, now=now, region=old["region"], device_id=device_id)
     if lid is None:
         conn.execute("DELETE FROM handoffs WHERE account_id=?", (old["account_id"],))
