@@ -23,7 +23,8 @@ const toBase64 = (file) => new Promise((resolve, reject) => {
 });
 
 // 入池新账号（也用于「重新登录」）：页面登录 / 上传 .skex / 命令行
-export default function AddAccountModal({ open, onClose, onDone, relogin }) {
+export default function AddAccountModal({ open, onClose, onDone, relogin, restore }) {
+  const target = restore || relogin;      // 恢复 / 重新登录：只认登回这个号
   const { t } = useApp();
   const { message, modal } = AntApp.useApp();
   const [err, setErr] = useState('');
@@ -97,7 +98,7 @@ export default function AddAccountModal({ open, onClose, onDone, relogin }) {
   const confirmLogin = async (overwrite) => {
     setBusy(true);
     try {
-      await api(LOGIN + 'confirm', { method: 'POST', body: { alias, confirm_overwrite: overwrite } });
+      await api(LOGIN + 'confirm', { method: 'POST', body: { alias, confirm_overwrite: overwrite, expect_account_id: target ? target.account_id : undefined } });
       done(t('已入池 ', 'Added ') + alias);
     } catch (e) {
       if (!overwrite && e.message.startsWith(OVERWRITE_PREFIX)) askOverwrite(e.message, () => confirmLogin(true));
@@ -120,7 +121,8 @@ export default function AddAccountModal({ open, onClose, onDone, relogin }) {
   const step = phase === 'idle' ? 0 : phase === 'waiting' ? 1 : 2;
   return (
     <Modal open={open} onCancel={close} footer={null} width={580} destroyOnClose data-testid="add-account-dialog"
-      title={relogin ? t('重新登录 ', 'Re-login ') + relogin.alias : t('入池新账号', 'Add account to pool')}>
+      title={restore ? t('恢复 ', 'Restore ') + restore.alias : relogin ? t('重新登录 ', 'Re-login ') + relogin.alias : t('入池新账号', 'Add account to pool')}>
+      {restore && <Alert type="info" showIcon style={{ marginBottom: 12 }} data-testid="add-account-restore-note" message={t('移出时令牌已删掉，要用这个号重新登录一次。登录后回到可借，标签和历史用量都还在；登录的不是这个号不会入池。', 'Its token was deleted on removal, so sign in with this account once more. It becomes lendable again with its labels and usage history; signing in with a different account adds nothing.')} />}
       {err && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={err} data-testid="add-account-message" />}
       <Tabs items={[
         { key: 'web', label: t('页面登录', 'Sign in here'), children: (
