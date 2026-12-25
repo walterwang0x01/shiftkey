@@ -124,7 +124,23 @@ LEGACY_ACCOUNT = "kiro-switch"
 
 
 def login_secret_read(service, kv_rows=None, runner=None):
-    """读一条登录令牌的原始字节：(raw bytes, 状态)。不 strip；kv_rows 用不上。"""
+    """读一条登录令牌的原始字节：(raw bytes, 状态)。不 strip。
+
+    库里 auth_kv 的行给了（非空）就以库为准：现行 kiro-cli 只把刷新后的令牌写回
+    data.sqlite3，钥匙串旧副本（acct=NULL 或 kiro-switch）可能停在几周前、已经过期，
+    而且不带 -a 的 find 与带 -a 的写本来就不是同一条记录。只有没给行（None 或空）
+    时才回退去读钥匙串旧副本。
+    """
+    if kv_rows:
+        for row in kv_rows:
+            if len(row) != 2 or row[0] != service:
+                continue
+            try:
+                raw = bytes.fromhex(row[1])
+            except (ValueError, TypeError):
+                return b"", NOT_FOUND
+            return (raw, OK) if raw else (b"", NOT_FOUND)
+        return b"", NOT_FOUND
     try:
         p = _run([SECURITY, "find-generic-password", "-s", service, "-w"], runner, 20)
     except Exception:

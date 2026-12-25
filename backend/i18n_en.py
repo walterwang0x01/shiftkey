@@ -22,6 +22,7 @@ EN = {
     "alert.joiner": "; ",
     "pool_state.switch_busy": "Credits are updating or a switch is running, try again in a few seconds",
     "pool_state.region_not_changed": "the region did not change",
+    "pool_state.short_token_region_mismatch": "This backup holds a short-lived login without a refresh token (exported from a pool). Switching Kiro region would make kiro-cli delete the token. Switch to the region saved in this backup, or borrow a fresh login for this region from the pool.",
     "pool_state.cli_switch_failed": "kiro-cli did not switch",
     "pool_state.slot_not_in_pool": "This slot is not in the account pool",
     "pool_state.already_this_slot": "Already on this slot",

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
@@ -186,11 +187,39 @@ def login_table_ready(run_sql, db_path):
     return bool(out.strip())
 
 
+def _token_refreshed(want_hex, got_hex):
+    """两次读之间 kiro-cli 刷新了同一登录的令牌：access/refresh_token 变了，但身份字段没变。"""
+    try:
+        a = json.loads(bytes.fromhex(want_hex).decode("utf-8"))
+        b = json.loads(bytes.fromhex(got_hex).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    if not a.get("access_token") or not b.get("access_token"):
+        return False
+    for field in ("start_url", "region", "oauth_flow", "scopes"):
+        if a.get(field) is not None and a.get(field) != b.get(field):
+            return False
+    return True
+
+
 def wrote_backup(kv_text, state_text, state_keys, rows):
     """写完核对：库里的登录（rows，就是读回的 (kv, st)）和备份对得上没有。
 
-    auth_kv 要一行不差；state 只比备份里有的身份键，库里多出来的不算不一致。
+    令牌行允许读回前被 kiro-cli 并发刷新（身份字段一致即可），其余行照备份在库里；
+    state 只比备份里有的身份键，库里多出来的不算不一致。
     """
     kv, st = rows
-    return (rows_match(backup_kv_rows(kv_text), kv)
-            and rows_contained(backup_state_rows(state_text, state_keys), st))
+    want_kv = dict(backup_kv_rows(kv_text))
+    if not want_kv:
+        return False
+    got_kv = dict(kv)
+    for key, want_hex in want_kv.items():
+        got_hex = got_kv.get(key)
+        if got_hex is None:
+            return False
+        if key.endswith(":token") and str(got_hex).lower() != want_hex.lower():
+            if not _token_refreshed(want_hex, got_hex):
+                return False
+    return rows_contained(backup_state_rows(state_text, state_keys), st)

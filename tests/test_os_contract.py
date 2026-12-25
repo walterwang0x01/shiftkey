@@ -359,6 +359,13 @@ class OsContractTests(unittest.TestCase):
                                  (b"", mod.NOT_FOUND))
                 self.assertEqual(mod.login_secret_read(key, runner=lambda a, t: Res(36)),
                                  (b"", mod.UNAVAILABLE))
+                # Mac 给了库里的行也以库为准，不起 security 进程
+                self.assertEqual(mod.login_secret_read(key, kv_rows=[(key, raw.hex())], runner=never),
+                                 (raw, mod.OK))
+                self.assertEqual(mod.login_secret_read(key, kv_rows=[("other", "00")], runner=never),
+                                 (b"", mod.NOT_FOUND))
+                self.assertEqual(mod.login_secret_read(key, kv_rows=[], runner=lambda a, t: Res(0, raw)),
+                                 (raw, mod.OK))
                 continue
             rows = [("other", "00"), (key, raw.hex().upper())]
             self.assertEqual(mod.login_secret_read(key, kv_rows=rows, runner=never),

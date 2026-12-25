@@ -24,7 +24,8 @@ SECURITY = "/usr/bin/security"
 def read_secret(service, runner=None, timeout=20, kv_rows=None):
     """返回登录令牌的原始字节；失败返回 b""。
 
-    Mac 用 `security -w`；Linux / Windows 从 kv_rows（库里 auth_kv 的 (键, hex) 行）里找。"""
+    给了 kv_rows（库里 auth_kv 的 (键, hex) 行）三个系统都先按它读；
+    Mac 只在 kv_rows 没给或为空时才回退用 `security -w` 读钥匙串旧副本。"""
     # shortcut: timeout 参数只为签名不变，超时固定 20 秒，等有调用方真要改时再接上
     return os_select.current().login_secret_read(service, kv_rows=kv_rows, runner=runner)[0]
 

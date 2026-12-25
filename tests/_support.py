@@ -582,9 +582,10 @@ class TempCase(unittest.TestCase):
         os.makedirs(self.root)
         self.db = os.path.join(self.tmp, "data.sqlite3")
         make_db(self.db)
+        # 初始时钥匙串旧副本与库里 auth_kv 是同一登录（现行 kiro-cli 以库为准）
         self.kc = FakeKeychain({
-            keychain.SERVICE_TOKEN: b'{"token":"abc"}\n',
-            keychain.SERVICE_DEVREG: b'{"dev":"x"}\n',
+            keychain.SERVICE_TOKEN: dict(AUTH_KV_ROWS)[keychain.SERVICE_TOKEN].encode(),
+            keychain.SERVICE_DEVREG: dict(AUTH_KV_ROWS)[keychain.SERVICE_DEVREG].encode(),
         })
         self.cli = fake_cli()
         self.store = account_store.AccountStore(

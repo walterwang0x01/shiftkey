@@ -22,6 +22,7 @@ import backup_crypto
 import pool_state
 import auto_switch
 import crew_account
+import crew_vault
 import diagnose
 import export_import
 import feishu
@@ -116,6 +117,11 @@ def pool_state_instance():
     return POOL_STATE
 
 
+def _after_auto_switch():
+    pool_instance().refresh_in_background()
+    crew_vault.request_sync(force_account=True)
+
+
 def auto_instance():
     """自动切换。持 PoolState 的锁，第一次用到时才建。"""
     global AUTO
@@ -123,7 +129,7 @@ def auto_instance():
         AUTO = auto_switch.AutoSwitch(
             pool_state_instance(), lambda: pool_instance().read_current(),
             terminal=auto_switch.terminal_busy, crew=auto_crew_busy,
-            on_switched=lambda: pool_instance().refresh_in_background())
+            on_switched=_after_auto_switch)
     return AUTO
 
 
@@ -385,6 +391,9 @@ def crew_account_state():
     out = crew_account.compare(crew, cli.get("email") or "", cli_region, target)
     out["region_label"] = regions.kiro_label(out.get("region") or "") if out.get("region") else ""
     out["target_email"] = target
+    # Crew 0.17 只认自己库里的登录：发现 Crew 没登录或跟 kiro-cli 不是一个账号，叫后台对账线程同步
+    if out.get("signed_in") is False or out.get("matches_cli") is False:
+        crew_vault.request_sync(force_account=out.get("matches_cli") is False)
     return out
 
 
@@ -400,6 +409,7 @@ def switch_region(arn):
                                       + i18n.t("server.region_unchanged_suffix"))}
     pool_instance().refresh_in_background()
     pool_state_instance().write_state()
+    crew_vault.request_sync(force_account=True)
     # 这个账号的备份也跟着记下新区域，以后切回这个账号时还是这个区域
     note = ""
     name = store().primary_backup(account_store.login_key(store().current_for_display()))
@@ -648,6 +658,7 @@ class Handler(BaseHTTPRequestHandler):
                     log_manual_force(forced_manual_note(state))
                 pool_instance().refresh_in_background()
                 pool_state_instance().write_state()
+                crew_vault.request_sync(force_account=True)
             elif reverted or getattr(msg, "kind", ""):
                 # 没生效、已经换回：这一笔也记进最近记录（手动切换不推提醒）
                 log_pool_note(msg)
@@ -686,6 +697,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "reason": text, "sessions": []})
             if ok:
                 pool_instance().refresh_in_background()
+                if not already:
+                    crew_vault.request_sync(force_account=True)
             notice = restart_notice() if ok and not already else ""
             if already:
                 msg = i18n.t(msg)   # 回包里的字和原来一样
