@@ -41,7 +41,7 @@ def read_due(ctx) -> dict:
     every = ctx.app.cfg.quota_read_secs
     nxt = ctx.app.services.setdefault("quota_next_at", {})      # 号 -> 最早下次尝试时刻（内存）
     due = []
-    for (aid,) in conn.execute("SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0"):
+    for (aid,) in conn.execute("SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL):     # 暂停的号也读，页面一直有新额度
         reads = [s["read_at"] for s in db.slots_of(conn, aid) if s["read_at"] is not None]
         last = max(reads) if reads else None
         if nxt.get(aid, 0) <= now and (last is None or now - last >= every):
@@ -100,7 +100,7 @@ def read_now(app, now: float, only: str | None = None) -> dict:
     shortcut: 冷却用内存里的尝试时刻，进程重启后清零；号很多时一次只读前 MAX_PARALLEL*N 个靠 20 秒截止。"""
     conn = app.open_conn()
     try:
-        sql = "SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0"
+        sql = "SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL
         ids = [r[0] for r in conn.execute(sql + (" AND id=?" if only else "") + " ORDER BY id", (only,) if only else ())]
         last = {aid: max([s["read_at"] for s in db.slots_of(conn, aid) if s["read_at"] is not None] or [0]) for aid in ids}
     finally:

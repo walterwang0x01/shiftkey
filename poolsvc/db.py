@@ -420,6 +420,8 @@ def wipe_account_token(conn, account_id: str, *, now: float) -> bool:
     return cur.rowcount == 1
 
 
+PAUSED_SQL = "(a.status = 'disabled' AND length(a.token_cipher) > 0)"    # 暂停借出的号（别名 a）：停用但令牌还在
+LIVE_TOKEN_SQL = "status IN ('available', 'disabled') AND length(token_cipher) > 0"   # 后台照常刷新令牌、读额度的号（可借 + 暂停）
 REMOVED_SQL = "(a.status = 'disabled' AND length(a.token_cipher) = 0)"   # 已移出的号（别名 a）；account_removed 同一规则
 
 
@@ -427,6 +429,12 @@ def account_removed(conn, account_id: str) -> bool:
     """已移出：停用且令牌已删（wipe_account_token 的结果）。"""
     r = conn.execute("SELECT status, length(token_cipher) FROM accounts WHERE id=?", (account_id,)).fetchone()
     return r is not None and r[0] == "disabled" and not r[1]
+
+
+def account_paused(conn, account_id: str) -> bool:
+    """暂停借出：停用但令牌还在（移出会删令牌）。"""
+    r = conn.execute("SELECT status, length(token_cipher) FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return r is not None and r[0] == "disabled" and bool(r[1])
 
 
 def delete_account(conn, account_id: str) -> bool:

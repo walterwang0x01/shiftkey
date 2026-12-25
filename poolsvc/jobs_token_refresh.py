@@ -29,7 +29,7 @@ def refresh_due(ctx) -> dict:
     conn, now = ctx.conn, ctx.now
     post = ctx.app.services.get("oidc_post") or kiro_login.http_post
     out = {"refreshed": [], "relogin": [], "retry": [], "conflict": []}
-    rows = conn.execute("SELECT id FROM accounts WHERE status='available' AND length(token_cipher) > 0 ORDER BY id").fetchall()
+    rows = conn.execute("SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL + " ORDER BY id").fetchall()   # 暂停的号也刷，恢复时马上能用
     for (aid,) in rows:
         try:
             with account_lock.of(ctx.app.cfg.data_dir, aid):      # 同机多进程下也只允许一边刷新

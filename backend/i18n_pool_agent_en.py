@@ -9,6 +9,7 @@ EN = {
     "pool.agent_unreachable": "[{time}] Cannot reach the pool, keep using the current account, retry next cycle",
     "pool.agent_not_yours": "[{time}] Pool says the lease is not yours ({code}); deleted the borrowed account, will borrow again next cycle",
     "pool.agent_account_removed": "[{time}] Account was removed; borrowing a replacement in this check",
+    "pool.agent_account_paused": "[{time}] Account lending was paused; borrowing a replacement in this check",
     "pool.agent_no_account": "[{time}] No account to borrow right now, retry next cycle",
     "pool.agent_rejected": "[{time}] Pool rejected the request ({code}); accounts untouched",
     "pool.agent_report_dropped": "[{time}] Pool rejected the usage report ({code}); dropped it, next cycle retries without it",

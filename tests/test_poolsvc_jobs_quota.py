@@ -101,13 +101,13 @@ class ReadTests(QuotaCase):
         self.run_job()
         self.assertEqual(self.slot("a1", "us-east-1")["used"], 3.0)
 
-    def test_disabled_removed_and_relogin_accounts_are_not_read(self):
+    def test_removed_and_relogin_accounts_are_not_read_but_paused_ones_are(self):
+        """暂停借出（停用、令牌还在）的号照常读额度，恢复时页面就有新数；移出、需重新登录的不读。"""
         self.account("off", status="disabled")
         self.account("gone")
         db.wipe_account_token(self.conn, "gone", now=self.clock.now())
         self.account("re", status="relogin")
-        self.assertEqual(self.run_job(), {"read": [], "failed": [], "skipped": []})
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.run_job(), {"read": ["off"], "failed": [], "skipped": []})
 
     def test_one_failing_account_does_not_stop_the_others_and_log_has_no_secrets(self):
         self.account("bad")

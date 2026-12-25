@@ -36,6 +36,15 @@ def register(app):
     app.route("GET", "/api/v1/device/status", device_status, auth.DEVICE)
 
 
+def _revoke_details(reason):
+    """号被移出或暂停：都按「无缝换号」告诉设备（reason=account_removed，老客户端也认）；暂停另带 cause。"""
+    if reason == "account_removed":
+        return {"reason": "account_removed"}
+    if reason == "account_paused":
+        return {"reason": "account_removed", "cause": "account_paused"}
+    return None
+
+
 def _mapped(fn):
     """scheduler 的「租约不是你的」两种异常转成接口错误体（409）。事务在 handler 里，抛出即回滚。"""
     def wrapper(req):
@@ -44,8 +53,7 @@ def _mapped(fn):
         except scheduler.LeaseMismatch:
             raise ApiError(409, "lease_mismatch", "租约不是你的")
         except scheduler.LeaseRevoked as e:
-            details = {"reason": e.reason} if e.reason == "account_removed" else None
-            raise ApiError(409, "lease_revoked", "租约已被撤销", details)
+            raise ApiError(409, "lease_revoked", "租约已被撤销", _revoke_details(e.reason))
     wrapper.__name__ = fn.__name__
     wrapper.__doc__ = fn.__doc__
     return wrapper
@@ -481,10 +489,7 @@ def device_status(req):
             scheduler.check_lease(req.conn, int(raw), req.identity.person_id, _cfg(req),
                                   now=req.now, device_id=req.identity.device_id)
         except scheduler.LeaseRevoked as e:
-            out = {"status": "lease_revoked"}
-            if e.reason == "account_removed":
-                out["reason"] = e.reason
-            return out
+            return dict({"status": "lease_revoked"}, **(_revoke_details(e.reason) or {}))
         except (ValueError, scheduler.LeaseMismatch):
             return {"status": "lease_revoked"}
     return {"status": "ok"}

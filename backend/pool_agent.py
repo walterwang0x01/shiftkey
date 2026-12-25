@@ -516,14 +516,14 @@ class _Tick:
             save_state(self.state, self.root)
         return ok
 
-    def _account_removed(self):
-        """账号被移出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。"""
+    def _account_removed(self, cause=None):
+        """账号被移出或暂停借出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。"""
         self.state["lease"] = None
         self.state["login_failed"] = False
         self.state["install_failed"] = False
         self.state["install_error"] = None
         save_state(self.state, self.root)
-        self.say("pool.agent_account_removed")
+        self.say("pool.agent_account_paused" if cause == "account_paused" else "pool.agent_account_removed")
         self.acquire()
 
     def quick_check(self):
@@ -536,7 +536,7 @@ class _Tick:
             self.not_yours(res)
         elif res.kind == pool_client.OK and (res.data or {}).get("status") == "lease_revoked":
             if (res.data or {}).get("reason") == "account_removed":
-                self._account_removed()
+                self._account_removed((res.data or {}).get("cause"))
             else:
                 self.not_yours(pool_client.Result(pool_client.NOT_YOURS, code="lease_revoked"))
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import alerts, audit, auth, crypto, db, jobs_quota, scheduler, short_token, skex
+from . import alerts, audit, auth, crypto, db, jobs_quota, relogin_guard, scheduler, short_token, skex
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -24,6 +24,8 @@ def register(app):
     app.route("POST", base + "/import", import_, auth.ADMIN, max_body=1 << 20)
     app.route("POST", base + "/{account_id}/remove", remove, auth.ADMIN)
     app.route("POST", base + "/{account_id}/delete", delete, auth.ADMIN)
+    app.route("POST", base + "/{account_id}/pause", pause, auth.ADMIN)
+    app.route("POST", base + "/{account_id}/resume", resume, auth.ADMIN)
     app.route("PUT", base + "/{account_id}/labels", labels, auth.ADMIN)
     app.route("POST", base + "/{account_id}/keep", keep, auth.ADMIN)
     app.route("POST", base + "/{account_id}/overage", overage, auth.ADMIN)
@@ -168,6 +170,52 @@ def remove(req):
                     after={"status": "disabled", "revoked_leases": len(lease_ids), "token_wiped": True},
                     now=req.now)
     return {"account_id": aid, "revoked_leases": len(lease_ids)}
+
+
+_STATUS_OUT = {"relogin": "needs_relogin"}   # 和 routes_web_a 同一个对外叫法
+
+
+def pause(req):
+    """暂停借出：状态改成停用，令牌不删。正在用它的设备下一次续租就换号（和无缝移出同一套）。
+    暂停期间号池照常刷新令牌、读额度（jobs_token_refresh / jobs_quota），只是不借出。已经暂停的再点一次不改什么。"""
+    conn, aid, actor = req.conn, req.params["account_id"], req.identity.person_id
+    _must_exist(conn, aid)
+    with db.tx(conn):
+        if db.account_removed(conn, aid):
+            raise ApiError(409, "account_removed", "这个号已移出号池，要先恢复")
+        if db.account_paused(conn, aid):
+            return {"account_id": aid, "paused": True, "revoked_leases": 0}
+        lease_ids = [r[0] for r in conn.execute(
+            "SELECT id FROM leases WHERE account_id=? AND revoked_at IS NULL", (aid,))]
+        scheduler.revoke_by_account(conn, aid, now=req.now, reason="account_paused")
+        for lid in lease_ids:
+            audit.write(conn, actor, "lease_revoke", str(lid), now=req.now)
+        before = _status(conn, aid)
+        conn.execute("UPDATE accounts SET status='disabled', updated_at=? WHERE id=?", (req.now, aid))
+        alerts.close_account_alerts(conn, aid, req.now, actor)   # 它的未处理告警静默收尾，不发恢复卡
+        audit.write(conn, actor, "account_pause", aid, before={"status": before},
+                    after={"status": "disabled", "revoked_leases": len(lease_ids)}, now=req.now)
+    return {"account_id": aid, "paused": True, "revoked_leases": len(lease_ids)}
+
+
+def resume(req):
+    """恢复借出：先强制刷新一次长期令牌验证（联网不在事务里）。ok 回到可借；令牌作废标需重新登录；
+    验证不了（连不上、AWS 5xx）先保持暂停，回 503 让管理员稍后再点。"""
+    conn, aid, actor = req.conn, req.params["account_id"], req.identity.person_id
+    _must_exist(conn, aid)
+    if not db.account_paused(conn, aid):
+        raise ApiError(409, "not_paused", "这个号没有暂停")
+    verdict, why = relogin_guard.verify_account(req.app, conn, aid, req.now, require_refresh=True)
+    if verdict not in ("ok", "dead"):
+        raise ApiError(503, "verify_unavailable", "现在验证不了这个号（%s），先保持暂停，稍后再试" % why)
+    new = "available" if verdict == "ok" else "relogin"
+    with db.tx(conn):
+        sql = "UPDATE accounts SET status=?, updated_at=?" + (", " + db.RECOVER_FAIL_CLEAR if new == "available" else "")
+        if conn.execute(sql + " WHERE id=? AND status='disabled' AND length(token_cipher) > 0",
+                        (new, req.now, aid)).rowcount:
+            audit.write(conn, actor, "account_resume", aid, before={"status": "disabled"},
+                        after={"status": new, "why": why}, now=req.now)
+    return {"account_id": aid, "status": _STATUS_OUT.get(new, new)}
 
 
 def delete(req):

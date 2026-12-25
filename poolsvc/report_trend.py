@@ -188,7 +188,7 @@ def remaining_quota(conn, now: float, cfg=None) -> float:
     for aid, over, used, limit, read_at, reset_day, status in conn.execute(
             "SELECT s.account_id, a.allow_overage, s.used, s.quota_limit, s.read_at, s.reset_day, a.status FROM account_slots s "
             "JOIN accounts a ON a.id = s.account_id WHERE NOT " + db.REMOVED_SQL):
-        if status == "relogin":
+        if status in ("relogin", "disabled"):       # 需重新登录、暂停借出的号借不出去，不算「还能借」
             continue
         if not limit or limit <= 0:
             continue

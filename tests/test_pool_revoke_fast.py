@@ -191,9 +191,6 @@ class OldClientTests(TA.AgentCase):
         self.assertEqual(self.calls(STATUS), [])             # 完整续租路径不碰新接口，行为同前
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class AccountRemovedFastRecoveryTests(AgentQuickTests):
     def test_account_removed_reacquires_in_the_same_quick_check(self):
@@ -211,3 +208,18 @@ class AccountRemovedFastRecoveryTests(AgentQuickTests):
         self.quick()
         self.assertEqual(self.borrowed_names(), [])
         self.assertEqual(self.calls(TA.ACQUIRE), [])
+
+
+class AccountPausedFastRecoveryTests(AgentQuickTests):
+    def test_paused_account_switches_like_removed_and_says_paused(self):
+        self.borrow()
+        self.respond(STATUS, 200, {"status": "lease_revoked", "reason": "account_removed", "cause": "account_paused"})
+        self.pool.responses[TA.ACQUIRE] = self.grant("srcB", lease_id="L2")
+        self.quick()
+        self.assertEqual(pool_agent.load_state()["lease"]["lease_id"], "L2")
+        self.assertTrue(any("暂停" in x for x in self.lines), self.lines)
+        self.assertFalse(any("移出" in x for x in self.lines), self.lines)
+
+
+if __name__ == "__main__":
+    unittest.main()
