@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText, probeText, monthCreditText } from './devices.js';
+import { pinText, installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText, probeText, monthCreditText } from './devices.js';
 
 const person = { name: '张三', person_id: 'p1' };
 const live = { device_id: 'a', name: 'ip-1', revoked: false, lease: { alias: 'x' }, person };
@@ -137,4 +137,25 @@ test('用量读取：Loop 等其他目录的读取情况', () => {
   assert.equal(probeText({ usage_probe: { ...base, extra: { homes: 3, error: 'OSError' } } }, 'en').text,
     "No sessions in /root/.kiro/sessions; other roots failed (OSError)");
   assert.equal(probeText({ usage_probe: base }, 'zh').text, '/root/.kiro/sessions 里没有会话');
+});
+
+test('客户端版本：磁盘已换好、进程没重启标「待重启」；上次升级失败的原因进悬停提示', () => {
+  const d = { client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true, client_latest_build: '1.9.3+bbbbbbbbbbbb', client_restart_pending: true, client_pending_build: '1.9.3+bbbbbbbbbbbb' };
+  const z = clientText(d, 'zh');
+  assert.equal(z.tag, 'restart');
+  assert.ok(z.tip.includes('程序文件已是号池的版本，sk watch 还没重启'), z.tip);
+  const e = clientText(d, 'en');
+  assert.ok(e.tip.includes('program files already match the pool, but sk watch has not restarted'), e.tip);
+  const f = clientText({ client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true, upgrade_fail_reason: 'selfcheck: boom' }, 'zh');
+  assert.equal(f.tag, 'upgrade');
+  assert.ok(f.tip.includes('上次自动升级失败：selfcheck: boom'), f.tip);
+  assert.ok(clientText({ client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true, upgrade_fail_reason: 'x' }, 'en').tip.includes('Last auto-upgrade failed: x'));
+});
+
+test('指定账号：中英文写号名和模式；没指定是 null', () => {
+  assert.equal(pinText({ account_id: 'a2', alias: 'kiro-01', mode: 'prefer' }, 'zh'), '指定 kiro-01（优先）');
+  assert.equal(pinText({ account_id: 'a2', alias: 'kiro-01', mode: 'only' }, 'zh'), '指定 kiro-01（只借这个）');
+  assert.equal(pinText({ account_id: 'a2', alias: null, mode: 'prefer' }, 'en'), 'Pinned a2 (preferred)');
+  assert.equal(pinText({ account_id: 'a2', alias: 'kiro-01', mode: 'only' }, 'en'), 'Pinned kiro-01 (only this)');
+  assert.equal(pinText(null, 'zh'), null);
 });

@@ -274,6 +274,7 @@ def accounts(req):
         item.update({
             "last_borrowed_at": _ts(last_lease), "last_lease": _last_lease(conn, aid, now), "user_count": len(users), "users": list(users.values()),
             "device_count": _device_count(conn, aid, None, now), "allow_overage": acct["allow_overage"],
+            "dedicated": acct["dedicated"],     # 专用：只借给指定了它的设备
             "slots": slots,
             "in_review": aid in in_review,      # 规则只此一份，在 T11 的 review_list（含 T06 的「保留」）
         })

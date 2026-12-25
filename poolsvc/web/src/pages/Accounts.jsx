@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Table, Tag, Button, Input, Select, Space, Progress, Dropdown, Modal, Alert, Typography, Card, Row, Col, Empty, Tooltip, App as AntApp } from 'antd';
-import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, SyncOutlined, DollarOutlined, UserOutlined, RollbackOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, SyncOutlined, DollarOutlined, UserOutlined, RollbackOutlined, LockOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
@@ -46,6 +46,7 @@ export default function Accounts() {
   const [label, setLabel] = useState('all');
   const [add, setAdd] = useState(false);
   const [relogin, setRelogin] = useState(null);
+  const [restore, setRestore] = useState(null);
   const [labelsFor, setLabelsFor] = useState(null);
   const [labelsVal, setLabelsVal] = useState([]);
   const [removeFor, setRemoveFor] = useState(null);
@@ -85,6 +86,13 @@ export default function Accounts() {
     list.reload();
   };
   const setOverage = (a, allow) => act(() => api(BASE + encodeURIComponent(a.account_id) + '/overage', { method: 'POST', body: { allow } }), allow ? t('已允许超额', 'Overage allowed') : t('已关闭超额', 'Overage turned off'));
+  const setDedicated = (a, on) => act(() => api(BASE + encodeURIComponent(a.account_id) + '/dedicated', { method: 'POST', body: { dedicated: on } }), on ? t('已设为专用', 'Now dedicated') : t('已取消专用', 'Dedicated turned off'));
+  const askDedicated = (a) => {
+    if (a.dedicated) { setDedicated(a, false); return; }
+    modal.confirm({ title: t(`把 ${a.alias} 设为专用？`, `Make ${a.alias} dedicated?`),
+      content: t('专用的号只借给在「人员和设备」页指定了它的设备，其他设备挑号时跳过它。已经借着它的设备下次换号时才换走。', 'A dedicated account is lent only to devices pinned to it on the People & devices page; other devices skip it. Devices already using it leave at their next switch.'),
+      okText: t('设为专用', 'Make dedicated'), cancelText: t('取消', 'Cancel'), onOk: () => setDedicated(a, true) });
+  };
   const askOverage = (a) => {
     if (a.allow_overage) { setOverage(a, false); return; }
     modal.confirm({ title: t(`允许 ${a.alias} 借进付费超额？`, `Allow paid overage on ${a.alias}?`),
@@ -110,6 +118,7 @@ export default function Accounts() {
         <div style={{ marginTop: 2 }}>
           {a.labels.map((l) => <Tag key={l} bordered={false}>{l}</Tag>)}
           {a.allow_overage && <Tag color="warning" bordered={false}>{t('允许超额', 'Overage on')}</Tag>}
+          {a.dedicated && <Tag color="purple" bordered={false} data-testid={'accounts-dedicated-' + a.account_id}>{t('专用', 'Dedicated')}</Tag>}
           {a.in_review && <Tag color="warning" bordered={false}>{t('闲置复核', 'Idle review')}</Tag>}
           {!a.removed && a.slots.some((s) => !s.region && !s.reading_at) && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('额度未读到', 'Quota not read yet')}</Typography.Text>}
         </div></div>) },
@@ -134,19 +143,23 @@ export default function Accounts() {
     { title: t('上次借出', 'Last lent out'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => <Tooltip title={t('上次把这个号借给设备的时间，不代表现在还在借', 'When this account was last lent to a device. It does not mean it is still lent')}>{v ? <span>{ago(v, lang)}</span> : <span style={{ color: FAINT }}>--</span>}</Tooltip> },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, fixed: mobile ? undefined : 'right', render: (_, a) => (
       <Dropdown trigger={['click']} menu={{ items: a.removed ? [
+        { key: 'restore', icon: <RollbackOutlined />, label: t('恢复', 'Restore') },
         { key: 'delete', icon: <CloseCircleOutlined />, danger: true, label: t('彻底删除', 'Delete for good') },
       ] : [
         { key: 'labels', icon: <TagOutlined />, label: t('改标签', 'Edit labels') },
         a.status === 'needs_relogin' && { key: 'relogin', icon: <ReloadOutlined />, label: t('重新登录', 'Re-login') },
         a.status === 'available' && { key: 'read', icon: <SyncOutlined />, label: t('读一次额度', 'Read quota once') },
+        { key: 'dedicated', icon: <LockOutlined />, label: a.dedicated ? t('取消专用', 'Turn off dedicated') : t('设为专用', 'Make dedicated') },
         { key: 'overage', icon: <DollarOutlined />, label: a.allow_overage ? t('关闭超额', 'Turn off overage') : t('允许超额', 'Allow overage') },
         { type: 'divider' },
         { key: 'remove', icon: <DeleteOutlined />, danger: true, label: t('移出号池', 'Remove from pool') },
       ].filter(Boolean), onClick: ({ key }) => {
         if (key === 'labels') { setLabelsFor(a); setLabelsVal(a.labels); }
         if (key === 'relogin') setRelogin(a);
+        if (key === 'restore') setRestore(a);
         if (key === 'read') refresh(a.account_id);
         if (key === 'overage') askOverage(a);
+        if (key === 'dedicated') askDedicated(a);
         if (key === 'remove') { setRemoveFor(a); setRemoveImmediate(false); }
         if (key === 'delete') setDeleteFor(a);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'accounts-menu-' + a.account_id} /></Dropdown>) }] : []),
@@ -212,6 +225,7 @@ export default function Accounts() {
 
       <AddAccountModal open={add} onClose={() => setAdd(false)} onDone={list.reload} />
       <AddAccountModal open={!!relogin} relogin={relogin} onClose={() => setRelogin(null)} onDone={list.reload} />
+      <AddAccountModal open={!!restore} restore={restore} onClose={() => setRestore(null)} onDone={list.reload} />
       <Modal open={!!labelsFor} title={t('改标签 · ', 'Edit labels · ') + (labelsFor ? labelsFor.alias : '')} onCancel={() => setLabelsFor(null)} okText={t('保存', 'Save')} cancelText={t('取消', 'Cancel')} onOk={saveLabels} okButtonProps={{ disabled: !labelsValid(labelsVal.map((s) => s.trim())) }} data-testid="accounts-labels-dialog">
         <Select mode="tags" style={{ width: '100%' }} value={labelsVal} onChange={setLabelsVal} placeholder={t('输入后回车', 'Type and press Enter')} tokenSeparators={[',', '，']} status={labelsValid(labelsVal.map((s) => s.trim())) ? undefined : 'error'} data-testid="accounts-labels-input" />
         <Typography.Text type={labelsValid(labelsVal.map((s) => s.trim())) ? 'secondary' : 'danger'} style={{ fontSize: 12 }}>{t('标签只能用字母、数字、_ 和 -，每个最长 32 个字符，最多 20 个。', 'Labels: letters, digits, _ and - only, up to 32 characters each, at most 20.')}</Typography.Text>

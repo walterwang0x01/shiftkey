@@ -71,10 +71,14 @@ def people(req):
                     "joined_at": _ts(joined), "revoked_at": _ts(rat), "revoked_by": rby_name or rby,
                     "client_build": cbuild, "client_outdated": client_package.client_outdated(pkg, cbuild, revoked),
                     "client_latest_build": pkg["build"] if pkg else None,       # 号池现在提供的版本，悬停提示里和设备的比
+                    "client_pending_build": cpending,                            # 磁盘上已换好、进程还没重启的版本
+                    "client_restart_pending": bool(cpending) and client_package.restart_pending(pkg, cbuild, cpending, revoked),
+                    "upgrade_fail_reason": ufail_why, "upgrade_fail_at": _ts(ufail_at),   # 最近一次自动升级失败；成功后清空
                     "replaced_revoked": old_at is not None or old_n > 0,
                     "replaced_revoked_at": _ts(old_at),
+                    "pin": db.pin_view(conn, db.device_pin(conn, did)),     # 管理员指定的号；没指定为 null
                     **device_settings.device_view(conn, did, now), **fails.get(did, {})}
-                   for did, dname, dos, revoked, last, joined, rat, rby, rby_name, old_n, old_at, renew, cbuild in conn.execute(
+                   for did, dname, dos, revoked, last, joined, rat, rby, rby_name, old_n, old_at, renew, cbuild, cpending, ufail_at, ufail_why in conn.execute(
                        "SELECT d.id, d.name, d.os, d.revoked, "
                        "(SELECT MAX(u.period_end) FROM usage u WHERE u.device_id = d.id), "
                        "d.created_at, d.revoked_at, d.revoked_by, (SELECT name FROM people WHERE id = d.revoked_by), "
@@ -83,7 +87,7 @@ def people(req):
                        "AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at), "
                        "(SELECT MAX(o.revoked_at) FROM devices o WHERE d.revoked=0 AND o.person_id=d.person_id "
                        "AND o.name=d.name AND o.revoked=1 AND o.deleted_at IS NULL AND o.created_at < d.created_at), "
-                       "d.last_renew_at, d.client_build "
+                       "d.last_renew_at, d.client_build, d.client_pending_build, d.upgrade_fail_at, d.upgrade_fail_reason "
                        "FROM devices d WHERE d.person_id=? AND d.deleted_at IS NULL ORDER BY d.id", (pid,))]
         for dv in devices:      # 本月用量按这台设备自己的上报算；没有上报是 None（页面写 --），不是 0
             dv["month_credit"], dv["first_lease_at"] = _device_month(conn, dv["device_id"], start, end)

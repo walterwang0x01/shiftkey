@@ -170,15 +170,22 @@ def confirm(req):
     alias = body.get("alias") or _alias(cur["email"])
     if not isinstance(alias, str) or not (1 <= len(alias) <= 64) or "@" in alias:
         raise ApiError(400, "invalid_request", "别名要 1 到 64 个字，不能是邮箱")
+    expect = body.get("expect_account_id")      # 恢复 / 重新登录：页面带上要登回的那个号
+    if expect is not None and not isinstance(expect, str):
+        raise ApiError(400, "invalid_request", "expect_account_id 必须是字符串")
     sess, profile = cur["sess"], cur["profiles"][0]
     aid = kiro_login.account_id(sess, cur["email"])
     files = kiro_login.build_files(sess, cur["tokens"], dict(profile, email=cur["email"]))
     item = {"account_id": aid, "alias": alias, "credential": kiro_login.credential_of(alias, files)}
     conn, now = req.conn, req.now
     with db.tx(conn):
+        if expect is not None and expect != aid:      # 登的不是这个号：不覆盖、不入池。文字不带邮箱
+            row = conn.execute("SELECT alias FROM accounts WHERE id=?", (expect,)).fetchone()
+            raise ApiError(409, "account_mismatch", "你登录的是另一个号，不是 %s。请换回这个号登录" % (row[0] if row else expect))
         exists = conn.execute("SELECT 1 FROM accounts WHERE id=?", (aid,)).fetchone() is not None
-        if exists and body.get("confirm_overwrite") is not True:
+        if exists and expect is None and body.get("confirm_overwrite") is not True:
             raise ApiError(409, "overwrite_confirm", OVERWRITE_PREFIX + alias, {"aliases": [alias]})
+        was_removed = exists and db.account_removed(conn, aid)
         result = _save(conn, req.app.key, item, now)
         for p in cur["profiles"]:       # 额度按区域分槽记（核心线的槽模型），一个区域一行
             if p["used"] is not None:
@@ -186,6 +193,9 @@ def confirm(req):
                                         reset_day=None, read_at=now, region=p["region"])
         audit.write(conn, req.identity.person_id, "account_login_import", aid,
                     after={"alias": alias, "result": result}, now=now)
+        if was_removed:         # 移出后用同一个号登回来：令牌重新入库，状态回到可借，历史和标签都还在
+            audit.write(conn, req.identity.person_id, "account_restore", aid,
+                        before={"removed": True}, after={"removed": False, "alias": alias}, now=now)
     req.app.services.pop("kiro_login", None)
     return {"account_id": aid, "alias": alias, "result": result}
 

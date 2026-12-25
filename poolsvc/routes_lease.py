@@ -198,7 +198,7 @@ def _apply_quota(req, identity, lease: dict, quota, cfg: dict) -> None:
 def _no_account_text(e) -> str:
     """调度给了具体原因（如「这个号已有 3 台设备在用」）就带给设备，否则用通用文字。"""
     msg = str(e)
-    return msg if msg.startswith("这个号") else "没有可借的账号"
+    return msg if msg.startswith(("这个号", "这台设备")) else "没有可借的账号"
 
 
 def _lease_json(conn, lease: dict) -> dict:
