@@ -29,6 +29,11 @@ import threading
 import time
 from datetime import datetime, timezone
 
+# 以 python -I 独立模式直接跑本文件时，解释器不会自动把脚本目录放进 sys.path
+_SELF_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SELF_DIR not in sys.path:
+    sys.path.insert(0, _SELF_DIR)
+
 import keychain
 
 TOKEN_KEY = keychain.SERVICE_TOKEN
