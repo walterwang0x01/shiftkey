@@ -9,6 +9,7 @@ ZH = {
     "pool.agent_unreachable": "[{time}] 连不上号池，继续用当前号，下个周期再试",
     "pool.agent_not_yours": "[{time}] 号池说租约不是你的（{code}），已删本机借来的号，下个周期重新借",
     "pool.agent_account_removed": "[{time}] 账号已移出，正在同一轮换借其他号",
+    "pool.agent_account_paused": "[{time}] 账号已暂停借出，正在同一轮换借其他号",
     "pool.agent_no_account": "[{time}] 号池现在没有可借的号，下个周期再试",
     "pool.agent_rejected": "[{time}] 号池拒绝了请求（{code}），号没动",
     "pool.agent_report_dropped": "[{time}] 号池拒绝了用量包（{code}），已丢掉这个包，下个周期不带它重试",

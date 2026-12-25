@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Table, Tag, Button, Input, Select, Space, Progress, Dropdown, Modal, Alert, Typography, Card, Row, Col, Empty, Tooltip, App as AntApp } from 'antd';
-import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, SyncOutlined, DollarOutlined, UserOutlined, RollbackOutlined, LockOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, SyncOutlined, DollarOutlined, UserOutlined, RollbackOutlined, LockOutlined, PauseCircleOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
@@ -55,7 +55,7 @@ export default function Accounts() {
   const [deleteFor, setDeleteFor] = useState(null);
   const [reading, setReading] = useState(false);
 
-  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已停用', 'Disabled'), 'default'], partial: [t('部分停借', 'Partly stopped'), 'warning'], stopped: [t('停借', 'Stopped'), 'error'], removed: [t('已移出', 'Removed'), 'default'] };
+  const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已暂停', 'Paused'), 'default'], partial: [t('部分停借', 'Partly stopped'), 'warning'], stopped: [t('停借', 'Stopped'), 'error'], removed: [t('已移出', 'Removed'), 'default'] };
   // 区域怎么停、整行怎么算、怎么排序，都在 lib/accounts.js（纯函数，有单测）
   const allLabels = [...new Set(items.flatMap((a) => a.labels))];
   // 区域为空的旧数据：有读数才占一列；没读数的在账号名下写「额度未读到」
@@ -93,6 +93,14 @@ export default function Accounts() {
       content: t('专用的号只借给在「人员和设备」页指定了它的设备，其他设备挑号时跳过它。已经借着它的设备下次换号时才换走。', 'A dedicated account is lent only to devices pinned to it on the People & devices page; other devices skip it. Devices already using it leave at their next switch.'),
       okText: t('设为专用', 'Make dedicated'), cancelText: t('取消', 'Cancel'), onOk: () => setDedicated(a, true) });
   };
+  const askPause = (a) => modal.confirm({ title: t(`暂停借出 ${a.alias}？`, `Pause lending ${a.alias}?`),
+    content: t('令牌留着，号池照常刷新令牌、读额度，只是不再借出。正在用它的设备下次续租时自动换号。随时可以点「恢复借出」。', 'The token is kept and the pool keeps refreshing it and reading quota; it is just not lent. Devices using it switch at their next renewal. You can resume any time.'),
+    okText: t('暂停借出', 'Pause lending'), cancelText: t('取消', 'Cancel'),
+    onOk: () => act(() => api(BASE + encodeURIComponent(a.account_id) + '/pause', { method: 'POST', body: {} }), t(`已暂停 ${a.alias}`, `Paused ${a.alias}`)) });
+  const doResume = (a) => act(async () => {
+    const r = await api(BASE + encodeURIComponent(a.account_id) + '/resume', { method: 'POST', body: {} });
+    if (r && r.status === 'needs_relogin') throw new Error(t(`${a.alias} 的令牌已经作废，已标成需重新登录`, `The token of ${a.alias} is no longer valid; marked as needing re-login`));
+  }, t(`已恢复借出 ${a.alias}`, `${a.alias} is lendable again`));
   const askOverage = (a) => {
     if (a.allow_overage) { setOverage(a, false); return; }
     modal.confirm({ title: t(`允许 ${a.alias} 借进付费超额？`, `Allow paid overage on ${a.alias}?`),
@@ -148,8 +156,10 @@ export default function Accounts() {
       ] : [
         { key: 'labels', icon: <TagOutlined />, label: t('改标签', 'Edit labels') },
         a.status === 'needs_relogin' && { key: 'relogin', icon: <ReloadOutlined />, label: t('重新登录', 'Re-login') },
-        a.status === 'available' && { key: 'read', icon: <SyncOutlined />, label: t('读一次额度', 'Read quota once') },
+        (a.status === 'available' || a.status === 'disabled') && { key: 'read', icon: <SyncOutlined />, label: t('读一次额度', 'Read quota once') },
         { key: 'dedicated', icon: <LockOutlined />, label: a.dedicated ? t('取消专用', 'Turn off dedicated') : t('设为专用', 'Make dedicated') },
+        a.status !== 'disabled' && { key: 'pause', icon: <PauseCircleOutlined />, label: t('暂停借出', 'Pause lending') },
+        a.status === 'disabled' && { key: 'resume', icon: <PlayCircleOutlined />, label: t('恢复借出', 'Resume lending') },
         { key: 'overage', icon: <DollarOutlined />, label: a.allow_overage ? t('关闭超额', 'Turn off overage') : t('允许超额', 'Allow overage') },
         { type: 'divider' },
         { key: 'remove', icon: <DeleteOutlined />, danger: true, label: t('移出号池', 'Remove from pool') },
@@ -159,6 +169,8 @@ export default function Accounts() {
         if (key === 'restore') setRestore(a);
         if (key === 'read') refresh(a.account_id);
         if (key === 'overage') askOverage(a);
+        if (key === 'pause') askPause(a);
+        if (key === 'resume') doResume(a);
         if (key === 'dedicated') askDedicated(a);
         if (key === 'remove') { setRemoveFor(a); setRemoveImmediate(false); }
         if (key === 'delete') setDeleteFor(a);

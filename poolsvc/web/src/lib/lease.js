@@ -8,6 +8,7 @@ const TEXT = {
   switched: ['换号', 'Switched to another account'],
   revoked: ['被吊销收回', 'Revoked and reclaimed'],
   account_removed: ['号被移出，已收回', 'Account removed and reclaimed'],
+  account_paused: ['号被暂停，已换号', 'Account paused; device switched'],
   install_failed: ['装号失败被收回', 'Reclaimed after install failures'],
   expired: ['过期', 'Expired'],
   unknown: ['不知道', 'Unknown'],
