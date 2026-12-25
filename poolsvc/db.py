@@ -284,6 +284,9 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "accounts", "recover_fail_n", "INTEGER NOT NULL DEFAULT 0")
     _add_col(conn, "accounts", "recover_fail_why", "TEXT NOT NULL DEFAULT ''")
     _add_col(conn, "accounts", "recover_fail_at", "REAL")
+    _add_col(conn, "accounts", "dedicated", "INTEGER NOT NULL DEFAULT 0")   # 专用：只借给指定了这个号的设备
+    _add_col(conn, "devices", "pin_account", "TEXT")                       # 管理员给这台设备指定的号；空 = 没指定
+    _add_col(conn, "devices", "pin_mode", "TEXT")                          # prefer（优先）/ only（只借这个）
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")
@@ -615,6 +618,38 @@ def revoke_leases_of_device(conn, device_id: str, *, now: float) -> int:
     """收回某台设备的全部有效租约，返回条数。"""
     return conn.execute("UPDATE leases SET revoked_at=?, end_reason='revoked' WHERE device_id=? AND revoked_at IS NULL",
                         (now, device_id)).rowcount
+
+
+PIN_MODES = ("prefer", "only")       # 指定账号的两种模式：优先借它 / 只借它
+
+
+def device_pin(conn, device_id) -> tuple | None:
+    """这台设备被指定的号：(账号 id, 模式)；没指定、设备不存在返回 None。"""
+    if not device_id:
+        return None
+    r = conn.execute("SELECT pin_account, pin_mode FROM devices WHERE id=?", (device_id,)).fetchone()
+    if not r or not r[0]:
+        return None
+    return r[0], (r[1] if r[1] in PIN_MODES else "prefer")
+
+
+def set_device_pin(conn, device_id: str, account_id, mode) -> None:
+    """指定或取消（account_id 为 None）。调用方负责校验、事务和审计。"""
+    conn.execute("UPDATE devices SET pin_account=?, pin_mode=? WHERE id=?",
+                 (account_id, mode if account_id else None, device_id))
+
+
+def pin_view(conn, pin) -> dict | None:
+    """接口里的指定账号：{account_id, alias, mode}；没指定为 None。"""
+    if pin is None:
+        return None
+    row = conn.execute("SELECT alias FROM accounts WHERE id=?", (pin[0],)).fetchone()
+    return {"account_id": pin[0], "alias": row[0] if row else None, "mode": pin[1]}
+
+
+def account_dedicated(conn, account_id: str) -> bool:
+    r = conn.execute("SELECT dedicated FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return bool(r and r[0])
 
 
 def mark_device_revoked(conn, device_id: str, by: str, *, now: float) -> bool:

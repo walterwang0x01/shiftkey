@@ -30,7 +30,7 @@ class AccountsDataTest(W.WebBase):
             "reading_at": http_ts(now - 60), "reading_stale": False, "reading_state": "ok", "last_borrowed_at": http_ts(now - 300),
             "last_lease": {"state": "active", "ended_at": None, "device": None},
             "user_count": 1, "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}],
-            "device_count": 1, "allow_overage": False, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
+            "device_count": 1, "allow_overage": False, "dedicated": False, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
             "slots": [{"region": "", "region_known": False, "used": 1234.5, "limit": 10000, "overage": 12.5,
                        "reset_at": "2027-01-01", "reading_at": http_ts(now - 60), "reading_stale": False, "reading_state": "ok",
                        "device_count": 1, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
@@ -165,7 +165,7 @@ class AccountsDataTest(W.WebBase):
         allowed = {"account_id", "alias", "labels", "status", "used", "limit", "overage", "reset_at",
                    "reading_at", "reading_stale", "reading_state", "last_borrowed_at", "last_lease", "user_count", "users", "in_review", "slots",
                    "device_count", "allow_overage", "lendable", "why", "block_reason", "why_text", "switch_at", "stop_at",
-                   "max_devices", "removed"}
+                   "max_devices", "removed", "dedicated"}
         self.assertEqual(set(body["items"][0]), allowed)
         self.assertEqual(set(body), {"items", "next_cursor"})
 

@@ -42,6 +42,14 @@ export const revokedText = (d, lang) => {
 };
 
 // 「暂停借号（装号失败）」：服务端算好 install_paused（连续 2 次失败且 1 小时内）；没带这个字段就不显示
+// 管理员给设备指定的号：「指定 kiro-01（优先）」；没指定返回 null
+export const pinText = (pin, lang) => {
+  if (!pin) return null;
+  const name = pin.alias || pin.account_id;
+  if (lang === 'zh') return `指定 ${name}（${pin.mode === 'only' ? '只借这个' : '优先'}）`;
+  return `Pinned ${name} (${pin.mode === 'only' ? 'only this' : 'preferred'})`;
+};
+
 export const installPausedText = (d, lang) => {
   if (!d.install_paused) return null;
   const head = lang === 'zh' ? '暂停借号（装号失败）' : 'Paused (install failed)';

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText, probeText, monthCreditText } from './devices.js';
+import { pinText, installPausedText, DEFAULT_VIEW, viewMatch, filterDevices, canDelete, deviceLabel, revokedText, replacedTip, joinedText, clientText, probeText, monthCreditText } from './devices.js';
 
 const person = { name: '张三', person_id: 'p1' };
 const live = { device_id: 'a', name: 'ip-1', revoked: false, lease: { alias: 'x' }, person };
@@ -137,4 +137,12 @@ test('用量读取：Loop 等其他目录的读取情况', () => {
   assert.equal(probeText({ usage_probe: { ...base, extra: { homes: 3, error: 'OSError' } } }, 'en').text,
     "No sessions in /root/.kiro/sessions; other roots failed (OSError)");
   assert.equal(probeText({ usage_probe: base }, 'zh').text, '/root/.kiro/sessions 里没有会话');
+});
+
+test('指定账号：中英文写号名和模式；没指定是 null', () => {
+  assert.equal(pinText({ account_id: 'a2', alias: 'kiro-01', mode: 'prefer' }, 'zh'), '指定 kiro-01（优先）');
+  assert.equal(pinText({ account_id: 'a2', alias: 'kiro-01', mode: 'only' }, 'zh'), '指定 kiro-01（只借这个）');
+  assert.equal(pinText({ account_id: 'a2', alias: null, mode: 'prefer' }, 'en'), 'Pinned a2 (preferred)');
+  assert.equal(pinText({ account_id: 'a2', alias: 'kiro-01', mode: 'only' }, 'en'), 'Pinned kiro-01 (only this)');
+  assert.equal(pinText(null, 'zh'), null);
 });

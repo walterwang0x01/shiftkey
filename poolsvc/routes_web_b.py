@@ -73,6 +73,7 @@ def people(req):
                     "client_latest_build": pkg["build"] if pkg else None,       # 号池现在提供的版本，悬停提示里和设备的比
                     "replaced_revoked": old_at is not None or old_n > 0,
                     "replaced_revoked_at": _ts(old_at),
+                    "pin": db.pin_view(conn, db.device_pin(conn, did)),     # 管理员指定的号；没指定为 null
                     **device_settings.device_view(conn, did, now), **fails.get(did, {})}
                    for did, dname, dos, revoked, last, joined, rat, rby, rby_name, old_n, old_at, renew, cbuild in conn.execute(
                        "SELECT d.id, d.name, d.os, d.revoked, "
