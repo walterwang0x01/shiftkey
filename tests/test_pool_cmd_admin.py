@@ -27,7 +27,7 @@ from test_pool_client import FakePool
 
 DEVICE_TOKEN = "dtok_Zk3Qx9aB7mN2pLw8"
 PASSWORD = "export-pass-1"
-ACCOUNT_TOKEN_TEXT = '{"token":"abc"}'          # _support 假钥匙串里的账号令牌
+ACCOUNT_TOKEN_TEXT = '{"token":"abc"}'          # push 测试写入库 auth_kv 的当前账号令牌（Mac 以库为准）
 WEB_ACCOUNT_FIELDS = {"account_id", "alias", "labels", "status", "used", "limit", "overage", "reset_at",
                       "reading_at", "reading_stale", "last_borrowed_at", "user_count", "users", "in_review"}
 
@@ -198,6 +198,7 @@ class ListTests(AdminCase):
 
 class PushTests(AdminCase):
     def test_push_sends_current_login_with_labels(self):
+        _support.set_token(self.db, ACCOUNT_TOKEN_TEXT)   # kiro-cli 3.14 活跃令牌在库 auth_kv
         self.pool.responses[("POST", "/api/v1/admin/accounts/push")] = (
             200, {"account_id": "x", "result": "created", "status": "available"}, {})
         code = self.run_cmd("push", "--alias", "pool-a", "--label", "team_a,backup", "--label", "x")

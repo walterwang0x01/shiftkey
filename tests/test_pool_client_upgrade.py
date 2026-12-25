@@ -65,7 +65,8 @@ class Upgrade(E2ECase):
         base = pool_build.collect(REPO)
         self.assertIn("backend/cli.py", base)
         new = dict(base)
-        new["app.json"] = base["app.json"].replace(b'"version": "1.9.3"', b'"version": "9.9.9"')
+        cur_ver = json.loads(base["app.json"].decode("utf-8"))["version"].encode()
+        new["app.json"] = base["app.json"].replace(b'"version": "' + cur_ver + b'"', b'"version": "9.9.9"')
         self.assertNotEqual(new["app.json"], base["app.json"])
         old = dict(base)
         old["backend/notes.py"] = base["backend/notes.py"] + b"\n# old copy\n"

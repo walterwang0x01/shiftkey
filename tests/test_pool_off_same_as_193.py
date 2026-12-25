@@ -2,7 +2,10 @@
 
 黄金文件 tests/fixtures/pool_off_golden.json 是在 5f15470 上用 _pool_off_probe.py 生成的：
 固定的假账号、假额度，每个命令一份输出。这里在单独的进程里重跑同一套探针，逐项比对。
-唯一的例外：cli.usage 的用法文字可以多出一行（或一段）写 pool 的说明（T01 的决定）。
+例外一：cli.usage 的用法文字可以多出一行（或一段）写 pool 的说明（T01 的决定）。
+例外二（kiro-cli 3.14 兼容修复）：Mac 读登录令牌改为库 auth_kv 优先（钥匙串只是旧副本），
+保存/导出时 token.hex、devreg.hex 与库 auth_kv 一致，不再是钥匙串里的旧值；黄金文件中
+export_import 的这两项已相应更新，并加了 token.hex 与 auth_kv 一致的校验，其余输出仍逐项相同。
 另有一条：探针整个跑完，没有导入池模块，也没有发出网络请求。
 """
 from __future__ import annotations
@@ -76,6 +79,17 @@ class PoolOffSameAs193(unittest.TestCase):
         for key in set(actual) - set(golden):
             self.assertTrue(key.startswith("pool"), "defaults 多了不相干的键：" + key)
         self.assertFalse(actual.get("pool_sync", False))
+
+    def test_export_token_hex_matches_auth_kv(self):
+        """导出包内 token.hex / devreg.hex 与同一包 auth_kv.tsv 里的令牌一致（不取钥匙串旧副本）。"""
+        import base64
+        files = self.actual["export_import"]["shape"]["payload"]["accounts"]["acct"]
+        kv = dict(line.split("\t") for line in
+                  base64.b64decode(files["auth_kv.tsv"]).decode().splitlines() if line)
+        self.assertEqual(base64.b64decode(files["token.hex"]).decode(),
+                         bytes.fromhex(kv["kirocli:odic:token"]).hex())
+        self.assertEqual(base64.b64decode(files["devreg.hex"]).decode(),
+                         bytes.fromhex(kv["kirocli:odic:device-registration"]).hex())
 
     def test_no_pool_module_imported_and_no_network(self):
         self.assertEqual(self.report["pool_modules"], [])
