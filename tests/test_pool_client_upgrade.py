@@ -79,13 +79,16 @@ class Upgrade(E2ECase):
         self.addCleanup(client_package._cache.clear)
         pool_upgrade._FLAGS.update(restart=False, notice=False)
         self.addCleanup(pool_upgrade._FLAGS.update, restart=False, notice=False)
+        pool_build.set_pending("")
+        self.addCleanup(pool_build.set_pending, "")
         self.dev = self.new_device("mac-old", "carl", own_account=False)
         self.lines = []
 
     # —— 小工具 ——
-    def go(self, dev=None, selfcheck=lambda base: (True, ""), program=None):
+    def go(self, dev=None, selfcheck=lambda base: (True, ""), program=None, running=OLD_BUILD):
+        """running：这个 watch 进程启动时的版本（pool_build.local_build 的缓存值）。"""
         dev = dev or self.dev
-        with dev.active(), mock.patch.object(pool_build, "local_build", return_value=OLD_BUILD):
+        with dev.active(), mock.patch.object(pool_build, "local_build", return_value=running):
             pool_upgrade.run(self.lines.append, root=dev.root, context=self.ctx, clock=self.clock.now,
                              program=program or self.prog, selfcheck=selfcheck)
 
@@ -147,10 +150,37 @@ class Upgrade(E2ECase):
 
     def test_same_version_does_nothing(self):
         write_files(self.prog, self.new_files)
-        self.go()
+        self.go(running=pool_build.build_id(self.new_files))       # 磁盘和进程都已是号池的版本
         self.assertFalse(pool_upgrade.restart_pending())
         self.assertEqual(self.audits("client_upgrade"), [])
         self.assertEqual(self.lines, [])
+
+    def test_stale_process_with_new_program_on_disk_asks_for_restart(self):
+        """磁盘上已是号池的版本（升级成功过或有人直接更新了目录），进程还是旧的：不下载，直接走重启。"""
+        write_files(self.prog, self.new_files)
+        with mock.patch.object(pool_client, "download", side_effect=AssertionError("不该下载")):
+            self.go()
+        self.assertTrue(pool_upgrade.restart_pending())
+        self.assertEqual(pool_build.pending_build(), pool_build.build_id(self.new_files))
+        self.assertEqual(self.audits("client_upgrade"), [])
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn(pool_build.build_id(self.new_files), self.lines[0])
+
+    def test_after_upgrade_requests_carry_the_pending_build_until_restart(self):
+        self.pool_account("a", used=100)
+        self.go()
+        self.assertEqual(pool_build.pending_build(), "9.9.9+" + self.new_fp()[:12])
+        self.tick_as(self.dev, OLD_BUILD)
+        d = self.people_devices()["mac-old"]
+        self.assertEqual((d["client_outdated"], d["client_pending_build"], d["client_restart_pending"]),
+                         (True, "9.9.9+" + self.new_fp()[:12], True))
+
+    def test_watch_says_why_the_upgrade_check_crashed(self):
+        out = []
+        with mock.patch.object(pool_upgrade, "run", side_effect=RuntimeError("boom")):
+            cli._pool_upgrade(out.append)
+        self.assertEqual(len(out), 1)
+        self.assertIn("RuntimeError", out[0])
 
     def test_files_not_in_new_package_are_removed_so_fingerprints_match(self):
         write_files(self.prog, {"backend/leftover_module.py": b"x = 1\n"})
@@ -358,11 +388,12 @@ class Upgrade(E2ECase):
         real = pool_client.client_latest
         with mock.patch.object(pool_client, "client_latest", side_effect=lambda **k: calls.append(1) or real(**k)):
             write_files(self.prog, self.new_files)
-            self.go()
-            self.go()
+            now = pool_build.build_id(self.new_files)
+            self.go(running=now)
+            self.go(running=now)
             self.assertEqual(len(calls), 1)
             self.clock.advance(pool_upgrade.CHECK_SECS + 1)
-            self.go()
+            self.go(running=now)
             self.assertEqual(len(calls), 2)
 
     def test_failed_target_is_retried_only_after_the_retry_window(self):

@@ -49,14 +49,19 @@ export const installPausedText = (d, lang) => {
 };
 
 // 客户端程序版本：服务端算好 client_outdated（和号池要求的版本不同、或老客户端没报版本）；没带这个字段（老服务端）什么都不显示。
-// text 只放版本号（"1.9.3"，去掉 + 后面的指纹）；tag 是 'latest'（最新）、'upgrade'（可升级）或 null；
+// text 只放版本号（"1.9.3"，去掉 + 后面的指纹）；tag 是 'latest'（最新）、'upgrade'（可升级）、'restart'（已更新，待重启）或 null；
+// 'restart'：设备报磁盘上已换成号池的版本，但 sk watch 进程还没重启（client_restart_pending）。上次自动升级失败的原因放进 tip。
 // tip 是悬停提示：完整版本（含指纹）和号池现在提供的版本。老客户端没报版本：text 提示重跑接入命令，没有标签。
 export const clientText = (d, lang) => {
   if (d.revoked || typeof d.client_outdated !== 'boolean') return { text: '', tag: null, tip: '' };
   const zh = lang === 'zh';
   if (!d.client_build) return { text: zh ? '旧版，需重跑接入命令' : 'Old: rerun the connect command', tag: null, tip: zh ? '这台设备没报版本，是老客户端' : 'This device reported no version (old client)' };
-  const tip = (zh ? '完整版本：' : 'Full version: ') + d.client_build + (d.client_latest_build ? (zh ? '；号池现在提供：' : '; pool offers: ') + d.client_latest_build : '');
-  return { text: d.client_build.split('+')[0], tag: d.client_outdated ? 'upgrade' : 'latest', tip };
+  let tip = (zh ? '完整版本：' : 'Full version: ') + d.client_build + (d.client_latest_build ? (zh ? '；号池现在提供：' : '; pool offers: ') + d.client_latest_build : '');
+  if (d.client_restart_pending) tip += zh ? '。程序文件已是号池的版本，sk watch 还没重启：在这台机器上重启它（或重跑接入命令装成服务）就会变成最新'
+    : '. The program files already match the pool, but sk watch has not restarted: restart it on this machine (or rerun the connect command to install it as a service)';
+  if (d.client_outdated && d.upgrade_fail_reason) tip += (zh ? '。上次自动升级失败：' : '. Last auto-upgrade failed: ') + d.upgrade_fail_reason;
+  const tag = !d.client_outdated ? 'latest' : d.client_restart_pending ? 'restart' : 'upgrade';
+  return { text: d.client_build.split('+')[0], tag, tip };
 };
 
 // 「用量读取」：客户端每次续租带 usage_probe，说它读本机用量读到了什么。没带：客户端确实可升级（client_outdated）才写「客户端太旧」，否则写「还没收到读取情况」。

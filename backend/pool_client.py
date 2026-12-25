@@ -179,6 +179,9 @@ def request(method, path, body=None, query=None, auth=True, root=None, context=N
     build = pool_build.local_build()
     if build:
         headers["X-Client-Build"] = build        # 本机程序版本，号池页面按它标出旧客户端
+        pending = pool_build.pending_build()
+        if pending and pending != build:
+            headers["X-Client-Pending-Build"] = pending     # 新程序已换好、等重启：页面标「已更新，待重启」
     if auth:
         token = load_token(root)
         if token is None:

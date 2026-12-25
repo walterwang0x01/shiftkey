@@ -261,7 +261,16 @@ def run(out, root=None, context=None, clock=time.time, program=None, selfcheck=N
         offer = _offer(res.data) if res.kind == pool_client.OK else None
         base = program or pool_build.program_dir()
         mine = pool_build.collect(base)
-        if offer is None or offer["fp"] == pool_build.fingerprint(mine):
+        if offer is None:
+            return
+        if offer["fp"] == pool_build.fingerprint(mine):
+            # 磁盘上已是号池的版本，但这个进程启动时是旧的（升级成功后没重启，或有人直接更新了目录）：
+            # 不用再下载，直接走重启（服务管理器拉起；手动跑的提醒一次），请求头带上待重启的版本
+            running, disk = pool_build.local_build(), pool_build.build_id(mine)
+            if running and running != disk:
+                _FLAGS["restart"] = True
+                pool_build.set_pending(disk)
+                out(i18n.t("pool.upgrade_stale_process", running=running, disk=disk))
             return
         failed = (state.get("failed") or {}).get(offer["fp"])
         if isinstance(failed, (int, float)) and now - failed < RETRY_FAILED_SECS:
@@ -274,6 +283,7 @@ def run(out, root=None, context=None, clock=time.time, program=None, selfcheck=N
             return
         if ok:
             _FLAGS["restart"] = True
+            pool_build.set_pending(offer["build"])
             state["failed"] = {}
             out(i18n.t("pool.upgrade_done", time=stamp, to=offer["build"]))
         else:

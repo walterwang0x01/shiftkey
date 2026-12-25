@@ -14,6 +14,7 @@ from .auth import ApiError
 
 HOST_HEADER = "X-Device-Hostname"
 BUILD_HEADER = "X-Client-Build"
+PENDING_HEADER = "X-Client-Pending-Build"      # 新程序已换到磁盘上、这个进程还没重启时才带
 _BUILD_RE = re.compile(r"^[0-9A-Za-z.-]{1,20}\+[0-9a-f]{12}$")
 MAX_NAME = 64
 SELF_ACTOR_NOTE = "device_self_uninstall"
@@ -35,11 +36,15 @@ def clean_name(raw) -> str:
 
 
 def sync_build(req) -> None:
-    """设备自报客户端程序版本（请求头 X-Client-Build）。老客户端不带就什么都不改；格式不对也不改。"""
+    """设备自报客户端程序版本（请求头 X-Client-Build）。老客户端不带就什么都不改；格式不对也不改。
+    同时记「待重启的版本」（X-Client-Pending-Build）：带了且格式对就记，不带或不对就清空。"""
     who = req.identity
     raw = req.header(BUILD_HEADER)
     if raw and who.device_id and _BUILD_RE.match(raw):
-        req.conn.execute("UPDATE devices SET client_build=? WHERE id=? AND client_build<>?", (raw, who.device_id, raw))
+        pending = req.header(PENDING_HEADER) or ""
+        pending = pending if _BUILD_RE.match(pending) else ""
+        req.conn.execute("UPDATE devices SET client_build=?, client_pending_build=? WHERE id=? "
+                         "AND (client_build<>? OR client_pending_build<>?)", (raw, pending, who.device_id, raw, pending))
 
 
 def sync_hostname(req) -> None:

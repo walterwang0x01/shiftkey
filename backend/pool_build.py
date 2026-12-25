@@ -114,6 +114,16 @@ def unpack(data):
 
 
 _LOCAL = {}
+_PENDING = {"id": ""}
+
+
+def set_pending(build):
+    """磁盘上已换好、这个进程还没重启的版本（pool_upgrade 设）；空串表示没有。请求头 X-Client-Pending-Build 带它。"""
+    _PENDING["id"] = build or ""
+
+
+def pending_build():
+    return _PENDING["id"]
 
 
 def local_build():
