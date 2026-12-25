@@ -46,6 +46,7 @@ export default function Accounts() {
   const [label, setLabel] = useState('all');
   const [add, setAdd] = useState(false);
   const [relogin, setRelogin] = useState(null);
+  const [restore, setRestore] = useState(null);
   const [labelsFor, setLabelsFor] = useState(null);
   const [labelsVal, setLabelsVal] = useState([]);
   const [removeFor, setRemoveFor] = useState(null);
@@ -134,6 +135,7 @@ export default function Accounts() {
     { title: t('上次借出', 'Last lent out'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => <Tooltip title={t('上次把这个号借给设备的时间，不代表现在还在借', 'When this account was last lent to a device. It does not mean it is still lent')}>{v ? <span>{ago(v, lang)}</span> : <span style={{ color: FAINT }}>--</span>}</Tooltip> },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, fixed: mobile ? undefined : 'right', render: (_, a) => (
       <Dropdown trigger={['click']} menu={{ items: a.removed ? [
+        { key: 'restore', icon: <RollbackOutlined />, label: t('恢复', 'Restore') },
         { key: 'delete', icon: <CloseCircleOutlined />, danger: true, label: t('彻底删除', 'Delete for good') },
       ] : [
         { key: 'labels', icon: <TagOutlined />, label: t('改标签', 'Edit labels') },
@@ -145,6 +147,7 @@ export default function Accounts() {
       ].filter(Boolean), onClick: ({ key }) => {
         if (key === 'labels') { setLabelsFor(a); setLabelsVal(a.labels); }
         if (key === 'relogin') setRelogin(a);
+        if (key === 'restore') setRestore(a);
         if (key === 'read') refresh(a.account_id);
         if (key === 'overage') askOverage(a);
         if (key === 'remove') { setRemoveFor(a); setRemoveImmediate(false); }
@@ -212,6 +215,7 @@ export default function Accounts() {
 
       <AddAccountModal open={add} onClose={() => setAdd(false)} onDone={list.reload} />
       <AddAccountModal open={!!relogin} relogin={relogin} onClose={() => setRelogin(null)} onDone={list.reload} />
+      <AddAccountModal open={!!restore} restore={restore} onClose={() => setRestore(null)} onDone={list.reload} />
       <Modal open={!!labelsFor} title={t('改标签 · ', 'Edit labels · ') + (labelsFor ? labelsFor.alias : '')} onCancel={() => setLabelsFor(null)} okText={t('保存', 'Save')} cancelText={t('取消', 'Cancel')} onOk={saveLabels} okButtonProps={{ disabled: !labelsValid(labelsVal.map((s) => s.trim())) }} data-testid="accounts-labels-dialog">
         <Select mode="tags" style={{ width: '100%' }} value={labelsVal} onChange={setLabelsVal} placeholder={t('输入后回车', 'Type and press Enter')} tokenSeparators={[',', '，']} status={labelsValid(labelsVal.map((s) => s.trim())) ? undefined : 'error'} data-testid="accounts-labels-input" />
         <Typography.Text type={labelsValid(labelsVal.map((s) => s.trim())) ? 'secondary' : 'danger'} style={{ fontSize: 12 }}>{t('标签只能用字母、数字、_ 和 -，每个最长 32 个字符，最多 20 个。', 'Labels: letters, digits, _ and - only, up to 32 characters each, at most 20.')}</Typography.Text>
