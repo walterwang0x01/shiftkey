@@ -341,56 +341,70 @@ def _acquire_daemon_lock(root=None):
 _TRACE_ERRORS = False
 
 
-def run_daemon(interval=DAEMON_INTERVAL_SECS, store=None, token_store=None, root=None):
-    """在 Crew 沙箱外常驻运行（由 launchd 拉起）。写状态文件只记非敏感字段。"""
+def run_daemon(interval=DAEMON_INTERVAL_SECS, store=None, token_store=None, root=None, stop_event=None):
+    """在 Crew 沙箱外常驻运行：由网关 on_startup 钩子线程调用（或独立进程 __main__）。
+
+    同时只跑一个实例（单实例文件锁）；stop_event 置位后尽快退出并在 finally 释放锁。
+    写状态文件只记非敏感字段。
+    """
     global _TRACE_ERRORS
     _TRACE_ERRORS = True
     _lock_fd = _acquire_daemon_lock(root)
     if _lock_fd is None:
         return
-    store = store or _build_live_store()
-    last_sync = 0.0
-    last_trig_ts = None
-    force = True        # 刚启动先强同步一次当前登录
-    min_gap = 5.0
-    while True:
-        trig_ts, trig_force = _read_trigger(root)
-        gap = time.time() - last_sync
-        if gap >= max(5, interval):
-            due = True
-        elif trig_ts is not None and trig_ts != last_trig_ts and gap >= min_gap:
-            due = True
-        else:
-            due = False
-        if due:
-            new_force = False
-            if trig_ts is not None and trig_ts != last_trig_ts:
-                last_trig_ts = trig_ts
-                new_force = trig_force
-            cur_force = force or new_force
-            force = False
-            last_sync = time.time()
-            try:
-                ts_obj = token_store or _default_token_store()
-                ok, why = sync_once(store, ts_obj, force_account=cur_force)
-            except Exception as exc:   # noqa: BLE001
-                ok, why = False, type(exc).__name__
-            status = {"ts": datetime.now(timezone.utc).isoformat(), "ok": ok, "why": why}
-            try:
-                with _read_slot_quiet(ts_obj) as t:
-                    if t is not None:
-                        status["identity"] = t.identity
-                        exp = t.expires_at
-                        status["expires_at"] = exp if isinstance(exp, str) else exp.isoformat()
-                _atomic_write_json(_status_path(root), status)
-            except Exception as exc:   # noqa: BLE001
-                import traceback
-                sys.stderr.write("crew_vault status write failed: %s\n%s\n" % (type(exc).__name__, traceback.format_exc()))
-                sys.stderr.flush()
-            if not ok:
-                sys.stderr.write("crew_vault sync failed: %s\n" % why)
-                sys.stderr.flush()
-        time.sleep(REQUEST_POLL_SECS)
+    try:
+        store = store or _build_live_store()
+        ts_obj = token_store
+        last_sync = 0.0
+        last_trig_ts = None
+        force = True        # 刚启动先强同步一次当前登录
+        min_gap = 5.0
+        while stop_event is None or not stop_event.is_set():
+            trig_ts, trig_force = _read_trigger(root)
+            gap = time.time() - last_sync
+            if gap >= max(5, interval):
+                due = True
+            elif trig_ts is not None and trig_ts != last_trig_ts and gap >= min_gap:
+                due = True
+            else:
+                due = False
+            if due:
+                new_force = False
+                if trig_ts is not None and trig_ts != last_trig_ts:
+                    last_trig_ts = trig_ts
+                    new_force = trig_force
+                cur_force = force or new_force
+                force = False
+                last_sync = time.time()
+                try:
+                    ts_obj = ts_obj or _default_token_store()
+                    ok, why = sync_once(store, ts_obj, force_account=cur_force)
+                except Exception as exc:   # noqa: BLE001
+                    ok, why = False, type(exc).__name__
+                status = {"ts": datetime.now(timezone.utc).isoformat(), "ok": ok, "why": why}
+                try:
+                    with _read_slot_quiet(ts_obj) as t:
+                        if t is not None:
+                            status["identity"] = t.identity
+                            exp = t.expires_at
+                            status["expires_at"] = exp if isinstance(exp, str) else exp.isoformat()
+                    _atomic_write_json(_status_path(root), status)
+                except Exception as exc:   # noqa: BLE001
+                    import traceback
+                    sys.stderr.write("crew_vault status write failed: %s\n%s\n" % (type(exc).__name__, traceback.format_exc()))
+                    sys.stderr.flush()
+                if not ok:
+                    sys.stderr.write("crew_vault sync failed: %s\n" % why)
+                    sys.stderr.flush()
+            if stop_event is not None:
+                stop_event.wait(REQUEST_POLL_SECS)
+            else:
+                time.sleep(REQUEST_POLL_SECS)
+    finally:
+        try:
+            os.close(_lock_fd)
+        except OSError:
+            pass
 
 
 import contextlib as _contextlib

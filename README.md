@@ -78,6 +78,18 @@ it switches, and every manual switch asks you first.
 Switching by hand: when Kiro Crew has chats running, or the chats cannot be
 seen, ShiftKey lists them first and asks whether to switch anyway.
 
+## Kiro Crew 0.17+ account sync
+
+Newer Kiro Crew runs chats on its own engine and reads its own encrypted login
+vault instead of `kiro-cli`'s database. From 1.11.1 ShiftKey declares a
+`backend.hooks.on_startup` / `on_shutdown` hook that runs inside the Kiro Crew
+gateway process (outside the app backend's sandbox). While ShiftKey is enabled
+and Kiro Crew is running, that hook keeps the Crew login vault in step with the
+active `kiro-cli` login (refreshing the access token before it expires and never
+copying refresh tokens into Crew, so `kiro-cli` token rotation is not disturbed).
+No separate daemon or `launchd` setup is needed. When ShiftKey is disabled or
+uninstalled, or Kiro Crew exits, the hook stops its sync loop.
+
 ## Who it is for
 
 Your own accounts, or accounts your organization gives you, for example one
@@ -110,7 +122,7 @@ to be installed.
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.3
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
 kirocrew app enable shiftkey
 ```
 
@@ -126,7 +138,7 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.3
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
 kirocrew app enable shiftkey
 ```
 
@@ -433,7 +445,7 @@ Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.3
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
 kirocrew app enable shiftkey
 ```
 
@@ -447,7 +459,7 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.9.3
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
 kirocrew app enable shiftkey
 ```
 

@@ -1,6 +1,6 @@
 {
   "name": "shiftkey",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "displayName": "ShiftKey",
   "description": "在 Kiro Crew 里保存多个 kiro-cli 账号的登录，手动切换账号和 Kiro 区域，查看每个账号每个区域的额度。非官方，与 Amazon、AWS、Kiro 无关。",
   "author": "The ShiftKey Authors",
@@ -58,6 +58,10 @@
   "backend": {
     "entryPoint": "backend/server.py",
     "port": "auto",
-    "healthCheck": "/health"
+    "healthCheck": "/health",
+    "hooks": {
+      "on_startup": "backend.crew_hooks:on_startup",
+      "on_shutdown": "backend.crew_hooks:on_shutdown"
+    }
   }
 }
