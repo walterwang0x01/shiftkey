@@ -303,10 +303,13 @@ class RevertTextTests(SwitchCase):
         return True, ""
 
     def test_the_notice_and_the_log_hide_them(self):
-        data = self.auto.check_once()
+        with mock.patch.object(pool_state, "REGION_RECHECK_TRIES", 1), \
+                mock.patch.object(pool_state, "REGION_RECHECK_SECS", 0):
+            data = self.auto.check_once()
 
         self.assertEqual(data["status"], "error")
-        self.assertEqual(self.picker.selected, [EU_ARN], "换区域那一步确实失败过")
+        self.assertTrue(self.picker.selected, "换区域那一步确实失败过")
+        self.assertEqual(self.picker.selected, [EU_ARN] * len(self.picker.selected))
         self.assertEqual(len(self.pushed), 1)
         texts = [data["detail"], self.pushed[0], self.log_text()]
         for text in texts:

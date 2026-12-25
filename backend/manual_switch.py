@@ -11,6 +11,11 @@ import pool_state
 import profile_picker
 import regions
 import switch_check
+import time
+
+# 切完 whoami 读不到邮箱可能是网络抖动或 kiro-cli 正在续期：先重试再回滚，避免误撤掉已写好的登录
+WHOAMI_TRIES = 3
+WHOAMI_RETRY_SLEEP = 0.5
 
 
 def gate_msg(read_current, cfg):
@@ -34,14 +39,19 @@ def gate_msg(read_current, cfg):
 def login_taken(store, name):
     """手动切完马上核对：现在的登录就是这份备份吗。是返回空串，不是返回原因。
 
-    现跑一次 whoami（不用缓存）；读不到邮箱、或者登录的不是这份备份，都算没生效。
+    现跑 whoami（不用缓存）；读不到邮箱先重试（网络抖动/续期不算没生效），
+    重试后仍读不到邮箱、或者明确查到登录的是别的账号，才算没生效。
     """
-    now = store.current()
-    if not now.get("email"):
-        return i18n.t("switch_check.why_no_whoami")
-    if account_store.login_key(now) != account_store.login_key(store.backup_whoami(name)):
-        return i18n.t("switch_check.why_other_login")
-    return ""
+    last_err = i18n.t("switch_check.why_no_whoami")
+    for attempt in range(max(1, WHOAMI_TRIES)):
+        now = store.current()
+        if now.get("email"):
+            if account_store.login_key(now) != account_store.login_key(store.backup_whoami(name)):
+                return i18n.t("switch_check.why_other_login")
+            return ""
+        if attempt + 1 < max(1, WHOAMI_TRIES):
+            time.sleep(WHOAMI_RETRY_SLEEP)
+    return last_err
 
 
 def use_account_checked(store, name):

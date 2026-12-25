@@ -21,6 +21,7 @@ ZH = {
     "alert.joiner": "；",
     "pool_state.switch_busy": "正在更新额度或正在切换，请几秒后再试",
     "pool_state.region_not_changed": "区域没换成",
+    "pool_state.short_token_region_mismatch": "这份备份是不含刷新令牌的短期登录（来自号池导出），切到别的 Kiro 区域会触发 kiro-cli 清空登录令牌；请切到这份备份原本的区域，或重新从号池获取该区域的新登录。",
     "pool_state.cli_switch_failed": "kiro-cli 没换成功",
     "pool_state.slot_not_in_pool": "这一格不在账号池里",
     "pool_state.already_this_slot": "已经是这一格了",

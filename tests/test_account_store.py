@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import _support
-from _support import FakeKeychain, TempCase, read_kv, read_state, fake_cli
+from _support import FakeKeychain, TempCase, read_kv, read_state, fake_cli, set_token
 
 import account_store
 import backup_files
@@ -22,7 +22,8 @@ import server
 class SaveTests(TempCase):
     def test_save_keeps_every_trailing_byte(self):
         raw = b'{"token":"abc"} \t\n'
-        self.kc.items[keychain.SERVICE_TOKEN] = raw
+        set_token(self.db, raw.decode("utf-8"))
+        self.kc.items[keychain.SERVICE_TOKEN] = b"stale-in-keychain"
         ok, msg = self.store.save_account("acct")
         self.assertTrue(ok, msg)
         path = os.path.join(self.root, "acct", "token.hex")
@@ -32,7 +33,7 @@ class SaveTests(TempCase):
         self.assertEqual(bytes.fromhex(stored), raw)
 
     def test_save_does_not_truncate_a_whitespace_only_tail(self):
-        self.kc.items[keychain.SERVICE_TOKEN] = b"payload\n"
+        set_token(self.db, "payload\n")
         self.store.save_account("acct")
         with open(os.path.join(self.root, "acct", "token.hex"), encoding="utf-8") as f:
             self.assertEqual(f.read(), b"payload\n".hex())
@@ -61,6 +62,8 @@ class SaveTests(TempCase):
 
     def test_save_without_token_refuses(self):
         self.kc.items.pop(keychain.SERVICE_TOKEN)
+        subprocess.run(["sqlite3", self.db,
+                        "DELETE FROM auth_kv WHERE key='kirocli:odic:token';"], check=True)
         ok, msg = self.store.save_account("acct")
         self.assertFalse(ok)
         self.assertIn("取不到登录令牌", msg)

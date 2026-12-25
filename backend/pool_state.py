@@ -32,6 +32,9 @@ import i18n
 
 THRESHOLD = 95.0
 LOG_KEEP = 50
+REGION_PICKER_TRIES = 2
+REGION_RECHECK_TRIES = 10
+REGION_RECHECK_SECS = 0.3
 OVERAGE_PRICE = 0.04
 OVERAGE_ALERT_STEP = 10.0
 
@@ -410,6 +413,32 @@ class PoolState:
         where = i18n.t("pool_state.where", name=slot["name"], region=region)
         return False, switch_check.outcome(kind, where, msg)
 
+    def _short_token_login(self, name):
+        """这份备份的令牌行是不带 refresh_token 的短期令牌（号池下发）。"""
+        reader = getattr(self.store, "login_rows", None)
+        raw = reader(name).get("kirocli:odic:token") if reader else None
+        if not raw:
+            return False
+        try:
+            tok = json.loads(raw)
+        except (ValueError, TypeError):
+            return False
+        return isinstance(tok, dict) and not tok.get("refresh_token")
+
+    def _select_profile_verified(self, arn):
+        """切区域后轮询库里的 profile（kiro-cli 退出后可能稍晚才写库），没换成的最多再试一次。"""
+        last_why = ""
+        for _attempt in range(REGION_PICKER_TRIES):
+            ok, why = self.picker.select_profile(self.cli_path, arn)
+            last_why = why
+            for _poll in range(REGION_RECHECK_TRIES):
+                if self.store.current_profile()["arn"] == arn:
+                    return True, ""
+                time.sleep(REGION_RECHECK_SECS)
+            if self.store.current_profile()["arn"] == arn:
+                return True, ""
+        return False, (last_why or i18n.t("pool_state.region_not_changed"))
+
     def _switch_to(self, slot):
         """真的切：换账号、换区域，最后核对邮箱和 ARN。返回 (ok, 原因)。"""
         email, arn = self._current()
@@ -418,7 +447,10 @@ class PoolState:
             if not ok:
                 return False, msg
         if self.store.current_profile()["arn"] != slot["arn"]:
-            ok, msg = self.picker.select_profile(self.cli_path, slot["arn"])
+            # 短期令牌包没有 refresh_token：跑 kiro-cli profile 会让它把 token 行删掉
+            if self._short_token_login(slot["name"]):
+                return False, i18n.t("pool_state.short_token_region_mismatch")
+            ok, msg = self._select_profile_verified(slot["arn"])
             if not ok and self.store.current_profile()["arn"] != slot["arn"]:
                 return False, msg or i18n.t("pool_state.region_not_changed")
         email, arn = self._current()
