@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Table, Tag, Button, Input, Space, Card, Modal, Alert, Typography, Empty, Dropdown, Segmented, Tooltip, App as AntApp } from 'antd';
-import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined } from '@ant-design/icons';
+import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { useMinWidth } from '../useMinWidth.js';
@@ -24,6 +24,7 @@ export default function People() {
   const [drawer, setDrawer] = useState(null);
   const [revokeDev, setRevokeDev] = useState(null);
   const [deleteDev, setDeleteDev] = useState(null);
+  const [unpauseDev, setUnpauseDev] = useState(null);
   const [revokeP, setRevokeP] = useState(null);
   const [renameDev, setRenameDev] = useState(null);
   const [newName, setNewName] = useState('');
@@ -77,6 +78,7 @@ export default function People() {
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
         { key: 'ren', icon: <EditOutlined />, label: t('改名', 'Rename') },
+        d.install_paused && { key: 'unpause', icon: <PlayCircleOutlined />, label: t('解除暂停借号', 'Resume borrowing') },
         SHOW_PENDING && { key: 'rec', icon: <RollbackOutlined />, disabled: true, label: t('强制收回借的号（待后端）', 'Force reclaim lease (needs backend)') },
         { type: 'divider' },
         { key: 'rev', icon: <StopOutlined />, danger: true, label: t('吊销设备', 'Revoke device') },
@@ -84,6 +86,7 @@ export default function People() {
       ].filter(Boolean), onClick: ({ key }) => {
         if (key === 'set') setDrawer(d);
         if (key === 'ren') { setRenameDev(d); setNewName(d.name); }
+        if (key === 'unpause') setUnpauseDev(d);
         if (key === 'rev') setRevokeDev(d);
         if (key === 'revp') setRevokeP(d.person);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'people-menu-' + d.device_id} /></Dropdown>) : (canDelete(d, isAdmin) && (
@@ -127,6 +130,11 @@ export default function People() {
         <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('这台设备的租约立刻收回，号池不再给它发令牌；在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。', 'The lease ends now and the pool issues no more tokens. Online devices are cut off within 1 minute; devices that are off, within 1 hour at most. Accounts need no re-login.')} />
         <Typography.Paragraph>{t('请输入设备名确认：', 'Type the device name to confirm: ')}<Typography.Text code>{revokeDev && revokeDev.name}</Typography.Text></Typography.Paragraph>
         <Input value={typed} onChange={(e) => setTyped(e.target.value)} data-testid="people-revoke-input" />
+      </Modal>
+      <Modal open={!!unpauseDev} title={t('解除暂停借号 ', 'Resume borrowing for ') + (unpauseDev ? unpauseDev.name : '')} onCancel={() => setUnpauseDev(null)} okText={t('解除暂停借号', 'Resume borrowing')} cancelText={t('取消', 'Cancel')}
+        okButtonProps={{ 'data-testid': 'people-unpause-confirm' }}
+        onOk={() => revoke('/api/v1/admin/devices/' + encodeURIComponent(unpauseDev.device_id) + '/unpause', t(`${unpauseDev.name} 已恢复借号`, `${unpauseDev.name} can borrow again`), () => setUnpauseDev(null))}>
+        <Alert type="info" showIcon message={t('清零这台设备的装号失败次数，下一轮就能借号，装号失败告警一起关掉。如果再连续装号失败 2 次，还会自动暂停 1 小时。', 'Clears this device\'s install-failure count so it can borrow on its next round, and closes the install-failure alert. If it fails to install twice in a row again, it is paused for 1 hour again.')} />
       </Modal>
       <Modal open={!!deleteDev} title={t('删除记录 ', 'Delete record ') + (deleteDev ? deleteDev.name : '')} onCancel={() => setDeleteDev(null)} okText={t('确认删除', 'Delete')} cancelText={t('取消', 'Cancel')}
         okButtonProps={{ danger: true, 'data-testid': 'people-delete-confirm' }}

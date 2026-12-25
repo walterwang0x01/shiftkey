@@ -28,6 +28,7 @@ export const ACTION_ZH = {
   device_rename: '设备改名',
   device_revoke: '吊销设备',
   device_settings_set: '改设备设置',
+  device_unpause: '解除设备暂停借号',
   lease_acquire: '借出账号',
   lease_expire: '租约过期',
   lease_release: '释放账号',

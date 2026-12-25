@@ -204,14 +204,17 @@ def close_account_alerts(conn, aid: str, now: float, actor: str = "system") -> i
     return len(ids)
 
 
-def close_device_alerts(conn, did: str, now: float, actor: str = "system") -> int:
-    """设备被吊销或删除记录：它的未处理告警（设备掉线、连续装号失败）直接标已处理，不发恢复卡。审计记一条。"""
-    ids = [r[0] for r in conn.execute("SELECT id FROM alerts WHERE handled=0 AND type IN (?,?,?) AND target=?",
-                                      (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, CLIENT_UPGRADE_FAILED, did))]
+def close_device_alerts(conn, did: str, now: float, actor: str = "system", *, types=None,
+                        reason: str = "device_revoked") -> int:
+    """设备被吊销或删除记录：它的未处理告警（设备掉线、连续装号失败、升级失败）直接标已处理，不发恢复卡。审计记一条。
+    types 只关这几类（管理员解除暂停只关装号失败那条）；reason 写进审计。"""
+    types = tuple(types or (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, CLIENT_UPGRADE_FAILED))
+    ids = [r[0] for r in conn.execute("SELECT id FROM alerts WHERE handled=0 AND type IN (%s) AND target=?"
+                                      % ",".join("?" * len(types)), types + (did,))]
     for i in ids:
         conn.execute("UPDATE alerts SET handled=1, handled_at=COALESCE(handled_at, ?) WHERE id=?", (now, i))
     if ids:
-        audit.write(conn, actor, "alerts_close", did, after={"closed": len(ids), "reason": "device_revoked"}, now=now)
+        audit.write(conn, actor, "alerts_close", did, after={"closed": len(ids), "reason": reason}, now=now)
     return len(ids)
 
 
