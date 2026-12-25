@@ -56,7 +56,7 @@ export default function People() {
       const c = clientText(d, lang);
       if (!c.text) return null;
       return (<Tooltip title={c.tip}><span data-testid={'people-client-' + d.device_id}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.text}</Typography.Text>
-        {c.tag && <Tag color={c.tag === 'latest' ? 'success' : 'warning'} bordered={false} style={{ marginLeft: 6 }} data-testid={'people-client-' + c.tag + '-' + d.device_id}>{c.tag === 'latest' ? t('最新', 'Latest') : t('可升级', 'Upgradable')}</Tag>}</span></Tooltip>); } },
+        {c.tag && <Tag color={c.tag === 'latest' ? 'success' : c.tag === 'restart' ? 'processing' : 'warning'} bordered={false} style={{ marginLeft: 6 }} data-testid={'people-client-' + c.tag + '-' + d.device_id}>{c.tag === 'latest' ? t('最新', 'Latest') : c.tag === 'restart' ? t('已更新，待重启', 'Updated, restart pending') : t('可升级', 'Upgradable')}</Tag>}</span></Tooltip>); } },
     { title: t('接入时间', 'Joined at'), dataIndex: 'joined_at', key: 'joined', sorter: (a, b) => Date.parse(a.joined_at || 0) - Date.parse(b.joined_at || 0), render: (v) => <span data-testid="people-joined">{joinedText(v)}</span> },
     { title: t('现在借的号（区域）', 'Borrowing (region)'), key: 'l', render: (_, d) => {
       if (d.revoked) return null;

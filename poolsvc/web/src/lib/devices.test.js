@@ -138,3 +138,16 @@ test('用量读取：Loop 等其他目录的读取情况', () => {
     "No sessions in /root/.kiro/sessions; other roots failed (OSError)");
   assert.equal(probeText({ usage_probe: base }, 'zh').text, '/root/.kiro/sessions 里没有会话');
 });
+
+test('客户端版本：磁盘已换好、进程没重启标「待重启」；上次升级失败的原因进悬停提示', () => {
+  const d = { client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true, client_latest_build: '1.9.3+bbbbbbbbbbbb', client_restart_pending: true, client_pending_build: '1.9.3+bbbbbbbbbbbb' };
+  const z = clientText(d, 'zh');
+  assert.equal(z.tag, 'restart');
+  assert.ok(z.tip.includes('程序文件已是号池的版本，sk watch 还没重启'), z.tip);
+  const e = clientText(d, 'en');
+  assert.ok(e.tip.includes('program files already match the pool, but sk watch has not restarted'), e.tip);
+  const f = clientText({ client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true, upgrade_fail_reason: 'selfcheck: boom' }, 'zh');
+  assert.equal(f.tag, 'upgrade');
+  assert.ok(f.tip.includes('上次自动升级失败：selfcheck: boom'), f.tip);
+  assert.ok(clientText({ client_build: '1.9.3+aaaaaaaaaaaa', client_outdated: true, upgrade_fail_reason: 'x' }, 'en').tip.includes('Last auto-upgrade failed: x'));
+});

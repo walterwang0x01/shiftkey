@@ -524,8 +524,8 @@ def _pool_upgrade(out):
     try:
         import pool_upgrade
         pool_upgrade.run(out)
-    except Exception:
-        pass
+    except Exception as exc:        # 不让升级检查拖垮 watch，但要留一行原因（只有异常类型，不带内容）
+        out(i18n.t("pool.upgrade_error", kind=type(exc).__name__))
 
 
 def _upgrade_restart(out):

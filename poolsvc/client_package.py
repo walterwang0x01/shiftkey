@@ -61,6 +61,11 @@ def public_view(pkg):
     return {k: pkg[k] for k in ("fp", "build", "sha256", "size", "path")}
 
 
+def restart_pending(pkg, build, pending, revoked=False):
+    """磁盘上已换成号池要的版本、进程还是旧的（等重启）。"""
+    return client_outdated(pkg, build, revoked) and not client_outdated(pkg, pending, revoked)
+
+
 def client_outdated(pkg, build, revoked=False):
     """这台设备的客户端是不是旧的：没有可比的程序包、或设备已吊销返回 False；
     老客户端不报版本（build 为空）也算旧；版本号末尾的 12 位指纹和号池要求的不同算旧。"""
