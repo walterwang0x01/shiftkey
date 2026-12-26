@@ -716,6 +716,7 @@ class KeychainTests(unittest.TestCase):
         self.assertEqual(kc.writes, [])
 
 
+@unittest.skipIf(os.name == "nt", "POSIX 权限位检查不适用于 Windows（使用 ACL 与 DPAPI）")
 class PermissionTests(TempCase):
     """数据目录和文件的权限：目录 0700、文件 0600。机器 umask 是多少都要成立。"""
 

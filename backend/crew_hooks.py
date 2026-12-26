@@ -23,9 +23,9 @@ _thread = None
 
 
 def on_startup(ctx):
-    """启动 vault 同步后台线程；已在跑或已有其它实例持锁时幂等返回。"""
+    """启动 vault 同步后台线程；已在跑或已有其它实例持锁时幂等返回（macOS 与 Windows）。"""
     global _stop_event, _thread
-    if sys.platform != "darwin":
+    if sys.platform not in ("darwin", "win32"):
         return
     with _guard:
         if _thread is not None and _thread.is_alive():

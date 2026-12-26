@@ -402,7 +402,11 @@ def switch_region(arn):
     label = regions.kiro_label(profile_picker.region_of(arn)) or i18n.t("server.this_region")
     if store().current_profile()["arn"] == arn:
         return 200, {"ok": True, "msg": i18n.t("server.already_this_region", label=label), "notice": ""}
-    ok, msg = PROFILE_PICKER.select_profile(KIRO_CLI, arn)
+    OS = os_select.current()
+    if OS.profile_select_mode() == OS.PICK_STATE and hasattr(store(), "set_profile_state"):
+        ok, msg = store().set_profile_state(arn)
+    else:
+        ok, msg = PROFILE_PICKER.select_profile(KIRO_CLI, arn)
     # 换没换成以 kiro-cli 数据库为准，不信按键那一步自己说的
     if store().current_profile()["arn"] != arn:
         return 200, {"ok": False, "msg": ((msg or i18n.t("pool_state.cli_switch_failed"))

@@ -325,17 +325,46 @@ def _build_live_store():
 
 
 def _acquire_daemon_lock(root=None):
-    """单实例文件锁：已有守护进程在跑时返回 None，避免手动进程和 launchd 双跑。"""
-    import fcntl
+    """单实例文件锁：已有守护进程在跑时返回 None（POSIX 用 flock，Windows 用 msvcrt 字节锁）。"""
     path = os.path.join(root or DATA_ROOT, "crew_vault_daemon.lock")
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(fd)
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, 0, os.SEEK_END)
+            if os.lseek(fd, 0, os.SEEK_CUR) == 0:
+                os.write(fd, b"0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
         return None
-    return fd     # 不关：锁随文件描述符一直持有到进程退出
+    return fd     # 不关：锁随文件描述符一直持有到守护退出
+
+
+def _release_daemon_lock(fd):
+    if fd is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 _TRACE_ERRORS = False
@@ -401,10 +430,7 @@ def run_daemon(interval=DAEMON_INTERVAL_SECS, store=None, token_store=None, root
             else:
                 time.sleep(REQUEST_POLL_SECS)
     finally:
-        try:
-            os.close(_lock_fd)
-        except OSError:
-            pass
+        _release_daemon_lock(_lock_fd)
 
 
 import contextlib as _contextlib

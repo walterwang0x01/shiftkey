@@ -415,6 +415,42 @@ class AccountStore:
         except ValueError:
             return dict(EMPTY_PROFILE)
 
+    def set_profile_state(self, arn):
+        """直接写 state 表的 Kiro profile（Windows 无 PTY 时选区域用）。返回 (ok, why)。
+
+        保留原 JSON 里的 profile_name 等其余字段，只更新 arn；原子事务写入并核对。
+        """
+        arn = str(arn or "").strip()
+        if not arn or parse_profile(arn)["arn"] != arn:
+            return False, i18n.t("profile_picker.unknown_region")
+        obj = {}
+        raw = self._sqlite(f"SELECT hex(value) FROM state WHERE key='{PROFILE_KEY}';").strip()
+        if raw and _HEX_RE.match(raw):
+            try:
+                parsed = json.loads(bytes.fromhex(raw).decode("utf-8", "replace"))
+                if isinstance(parsed, dict):
+                    obj = dict(parsed)
+            except ValueError:
+                obj = {}
+        obj["arn"] = arn
+        text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+        hex_text = text.encode("utf-8").hex()
+        script = (
+            "BEGIN IMMEDIATE;\n"
+            f"INSERT INTO state(key,value) VALUES('{_sql_quote(PROFILE_KEY)}', "
+            f"CAST(x'{hex_text}' AS TEXT)) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value;\n"
+            "COMMIT;"
+        )
+        ok = self._sqlite_ok(script)[0]
+        if not ok:
+            return False, i18n.t("pool_state.region_not_changed")
+        for _ in range(10):
+            if self.current_profile()["arn"] == arn:
+                return True, ""
+            time.sleep(0.2)
+        return self.current_profile()["arn"] == arn, ""
+
     def current_login_region(self):
         """现在登录用的 IDC 区域（state 表的 auth.idc.region），只读、不跑命令、不联网。
 
@@ -619,7 +655,10 @@ class AccountStore:
             return i18n.t("account_store.no_token_db_missing", path=self.db_path)
         if (self.sql_runner is None and not shutil.which(self.sqlite_bin)
                 and not self._sqlite_ok("SELECT 1;")[0]):
-            return i18n.t("account_store.no_token_sqlite", path=self.db_path)
+            key = ("account_store.no_token_sqlite_windows"
+                   if getattr(os_select.current(), "PLATFORM", "") == "win32"
+                   else "account_store.no_token_sqlite")
+            return i18n.t(key, path=self.db_path)
         return i18n.t("account_store.no_token_db", path=self.db_path,
                       key=keychain.SERVICE_TOKEN)
 

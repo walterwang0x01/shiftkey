@@ -18,6 +18,7 @@ import ssl
 import urllib.parse
 
 import i18n
+import os_select
 import pool_build
 import pool_state
 import settings
@@ -92,7 +93,8 @@ def save_token(token, root=None):
     try:
         with os.fdopen(fd, "w", encoding="ascii") as f:
             f.write(token + "\n")
-        os.replace(tmp, path)
+        os_select.current().chmod_private(tmp, 0o600)
+        os_select.current().replace_file(tmp, path)
     except Exception:
         try:
             os.remove(tmp)
@@ -103,11 +105,16 @@ def save_token(token, root=None):
 
 
 def load_token(root=None):
-    """读令牌。文件不在、不是普通文件、权限宽过 0600、内容坏，一律返回 None。"""
+    """读令牌。文件不在、不是普通文件、权限宽过 0600（POSIX）、内容坏，一律返回 None。
+
+    Windows 不用 st_mode 权限位（那组位在 NTFS 上不能代表真实 ACL），改用目录 ACL / DPAPI 保护。
+    """
     path = token_path(root)
     try:
         info = os.lstat(path)
-        if not os.path.isfile(path) or os.path.islink(path) or info.st_mode & 0o077:
+        if not os.path.isfile(path) or os.path.islink(path):
+            return None
+        if os_select.current().mode_check_applies() and info.st_mode & 0o077:
             return None
         with open(path, "rb") as f:
             text = f.read(MAX_TOKEN_LEN + 8).decode("ascii").strip()

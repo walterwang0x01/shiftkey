@@ -82,13 +82,13 @@ seen, ShiftKey lists them first and asks whether to switch anyway.
 
 Newer Kiro Crew runs chats on its own engine and reads its own encrypted login
 vault instead of `kiro-cli`'s database. From 1.11.1 ShiftKey declares a
-`backend.hooks.on_startup` / `on_shutdown` hook that runs inside the Kiro Crew
-gateway process (outside the app backend's sandbox). While ShiftKey is enabled
-and Kiro Crew is running, that hook keeps the Crew login vault in step with the
-active `kiro-cli` login (refreshing the access token before it expires and never
-copying refresh tokens into Crew, so `kiro-cli` token rotation is not disturbed).
-No separate daemon or `launchd` setup is needed. When ShiftKey is disabled or
-uninstalled, or Kiro Crew exits, the hook stops its sync loop.
+`backend.hooks.on_startup` / `on_shutdown` hook that keeps the Crew login vault in
+step with the active `kiro-cli` login on both macOS and Windows (refreshing the
+access token before it expires and never copying refresh tokens into Crew, so
+`kiro-cli` token rotation is not disturbed). On macOS the sync loop runs in the
+gateway process (outside the app backend's sandbox); on Windows it uses a
+cross-platform file lock (`msvcrt`) so only one sync loop runs per user. When
+ShiftKey is disabled or uninstalled, or Kiro Crew exits, the hook stops its sync loop.
 
 ## Who it is for
 
@@ -101,28 +101,49 @@ it at your own risk.
 
 ## Requirements
 
-- macOS
+- macOS, or Windows 10/11
 - Kiro Crew
 - `kiro-cli`
-- Google Chrome
+- Google Chrome (on Windows, Microsoft Edge also works as a fallback)
+
+On Windows, no administrator rights are needed. The backend uses the Windows
+PowerShell that ships with Windows for process listing and toast notifications.
+On Windows, switching accounts and switching Kiro regions both write the
+`kiro-cli` database atomically (no POSIX pseudo-terminal needed).
 
 "Log in a new account" has an optional company sign-in link. If your company
 gave you the account (IAM Identity Center), fill in the link, for example
 `https://your-company.awsapps.com/start/`, and its region. ShiftKey remembers
-them on this Mac (`~/.shiftkey/login.json`). You can clear them in the same
-box. For a personal account (AWS Builder ID), leave the link empty.
+them in `~/.shiftkey/login.json` on macOS/Linux, or
+`%USERPROFILE%\.shiftkey\login.json` on Windows. You can clear them in the
+same box. For a personal account (AWS Builder ID), leave the link empty.
 
-"Log in a new account" and "Log in again" open a Chrome incognito window. The
-first time, macOS asks whether Kiro Crew may control Chrome. Choose OK. The
-interface comes in Chinese and English; by default it follows the language of
-Kiro Crew. Kiro Crew runs the backend with its own
+"Log in a new account" and "Log in again" open a private browser window: Chrome
+incognito on macOS/Linux, and on Windows Chrome incognito first, falling back
+to Microsoft Edge InPrivate when Chrome is not found. If neither browser is
+found, ShiftKey says so and offers the copy-link hint. On macOS the first time,
+macOS asks whether Kiro Crew may control Chrome; choose OK. On Windows there is
+no Automation permission prompt; ShiftKey starts the browser with
+`--incognito` or `--inprivate` and closes the process it started by PID when
+the login ends. The interface comes in Chinese and English; by default it
+follows the language of Kiro Crew. Kiro Crew runs the backend with its own
 Python, which already includes the `cryptography` package. Nothing else needs
 to be installed.
+
+### Known limitations on Windows
+
+- The backup key file is protected with DPAPI for the current Windows user
+  (`%USERPROFILE%\.shiftkey\backup-key.dpapi`). Another Windows user cannot
+  decrypt those backups; use Export/Import to move accounts.
+- `backend/cli.py watch` is Linux-only. On Windows use the in-app automatic
+  switch instead.
+- Pool server (`poolsvc`) deployment targets Linux servers; pool Python tests
+  require POSIX 0600 permission bits and run in the Ubuntu CI job.
 
 ## Install
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref main
 kirocrew app enable shiftkey
 ```
 
@@ -138,7 +159,7 @@ the version. The commands it offers are:
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref main
 kirocrew app enable shiftkey
 ```
 
@@ -427,25 +448,31 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 
 ## 需要
 
-- macOS
+- macOS，或 Windows 10/11
 - Kiro Crew
 - `kiro-cli`
-- Google Chrome
+- Google Chrome（Windows 上找不到 Chrome 时自动改用 Microsoft Edge）
+
+Windows 上不需要管理员权限。后台使用 Windows 自带的 PowerShell 查进程和弹系统通知。
+在 Windows 上切换账号、切换 Kiro 区域都是直接原子写 `kiro-cli` 数据库（不依赖 POSIX 伪终端）。
 
 「登录新账号」里有一个可不填的「公司登录链接」。公司分给你的号（IAM Identity
 Center）要填，比如 `https://your-company.awsapps.com/start/`，再选它的区域。
-ShiftKey 在这台 Mac 上记住它们（`~/.shiftkey/login.json`），在同一个框里可以清除。
+ShiftKey 在 macOS/Linux 存 `~/.shiftkey/login.json`、在 Windows 存
+`%USERPROFILE%\.shiftkey\login.json`，在同一个框里可以清除。
 个人号（AWS Builder ID）留空。
 
-「登录新账号」和「重新登录」会打开 Chrome 无痕窗口。第一次 macOS 会问要不要让
-Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟随 Kiro Crew 的语言。
-后台由 Kiro Crew 用它自带的 Python 运行，里面已经有 `cryptography` 包，不用另外
-安装。
+「登录新账号」和「重新登录」会打开无痕窗口（Mac/Linux 用 Chrome 无痕；Windows 优先 Chrome
+无痕，找不到 Chrome 用 Edge InPrivate），登录结束时按记录的进程号关闭该窗口。第一次 macOS
+会问要不要让 Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟随 Kiro Crew 的语言。
+后台由 Kiro Crew 用它自带的 Python 运行，里面已经有 `cryptography` 包，不用另外安装。
+Windows 上备份钥匙用当前 Windows 用户的 DPAPI 加密（`%USERPROFILE%\.shiftkey\backup-key.dpapi`），
+换 Windows 账户或换机器时请用「导出 / 导入」搬账号。
 
 ## 安装
 
 ```
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref main
 kirocrew app enable shiftkey
 ```
 
@@ -459,7 +486,7 @@ kirocrew app enable shiftkey
 ```
 kirocrew app disable shiftkey
 kirocrew app uninstall shiftkey
-kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref v1.11.1
+kirocrew app install https://github.com/walterwang0x01/shiftkey.git --ref main
 kirocrew app enable shiftkey
 ```
 
@@ -639,7 +666,7 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 /Applications/KiroCrew.app/Contents/Resources/backend-dist/kirocrew-backend-arm64/bin/python3 -s -m unittest discover -s tests
 ```
 
-Linux 上用只装了 `cryptography` 的 venv，同一条命令跑测试，不需要 Kiro Crew（测试里有它请求校验的替身）。先装 `sqlite3`（`apt install sqlite3`）：测试辅助代码会调用 `sqlite3` 命令。`ui-tests` 和 `node --check` 要 node 22 或更新。只在 Mac 上有意义的路径断言，在 Linux 上自动跳过；两条「文件读不了」的测试用 root 跑时也跳过。
+Linux 上用只装了 `cryptography` 的 venv，同一条命令跑测试，不需要 Kiro Crew（测试里有它请求校验的替身）。先装 `sqlite3`（`apt install sqlite3`）：测试辅助代码会调用 `sqlite3` 命令。`ui-tests` 和 `node --check` 要 node 22 或更新。只在 Mac 上有意义的路径断言，在 Linux 上自动跳过；两条「文件读不了」的测试用 root 跑时也跳过。Windows 上跑非号池的隔离测试套件用 `python tests/run_windows_suite.py`（号池 `test_poolsvc_*` 依赖 POSIX 0600 权限位，由 Ubuntu CI 执行）。
 
 检查页面源码：
 

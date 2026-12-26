@@ -76,14 +76,15 @@ def load(root=None):
 
 def save(data, root=None):
     path = _path(root)
+    OS = os_select.current()
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     data["log"] = data.get("log", [])[-LOG_KEEP:]
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pool-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        OS.chmod_private(tmp, 0o600)
+        OS.replace_file(tmp, path)
     except OSError:
         try:
             os.unlink(tmp)
@@ -425,7 +426,23 @@ class PoolState:
         return isinstance(tok, dict) and not tok.get("refresh_token")
 
     def _select_profile_verified(self, arn):
-        """切区域后轮询库里的 profile（kiro-cli 退出后可能稍晚才写库），没换成的最多再试一次。"""
+        """切区域后轮询库里的 profile（Windows 直接原子写 state 表，POSIX 走选择器）。"""
+        OS = os_select.current()
+        if OS.profile_select_mode() == OS.PICK_STATE:
+            setter = getattr(self.store, "set_profile_state", None)
+            if callable(setter):
+                ok, why = setter(arn)
+                if ok or self.store.current_profile()["arn"] == arn:
+                    return True, ""
+                last_why = why or i18n.t("pool_state.region_not_changed")
+            else:
+                last_why = i18n.t("pool_state.region_not_changed")
+            for _poll in range(REGION_RECHECK_TRIES):
+                if self.store.current_profile()["arn"] == arn:
+                    return True, ""
+                time.sleep(REGION_RECHECK_SECS)
+            return False, last_why
+
         last_why = ""
         for _attempt in range(REGION_PICKER_TRIES):
             ok, why = self.picker.select_profile(self.cli_path, arn)
@@ -437,6 +454,32 @@ class PoolState:
             if self.store.current_profile()["arn"] == arn:
                 return True, ""
         return False, (last_why or i18n.t("pool_state.region_not_changed"))
+
+    def _verify_slot_taken(self, slot):
+        """切后核对：本地库区域为准；邮箱用现跑读取并允许重试，避免一次 whoami 抖动误撤新登录。"""
+        last_email = ""
+        for attempt in range(4):
+            arn = self.store.current_profile()["arn"]
+            if arn != slot["arn"]:
+                if attempt < 3:
+                    time.sleep(0.5)
+                continue
+            reader = getattr(self.store, "current", None) or self.store.current_for_display
+            try:
+                who = reader() or {}
+            except Exception:
+                who = {}
+            last_email = who.get("email") or ""
+            if last_email.lower() == slot["email"].lower():
+                return True, ""
+            if last_email and last_email.lower() != slot["email"].lower():
+                # 明确查到了别的账号（可能被并发切走），不用无限重试
+                return False, i18n.t("pool_state.cli_switch_failed")
+            if attempt < 3:
+                time.sleep(0.5)
+        if not last_email:
+            return False, i18n.t("pool_state.verify_email_unread")
+        return False, i18n.t("pool_state.cli_switch_failed")
 
     def _switch_to(self, slot):
         """真的切：换账号、换区域，最后核对邮箱和 ARN。返回 (ok, 原因)。"""
@@ -452,9 +495,9 @@ class PoolState:
             ok, msg = self._select_profile_verified(slot["arn"])
             if not ok and self.store.current_profile()["arn"] != slot["arn"]:
                 return False, msg or i18n.t("pool_state.region_not_changed")
-        email, arn = self._current()
-        if email.lower() != slot["email"].lower() or arn != slot["arn"]:
-            return False, i18n.t("pool_state.cli_switch_failed")
+        ok, why = self._verify_slot_taken(slot)
+        if not ok:
+            return False, why
         # 备份跟着记下现在的区域，以后切回这个账号还是它
         self.store.update_backup(slot["name"])
         return True, ""
@@ -608,11 +651,14 @@ class PoolState:
 
     def _log_push_failures(self, alerts, reasons):
         """推送失败记进最近记录；单独加锁重读，免得盖掉同时发生的别的改动。"""
+        windows = getattr(os_select.current(), "PLATFORM", "") == "win32"
+        log_key = ("pool_state.push_failed_log_windows" if windows
+                   else "pool_state.push_failed_log")
         with self.lock:
             data = load(self.root)
             for alert, why in zip(alerts, reasons):
                 self._log(data, i18n.t(
-                    "pool_state.push_failed_log",
+                    log_key,
                     why=why or i18n.t("pool_state.push_failed_unknown"),
                     text=alert["text"][:100]))
             save(data, self.root)

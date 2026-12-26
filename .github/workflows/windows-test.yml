@@ -2,10 +2,14 @@ name: windows-test
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches:
       - main
       - 'feat/**'
+      - 'fix/**'
+    tags:
+      - 'v*'
 
 jobs:
   os-windows:
@@ -19,3 +23,33 @@ jobs:
         run: "python -m pip install --only-binary=:all: cryptography==48.0.1"
       - name: Run the os_windows tests
         run: python -m unittest discover -s tests -p "test_os_windows*.py" -v
+
+  windows-integration:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install cryptography
+        run: "python -m pip install --only-binary=:all: cryptography==48.0.1"
+      - name: Run Windows integration and isolated non-pool tests
+        run: python tests/run_windows_suite.py --timeout 45
+
+  release-tag-gate:
+    # 打 tag 发布时：声明支持的平台测试必须全绿，且 tag 版本号必须与 app.json 一致
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [os-windows, windows-integration]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag version matches app.json and platform support declared
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $app = Get-Content -Raw app.json | ConvertFrom-Json
+          if ($app.version -ne $tag) { Write-Error "Tag v$tag does not match app.json version $($app.version)"; exit 1 }
+          Write-Output "Release gate OK: v$($app.version), platforms=$($app.platform.os -join ',')"

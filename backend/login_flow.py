@@ -275,8 +275,9 @@ class LoginFlow:
 
     def _new_staging_home(self):
         """建一个只有自己能读的单独 HOME；先清掉上次异常退出留下的（里面可能有令牌）。"""
+        OS = os_select.current()
         os.makedirs(self.staging_root, mode=0o700, exist_ok=True)
-        os.chmod(self.staging_root, 0o700)
+        OS.chmod_private(self.staging_root, 0o700)
         for entry in os.listdir(self.staging_root):
             shutil.rmtree(os.path.join(self.staging_root, entry), ignore_errors=True)
         return tempfile.mkdtemp(prefix="add-", dir=self.staging_root)

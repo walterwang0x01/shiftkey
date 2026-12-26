@@ -50,15 +50,35 @@ def _aad(filename):
 
 
 def read_key_hex(runner=None):
-    """读钥匙串里的备份钥匙。返回 (64 位小写十六进制或 None, 退出码)。"""
-    text, _state, code = os_select.current().backup_key_read(runner=runner)
+    """读备份钥匙。返回 (64 位小写十六进制或 None, 退出码)。
+
+    Mac 的退出码照旧透传；Windows 用 DPAPI 钥匙文件，按状态映射成同一套
+    退出码：有钥匙 0、没有 44、读不了 1。
+    """
+    OS = os_select.current()
+    text, state, code = OS.backup_key_read(runner=runner)
+    if getattr(OS, "PLATFORM", "") == "win32":
+        if state == OS.OK:
+            return text, 0
+        if state == OS.NOT_FOUND:
+            return None, NOT_FOUND
+        return None, 1
     return text, 1 if code is None else code
 
 
 def write_key_hex(hex_text, runner=None):
-    """把钥匙写进钥匙串。不带 -U：已经有了就不覆盖。返回 (成功, 退出码)。"""
+    """写备份钥匙。不带覆盖：已经有了就不覆盖。返回 (成功, 退出码)。
+
+    Windows 照样把 OK / EXISTS 映射成 0 / 45，别的算 1。
+    """
     OS = os_select.current()
     status, code = OS.backup_key_write(hex_text, runner=runner)
+    if getattr(OS, "PLATFORM", "") == "win32":
+        if status == OS.OK:
+            return True, 0
+        if status == OS.EXISTS:
+            return False, ALREADY_EXISTS
+        return False, 1
     return status == OS.OK, 1 if code is None else code
 
 

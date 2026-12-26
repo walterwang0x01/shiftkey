@@ -41,14 +41,20 @@ def scan(runner=None):
     return Scan(status, procs, code)
 
 
+def _windows():
+    """现在选中的系统模块是不是 Windows。"""
+    return getattr(os_select.current(), "PLATFORM", "") == "win32"
+
+
 def why(result):
     """看不到时的原因，按后台语言出；看得到就是空串。"""
+    suffix = "_windows" if _windows() else ""
     if result.kind == KIND_EXIT_CODE:
-        return i18n.t("process_check.exit_code", code=result.code)
+        return i18n.t("process_check.exit_code" + suffix, code=result.code)
     if result.kind == KIND_TIMEOUT:
-        return i18n.t("process_check.timeout")
+        return i18n.t("process_check.timeout" + suffix)
     if result.kind == KIND_FAILED:
-        return i18n.t("process_check.failed")
+        return i18n.t("process_check.failed" + suffix)
     return ""
 
 
@@ -58,6 +64,12 @@ def _is_chat_program(program):
     要么就是 kiro-cli / kiro-cli-chat，要么是以 / 开头、以 /kiro-cli（或
     /kiro-cli-chat）结尾的路径；路径里的空格不影响判断。
     """
+    if _windows():
+        text = str(program or "").lower().replace("\\", "/")
+        base = text.rsplit("/", 1)[-1]
+        if base.endswith(".exe"):
+            base = base[:-4]
+        return base in CHAT_NAMES
     if program in CHAT_NAMES:
         return True
     if not program.startswith("/"):

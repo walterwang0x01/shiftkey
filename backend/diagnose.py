@@ -266,7 +266,7 @@ def check_permissions(root=None):
     """只读取 ~/.shiftkey 的目录与文件权限：目录 700、文件 600，不 chmod。"""
     if not os_select.current().mode_check_applies():
         return _item("permissions", i18n.t("dg.permissions_label"), "ok",
-                     i18n.t("dg.permissions_ok"), i18n.t("dg.no_action"))
+                     i18n.t("dg.permissions_not_applicable"), i18n.t("dg.no_action"))
     root = root or pool_state.ROOT
     if not os.path.isdir(root):
         return _item("permissions", i18n.t("dg.permissions_label"), "problem", i18n.t("dg.config_dir_missing"),
@@ -343,8 +343,11 @@ def check_backup_encryption(store):
             return _item("backup", i18n.t("dg.backup_label"), "ok",
                          i18n.t("dg.backup_all_encrypted"), i18n.t("dg.no_action"))
         # 别的退出码，或读到的不是合格的钥匙
+        key = ("dg.backup_unreadable_windows"
+               if getattr(os_select.current(), "PLATFORM", "") == "win32"
+               else "dg.backup_unreadable")
         return _item("backup", i18n.t("dg.backup_label"), "problem",
-                     i18n.t("dg.backup_unreadable", why=code), i18n.t("dg.retry_later"))
+                     i18n.t(key, why=code), i18n.t("dg.retry_later"))
     if plain:
         return _item("backup", i18n.t("dg.backup_label"), "unstable",
                      i18n.t("dg.backup_plain_left", count=plain),

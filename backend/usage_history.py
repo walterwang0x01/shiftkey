@@ -10,6 +10,8 @@ import json
 import math
 import os
 import tempfile
+
+import os_select
 import threading
 
 SAMPLE_INTERVAL = 5 * 60
@@ -76,13 +78,14 @@ def load(root):
 def _save(root, data):
     """以 0600 权限原子写入历史，失败时清理临时文件并保留旧文件。"""
     path = _path(root)
+    OS = os_select.current()
     os.makedirs(root, mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=root, prefix=".history-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False, allow_nan=False)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        OS.chmod_private(tmp, 0o600)
+        OS.replace_file(tmp, path)
     except (OSError, ValueError):
         try:
             os.unlink(tmp)
