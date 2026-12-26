@@ -338,6 +338,7 @@ class FindKiroCliTest(unittest.TestCase):
         self.assertIsInstance(problem, self.module._Fail)
         self.assertEqual(asked, [r"C:\Program Files\Kiro-Cli\kiro-cli.exe"])
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX execute-bit check")
     def test_default_isfile_needs_execute_on_mac_and_linux(self):
         """darwin、linux 默认要「是文件而且能执行」：0o644 找不到，0o755 找到。"""
         home = tempfile.mkdtemp(prefix="shiftkey-xos-home-")
@@ -587,7 +588,8 @@ class OutputFlagsTest(unittest.TestCase):
         self.assertEqual(seen, [os.O_WRONLY | os.O_CREAT | os.O_EXCL | 0x8000])
         with open(path, "rb") as f:
             self.assertEqual(f.read(), blob, "换行和 NUL 都原样写进去")
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
 
 class MacTextsTest(unittest.TestCase):

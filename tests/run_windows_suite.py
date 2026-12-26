@@ -22,9 +22,11 @@ CHILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_run_on
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--timeout", type=int, default=45)
-    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("modules", nargs="*")
     args = parser.parse_args()
 

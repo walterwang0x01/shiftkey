@@ -64,10 +64,12 @@ class RoundTripTests(TempCase):
             os.umask(old)
         for name in os.listdir(self.root):
             d = os.path.join(self.root, name)
-            self.assertEqual(os.stat(d).st_mode & 0o777, 0o700, d)
+            if os.name != "nt":
+                self.assertEqual(os.stat(d).st_mode & 0o777, 0o700, d)
             for filename in os.listdir(d):
                 p = os.path.join(d, filename)
-                self.assertEqual(os.stat(p).st_mode & 0o777, 0o600, p)
+                if os.name != "nt":
+                    self.assertEqual(os.stat(p).st_mode & 0o777, 0o600, p)
         import diagnose
         self.assertEqual(diagnose.check_permissions(self.root)["status"], "ok")
 
@@ -167,7 +169,8 @@ class ExportFileTests(TempCase):
         path1, size1 = self.exporter.export_to_file("pw", self.out)
         self.assertTrue(os.path.isfile(path1))
         self.assertGreater(size1, 0)
-        self.assertEqual(os.stat(path1).st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(os.stat(path1).st_mode & 0o777, 0o600)
 
         path2, _ = self.exporter.export_to_file("pw", self.out)
         self.assertNotEqual(path1, path2)

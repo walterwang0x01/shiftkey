@@ -332,7 +332,7 @@ class FailureTest(XosCase):
         """一个只有空 bin 的 PATH，外加让默认的 isfile 一个文件都找不到。"""
         empty = os.path.join(self.tmp, "empty-bin")
         os.makedirs(empty, exist_ok=True)
-        patcher = mock.patch.dict(os.environ, {"PATH": empty + ":/usr/bin:/bin"})
+        patcher = mock.patch.dict(os.environ, {"PATH": os.pathsep.join([empty, "/usr/bin", "/bin"])})
         patcher.start()
         self.addCleanup(patcher.stop)
         guard = mock.patch.object(self.module, "_default_isfile",
@@ -365,7 +365,7 @@ class FailureTest(XosCase):
         self.addCleanup(restore.stop)
         code, written = self.run_collect("linux")
         self.assertEqual(code, self.module.NO_CLI)
-        self.assertIn(os.path.join(self.home, ".local", "bin", "kiro-cli"), written)
+        self.assertIn(self.home.replace(os.sep, "/") + "/.local/bin/kiro-cli", written)
         self.assertIn("/usr/local/bin/kiro-cli", written)
 
     def test_win32_without_kiro_cli(self):

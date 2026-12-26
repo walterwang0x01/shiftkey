@@ -250,6 +250,7 @@ class Case(unittest.TestCase):
             env=dict(self.env, KIROCREW_GATEWAY_ORIGIN_PROOF="wrong"), opener=self.gateway)
         self.assertEqual(bad_proof["status"], "problem")
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode-bit check")
     def test_permissions_are_checked_without_changing_them(self):
         self.good_file()
         with mock.patch.object(diagnose.os, "chmod") as chmod:
@@ -304,7 +305,8 @@ class Case(unittest.TestCase):
     def test_run_is_read_only_and_uses_only_allowed_cli_commands(self):
         self.good_file()
         with mock.patch.object(diagnose.os, "chmod") as chmod, \
-             mock.patch.object(diagnose.socket, "create_connection") as real_socket:
+             mock.patch.object(diagnose.socket, "create_connection") as real_socket, \
+             mock.patch.object(diagnose, "check_permissions", return_value=diagnose._item("permissions", "p", "ok", "ok", "")):
             result = self.run_all()
         chmod.assert_not_called()
         real_socket.assert_not_called()

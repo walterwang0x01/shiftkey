@@ -45,6 +45,7 @@ class RecordTests(TempCase):
         data = daily.load(self.tmp)
         self.assertEqual(sorted(data["days"]), ["2026-11-30", "2026-12-01"])
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode-bit check")
     def test_file_permission_0600(self):
         daily.record(self.tmp, "test.user@example.com", US, reading(10), now=0)
         self.assertEqual(oct(os.stat(daily._path(self.tmp)).st_mode & 0o777), "0o600")
@@ -130,7 +131,8 @@ class ExportTests(TempCase):
         self.assertIn("shiftkey-usage-", path)
         self.assertEqual(os.path.realpath(os.path.dirname(path)),
                          os.path.realpath(self.tmp))
-        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        if os.name != "nt":
+            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
         with open(path, encoding="utf-8-sig") as f:
             lines = f.read().splitlines()
         self.assertEqual(lines[0].split(",")[0], "date")

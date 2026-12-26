@@ -53,7 +53,8 @@ class MigrationTests(TempCase):
         for filename in ("token.hex", "devreg.hex", "auth_kv.tsv"):
             blob = read_bytes(os.path.join(d, filename))
             self.assertTrue(blob.startswith(backup_crypto.MAGIC), filename)
-            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(d, filename)).st_mode), 0o600)
+            if os.name != "nt":
+                    self.assertEqual(stat.S_IMODE(os.stat(os.path.join(d, filename)).st_mode), 0o600)
         self.assertFalse(read_bytes(os.path.join(d, "state.tsv")).startswith(backup_crypto.MAGIC))
         # 切换照常能用
         ok, msg = self.store.use_account("acct")
@@ -290,6 +291,7 @@ class DiagnoseBackupTests(TempCase):
         self.assertEqual([w for w in self.kc.writes if w[0] == backup_crypto.KEY_SERVICE], [])
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root 读得了 chmod 000 的文件")
+    @unittest.skipIf(os.name == "nt", "NTFS ignores chmod 000")
     def test_unreadable_files_with_44_is_a_problem(self):
         """accounts 下有读不了的文件（chmod 000，结束改回来）、钥匙串 44：
         说不准有没有加密备份，自检按「钥匙没了」报问题，也不写钥匙串。"""
