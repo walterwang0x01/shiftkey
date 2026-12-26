@@ -150,8 +150,7 @@ class KeyManagementTests(unittest.TestCase):
         self.seed_encrypted_file()
         self.assertIs(backup_crypto.has_encrypted_files(self.accounts_dir()), True)
 
-    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
-                     "POSIX root/NTFS 下 chmod 000 不阻挡读取")
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root 读得了 chmod 000 的文件")
     def test_unreadable_file_with_44_never_generates(self):
         """accounts 下有读不了的文件（chmod 000，结束改回来）、钥匙串回 44：
         说不准有没有加密文件，绝不生成新钥匙（生成了原来的文件就永远解不开了）。"""

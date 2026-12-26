@@ -38,12 +38,6 @@ if BACKEND not in sys.path:
 ORIGINAL_HOME = os.path.expanduser("~")
 PROCESS_TMP_HOME = tempfile.mkdtemp(prefix="shiftkey-test-home-")
 os.environ["HOME"] = PROCESS_TMP_HOME
-if os.name == "nt":
-    os.environ["USERPROFILE"] = PROCESS_TMP_HOME
-    os.makedirs(os.path.join(PROCESS_TMP_HOME, "AppData", "Local"), exist_ok=True)
-    os.makedirs(os.path.join(PROCESS_TMP_HOME, "AppData", "Roaming"), exist_ok=True)
-    os.environ["LOCALAPPDATA"] = os.path.join(PROCESS_TMP_HOME, "AppData", "Local")
-    os.environ["APPDATA"] = os.path.join(PROCESS_TMP_HOME, "AppData", "Roaming")
 atexit.register(shutil.rmtree, PROCESS_TMP_HOME, True)
 
 import account_store  # noqa: E402

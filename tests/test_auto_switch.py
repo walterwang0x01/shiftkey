@@ -413,8 +413,7 @@ class SettingsDefaults(unittest.TestCase):
         settings.save({"auto_switch": True}, self.root)
         self.assertTrue(settings.load(self.root)["auto_switch"])
         path = os.path.join(self.root, "settings.json")
-        if os.name != "nt":
-            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
 
     def test_unknown_field_is_ignored(self):
         os.makedirs(self.root, exist_ok=True)

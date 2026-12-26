@@ -34,9 +34,12 @@ def main():
     if args.modules:
         modules = sorted(m.replace(".py", "").split(".")[-1] for m in args.modules)
     else:
+        # Windows-specific suites only: OS module unit tests plus the cross-module
+        # Windows support and regression suites. Linux/macOS OS modules, POSIX 0600
+        # pool server tests, and Linux bash install-script tests run on their own OS CI.
         modules = sorted(
             f[:-3] for f in os.listdir(tests_dir)
-            if f.startswith("test_") and f.endswith(".py") and not f.startswith("test_poolsvc_")
+            if f.endswith(".py") and (f.startswith("test_os_windows") or f.startswith("test_windows_"))
         )
 
     def run_one(args_pair):
