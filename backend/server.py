@@ -403,7 +403,10 @@ def switch_region(arn):
     if store().current_profile()["arn"] == arn:
         return 200, {"ok": True, "msg": i18n.t("server.already_this_region", label=label), "notice": ""}
     OS = os_select.current()
-    if OS.profile_select_mode() == OS.PICK_STATE and hasattr(store(), "set_profile_state"):
+    # 只有 Windows 没有 POSIX 伪终端，才直写 state 表；Linux 的 PICK_STATE 是给
+    # kiro-cli 自己的 TUI 读的，切区域仍要走 kiro-cli 选择器。
+    if (getattr(OS, "PLATFORM", "") == "win32"
+            and hasattr(store(), "set_profile_state")):
         ok, msg = store().set_profile_state(arn)
     else:
         ok, msg = PROFILE_PICKER.select_profile(KIRO_CLI, arn)

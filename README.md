@@ -455,6 +455,7 @@ Kiro 区域，显示每个账号每个区域还剩多少额度。
 
 Windows 上不需要管理员权限。后台使用 Windows 自带的 PowerShell 查进程和弹系统通知。
 在 Windows 上切换账号、切换 Kiro 区域都是直接原子写 `kiro-cli` 数据库（不依赖 POSIX 伪终端）。
+切换前会先用备份里的刷新令牌续期访问令牌并写回备份；号池下发的短期令牌没有刷新令牌，过期后需要重新登录或在号池续租。
 
 「登录新账号」里有一个可不填的「公司登录链接」。公司分给你的号（IAM Identity
 Center）要填，比如 `https://your-company.awsapps.com/start/`，再选它的区域。
@@ -467,7 +468,7 @@ ShiftKey 在 macOS/Linux 存 `~/.shiftkey/login.json`、在 Windows 存
 会问要不要让 Kiro Crew 控制 Chrome，要点「好」。界面有中文和英文，默认跟随 Kiro Crew 的语言。
 后台由 Kiro Crew 用它自带的 Python 运行，里面已经有 `cryptography` 包，不用另外安装。
 Windows 上备份钥匙用当前 Windows 用户的 DPAPI 加密（`%USERPROFILE%\.shiftkey\backup-key.dpapi`），
-换 Windows 账户或换机器时请用「导出 / 导入」搬账号。
+号池设备令牌在 Windows 上也用当前用户的 DPAPI 加密；换 Windows 账户或换机器时请用「导出 / 导入」搬账号。
 
 ## 安装
 

@@ -135,6 +135,32 @@ class PoolTokenTests(unittest.TestCase):
                 os.chmod(pool_client.token_path(tmp), 0o644)
                 self.assertIsNone(pool_client.load_token(root=tmp), "POSIX 0644 must still be refused")
 
+    def test_windows_token_is_dpapi_wrapped_and_roundtrips(self):
+        tok = "ValidToken_0123456789abcdefXYZ"
+        calls = []
+
+        def protect(raw):
+            calls.append(raw)
+            return bytes(b ^ 0x5A for b in raw)
+
+        def unprotect(blob):
+            if not blob:
+                raise ValueError("bad blob")
+            return bytes(b ^ 0x5A for b in blob)
+
+        win_os = SimpleNamespace(PLATFORM="win32", mode_check_applies=lambda: False,
+                                 chmod_private=lambda p, m: None, replace_file=os.replace,
+                                 protect_secret=protect, unprotect_secret=unprotect)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(pool_client.os_select, "current", return_value=win_os):
+                pool_client.save_token(tok, root=tmp)
+                with open(pool_client.token_path(tmp), "rb") as f:
+                    raw = f.read()
+                self.assertTrue(raw.startswith(pool_client.DPAPI_MAGIC))
+                self.assertNotIn(tok.encode(), raw)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(pool_client.load_token(root=tmp), tok)
+
 
 class VaultLockAndHookTests(unittest.TestCase):
     def test_daemon_lock_excludes_second_instance_and_releases(self):

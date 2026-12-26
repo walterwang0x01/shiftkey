@@ -570,3 +570,13 @@ def _dpapi_unprotect(blob):
     """用当前用户的 DPAPI 解密一段字节。失败抛 OSError，异常文字里不带数据。"""
     import ctypes
     return _dpapi_call(ctypes, False, blob)
+
+
+def protect_secret(raw):
+    """用当前用户的 DPAPI 加密一段字节（号池设备令牌等落盘用）。失败抛 OSError。"""
+    return _dpapi_protect(raw)
+
+
+def unprotect_secret(blob):
+    """用当前用户的 DPAPI 解密一段字节。失败抛 OSError。"""
+    return _dpapi_unprotect(blob)

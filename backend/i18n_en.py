@@ -281,6 +281,12 @@ EN = {
     "account_store.no_region_use_1": "\"{name}\" has no Kiro region; switching to it would not work. ",
     "account_store.no_region_use_2": "Delete it and log in to this account again.",
     "account_store.token_broken": "The login token of backup \"{name}\" is missing or damaged; cannot switch",
+    "account_store.short_token_expired": ("This backup holds a short-lived pool token (no refresh token) and has expired; "
+                                          "log in again, or renew the lease in the pool before switching"),
+    "account_store.token_refresh_auth": "The backup's login token expired and refreshing it was refused; log in to this account again",
+    "account_store.token_refresh_failed": "Refreshing the backup's login token failed (network or service unavailable); retry later or log in again",
+    "account_store.token_refresh_missing": "The backup lacks the login details needed to refresh its token; log in to this account again",
+    "account_store.token_refresh_not_saved": "The token was refreshed but could not be saved back to the backup; try again",
     "account_store.write_token_failed": "Writing the login token failed (the system keychain may have denied access)",
     "account_store.switched_to_backup": "Switched to \"{name}\"",
     "account_store.removed_backup": "Backup \"{name}\" deleted (the current login is not affected)",
@@ -495,6 +501,8 @@ EN = {
     # ---- switch_check: checking right after a switch ----
     "switch_check.reverted": ("Switched to {where}, but it did not take ({why}); "
                               "the old login has been put back."),
+    "switch_check.reverted_from_logged_out": ("Switched to {where}, but it did not take ({why}); "
+                                              "restored to signed-out (kiro-cli was not signed in before the switch)."),
     "switch_check.revert_failed": ("Switched to {where}, but it did not take ({why}), and putting "
                                    "the old login back did not work either. Open ShiftKey and, if "
                                    "needed, run kiro-cli login in a terminal to sign in again."),

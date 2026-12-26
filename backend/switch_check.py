@@ -16,6 +16,7 @@ import i18n
 import keychain
 
 REVERTED = "reverted"
+REVERTED_FROM_LOGGED_OUT = "reverted_from_logged_out"
 REVERT_FAILED = "revert_failed"
 
 
@@ -44,11 +45,21 @@ def clean(text):
     return out
 
 
+def was_logged_out(snap):
+    """留底时 kiro-cli 本来就没登录（auth_kv 0 行）：换回后是未登录，不是换回某个账号。"""
+    return bool(snap) and not snap.get("kv")
+
+
 def outcome(kind, where, why):
     """按种类挑一句给人看的话。where 是「名字」加区域，why 是原来那一步给的原因。
 
     只洗 why：kiro-cli 屏幕上的那句话可能带着 ARN 和邮箱，不能进提醒和「最近记录」。"""
-    key = "switch_check.reverted" if kind == REVERTED else "switch_check.revert_failed"
+    if kind == REVERTED:
+        key = "switch_check.reverted"
+    elif kind == REVERTED_FROM_LOGGED_OUT:
+        key = "switch_check.reverted_from_logged_out"
+    else:
+        key = "switch_check.revert_failed"
     return Outcome(kind, i18n.t(key, where=where, why=clean(why)))
 
 

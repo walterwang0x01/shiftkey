@@ -282,16 +282,17 @@ class PoolCredits:
                                tok.get("refresh_token"))
         creds.refreshed = True
         self._fresh[key] = (got["access_token"], now + got["expires_in"])
-        if got["refresh_token"] and got["refresh_token"] != tok.get("refresh_token"):
-            self._save_rotated(creds, got, now)
+        self._save_refreshed(creds, got, now)
         return got["access_token"]
 
-    def _save_rotated(self, creds, got, now):
-        """AWS 换了刷新令牌：写回原处，原处没被别人改过才写。返回写没写成。"""
+    def _save_refreshed(self, creds, got, now):
+        """续期成功就写回原处（备份或 kiro-cli 库）：访问令牌和过期时间总是更新，
+        AWS 换了刷新令牌时也一起更新；原处没被别人改过（CAS）才写。返回写没写成。"""
         tok = dict(creds.token)
         tok["access_token"] = got["access_token"]
-        tok["refresh_token"] = got["refresh_token"]
         tok["expires_at"] = format_time(now + got["expires_in"])
+        if got.get("refresh_token"):
+            tok["refresh_token"] = got["refresh_token"]
         text = json.dumps(tok, ensure_ascii=False, separators=(",", ":"))
         try:
             saved = self.store.replace_login_row(creds.source, TOKEN_KEY, creds.raw, text)
@@ -299,6 +300,6 @@ class PoolCredits:
             saved = False
         if saved:
             creds.raw, creds.token = text, tok
-            self._fresh[_digest(got["refresh_token"])] = (got["access_token"],
-                                                          now + got["expires_in"])
+            self._fresh[_digest(tok.get("refresh_token"))] = (
+                got["access_token"], now + got["expires_in"])
         return saved

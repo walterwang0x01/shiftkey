@@ -35,6 +35,8 @@ LOG_KEEP = 50
 REGION_PICKER_TRIES = 2
 REGION_RECHECK_TRIES = 10
 REGION_RECHECK_SECS = 0.3
+VERIFY_TRIES = 8
+VERIFY_SLEEP = 0.75
 OVERAGE_PRICE = 0.04
 OVERAGE_ALERT_STEP = 10.0
 
@@ -407,7 +409,12 @@ class PoolState:
         if not switch_check.changed(self.store, snap):
             return False, msg
         reverted, _why = switch_check.restore(self.store, snap)
-        kind = switch_check.REVERTED if reverted else switch_check.REVERT_FAILED
+        if not reverted:
+            kind = switch_check.REVERT_FAILED
+        elif switch_check.was_logged_out(snap):
+            kind = switch_check.REVERTED_FROM_LOGGED_OUT
+        else:
+            kind = switch_check.REVERTED
         prof = self.store.backup_profile(slot["name"])
         region = _region(prof["arn"])
         where = i18n.t("pool_state.where", name=slot["name"], region=region)
@@ -428,15 +435,14 @@ class PoolState:
     def _select_profile_verified(self, arn):
         """切区域后轮询库里的 profile（Windows 直接原子写 state 表，POSIX 走选择器）。"""
         OS = os_select.current()
-        if OS.profile_select_mode() == OS.PICK_STATE:
-            setter = getattr(self.store, "set_profile_state", None)
-            if callable(setter):
-                ok, why = setter(arn)
-                if ok or self.store.current_profile()["arn"] == arn:
-                    return True, ""
-                last_why = why or i18n.t("pool_state.region_not_changed")
-            else:
-                last_why = i18n.t("pool_state.region_not_changed")
+        # 只有 Windows 没有 POSIX 伪终端，才用直写 state 表的办法；Linux 虽然也把
+        # profile_select_mode 叫 PICK_STATE（TUI 读状态文件），但切区域仍必须走
+        # kiro-cli 自己的选择器，否则可能写出 Linux kiro-cli 不认的配置。
+        if getattr(OS, "PLATFORM", "") == "win32" and hasattr(self.store, "set_profile_state"):
+            ok, why = self.store.set_profile_state(arn)
+            if ok or self.store.current_profile()["arn"] == arn:
+                return True, ""
+            last_why = why or i18n.t("pool_state.region_not_changed")
             for _poll in range(REGION_RECHECK_TRIES):
                 if self.store.current_profile()["arn"] == arn:
                     return True, ""
@@ -458,11 +464,11 @@ class PoolState:
     def _verify_slot_taken(self, slot):
         """切后核对：本地库区域为准；邮箱用现跑读取并允许重试，避免一次 whoami 抖动误撤新登录。"""
         last_email = ""
-        for attempt in range(4):
+        for attempt in range(VERIFY_TRIES):
             arn = self.store.current_profile()["arn"]
             if arn != slot["arn"]:
-                if attempt < 3:
-                    time.sleep(0.5)
+                if attempt + 1 < VERIFY_TRIES:
+                    time.sleep(VERIFY_SLEEP)
                 continue
             reader = getattr(self.store, "current", None) or self.store.current_for_display
             try:
@@ -475,8 +481,8 @@ class PoolState:
             if last_email and last_email.lower() != slot["email"].lower():
                 # 明确查到了别的账号（可能被并发切走），不用无限重试
                 return False, i18n.t("pool_state.cli_switch_failed")
-            if attempt < 3:
-                time.sleep(0.5)
+            if attempt + 1 < VERIFY_TRIES:
+                time.sleep(VERIFY_SLEEP)
         if not last_email:
             return False, i18n.t("pool_state.verify_email_unread")
         return False, i18n.t("pool_state.cli_switch_failed")

@@ -24,6 +24,8 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
+from datetime import datetime, timezone
 
 import backup_crypto   # use_account 里的钥匙状态判断还要用
 import backup_files
@@ -57,6 +59,31 @@ EMPTY_PROFILE = {"arn": "", "name": "", "region": ""}
 
 # 落盘时加密的备份文件清单和加解密读写都在 backup_files.py（1.2.0 搬过去的）。
 ENCRYPTED_FILES = backup_files.ENCRYPTED_FILES
+
+# 切换前提前多久续期访问令牌（秒）。kiro-cli 自己也会续，但备份里的访问令牌过期后
+# 直接写进库里，whoami 可能来不及续期就被判成没登上；这里先换好再切。
+TOKEN_REFRESH_MARGIN = 300
+_TOKEN_TIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)?$")
+
+
+def _token_expiry(tok):
+    """令牌 JSON 的 expires_at -> epoch 秒；认不出返回 None。"""
+    text = tok.get("expires_at") if isinstance(tok, dict) else None
+    if not isinstance(text, str):
+        return None
+    m = _TOKEN_TIME_RE.match(text)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _format_expiry(epoch):
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
 
 def no_region_msg():
     """当前登录没选区域时备份的提示，按后台语言出。"""
@@ -921,6 +948,72 @@ class AccountStore:
         return bool(ok_kv and ok_state
                     and kiro_db.wrote_backup(kv_text, state_text, STATE_KEYS, self._db_rows()))
 
+    def _refresh_backup_token(self, name, now=None):
+        """切换前确保备份里的访问令牌可用：过期或快过期时用刷新令牌续期并写回备份。
+
+        返回 (ok, 说明)。令牌不是 JSON、没有过期时间、或还没到刷新窗口时直接放行
+        （老备份和测试里的假令牌不受影响）。短期令牌（没有 refresh_token）真过期时
+        返回明确原因，让调用方提示重新登录，而不是写进库里再被回滚。
+        """
+        rows = self.login_rows(name)
+        raw = rows.get(keychain.SERVICE_TOKEN) or ""
+        if not raw:
+            return True, ""
+        try:
+            tok = json.loads(raw)
+        except (TypeError, ValueError):
+            return True, ""
+        if not isinstance(tok, dict):
+            return True, ""
+        expiry = _token_expiry(tok)
+        now = time.time() if now is None else now
+        if expiry is None or expiry - now > TOKEN_REFRESH_MARGIN:
+            return True, ""
+        if not tok.get("access_token") and not tok.get("refresh_token"):
+            return True, ""
+        refresh_token = tok.get("refresh_token")
+        if not refresh_token:
+            return False, i18n.t("account_store.short_token_expired")
+        try:
+            dev = json.loads(rows.get(keychain.SERVICE_DEVREG) or "")
+        except (TypeError, ValueError):
+            dev = {}
+        if not isinstance(dev, dict):
+            dev = {}
+        region = str(tok.get("region") or dev.get("region") or "us-east-1")
+        client_id = dev.get("client_id") or ""
+        client_secret = dev.get("client_secret") or ""
+        if not (client_id and client_secret):
+            return False, i18n.t("account_store.token_refresh_missing")
+        try:
+            got = kiro_api.refresh(region, client_id, client_secret, refresh_token)
+        except Exception as exc:   # noqa: BLE001 - 续期失败按类型给原因
+            if expiry > now:
+                return True, ""     # 还没真过期，让 kiro-cli 自己再试
+            if getattr(exc, "kind", "") == "auth":
+                return False, i18n.t("account_store.token_refresh_auth")
+            return False, i18n.t("account_store.token_refresh_failed")
+        nt = dict(tok)
+        nt["access_token"] = got["access_token"]
+        nt["expires_at"] = _format_expiry(now + float(got.get("expires_in") or 3600))
+        if got.get("refresh_token"):
+            nt["refresh_token"] = got["refresh_token"]
+        new_raw = json.dumps(nt, ensure_ascii=False, separators=(",", ":"))
+        if new_raw == raw:
+            return True, ""
+        if self.replace_login_row(name, keychain.SERVICE_TOKEN, raw, new_raw):
+            return True, ""
+        # CAS 没写成：可能另一个线程刚刷新过，重读一次，新鲜就放行
+        rows2 = self.login_rows(name)
+        try:
+            tok2 = json.loads(rows2.get(keychain.SERVICE_TOKEN) or "")
+        except (TypeError, ValueError):
+            tok2 = {}
+        exp2 = _token_expiry(tok2) if isinstance(tok2, dict) else None
+        if exp2 is not None and exp2 > now:
+            return True, ""
+        return False, i18n.t("account_store.token_refresh_not_saved")
+
     def use_account(self, name):
         """把备份整套写回。返回 (ok, msg)。"""
         if not self.exists(name):
@@ -938,6 +1031,10 @@ class AccountStore:
             return False, i18n.t("account_store.switch_not_applied", name=name)
         if not ready:
             return False, i18n.t("account_store.db_missing")
+
+        fresh, why = self._refresh_backup_token(name)
+        if not fresh:
+            return False, why
 
         token = self.read_token_bytes(name)
         if token is None:

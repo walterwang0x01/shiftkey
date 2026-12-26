@@ -72,7 +72,12 @@ def use_account_checked(store, name):
     if snap is None:
         return False, why, False
     reverted, _why = switch_check.restore(store, snap)
-    kind = switch_check.REVERTED if reverted else switch_check.REVERT_FAILED
+    if not reverted:
+        kind = switch_check.REVERT_FAILED
+    elif switch_check.was_logged_out(snap):
+        kind = switch_check.REVERTED_FROM_LOGGED_OUT
+    else:
+        kind = switch_check.REVERTED
     prof = store.backup_profile(name)
     where = i18n.t("pool_state.where", name=name,
                    region=regions.kiro_label(profile_picker.region_of(prof["arn"])))

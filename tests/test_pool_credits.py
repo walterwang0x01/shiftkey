@@ -208,13 +208,17 @@ class ReadTests(PoolCase):
         self.assertEqual({c[1] for c in mine}, {"LIVE-ACCESS"})
         self.assertNotIn("A-REFRESH", [c[3] for c in self.api.refresh_calls])
 
-    def test_expired_backup_token_is_refreshed_in_memory_only(self):
-        before = read_files(self.root, "other.user")
+    def test_expired_backup_token_is_refreshed_and_saved_back(self):
         self.pool.refresh_all()
         self.assertEqual(self.api.refresh_calls, [("us-east-1", "CID-B", "S-CID-B", "B-REFRESH")])
         self.assertIn("NEW-B", self.api.used_tokens("usage"))
         self.assertNotIn("OLD-B-ACCESS", self.api.used_tokens())
-        self.assertEqual(read_files(self.root, "other.user"), before)
+        tok = backup_token(self.root, "other.user")
+        self.assertEqual(tok["access_token"], "NEW-B")
+        self.assertEqual(tok["refresh_token"], "B-REFRESH")
+        self.assertEqual(pool_credits.parse_time(tok["expires_at"]), NOW + 3600)
+        with open(os.path.join(self.root, "other.user", "token.hex"), encoding="utf-8") as f:
+            self.assertEqual(json.loads(bytes.fromhex(f.read()).decode())["access_token"], "NEW-B")
 
     def test_refreshed_token_is_reused_until_it_runs_out(self):
         b_refreshes = lambda: [c[3] for c in self.api.refresh_calls].count("B-REFRESH")  # noqa: E731
@@ -333,14 +337,16 @@ class ReadCurrentTests(PoolCase):
         self.assertEqual(self.api.calls, [("usage", "LIVE-ACCESS", EU_ARN)])
         self.assertEqual(self.api.refresh_calls, [])
 
-    def test_expired_token_is_refreshed_in_memory_only(self):
+    def test_expired_token_is_refreshed_and_saved_back(self):
         reset_db(self.db, token_text("LIVE-ACCESS", "A-REFRESH", EXPIRED), devreg_text("CID-A"))
-        before = read_kv(self.db)
         ok, why, _ = self.pool.read_current()
         self.assertTrue(ok, why)
         self.assertEqual([c[3] for c in self.api.refresh_calls], ["A-REFRESH"])
         self.assertEqual(self.api.used_tokens("usage"), {"NEW-A"})
-        self.assertEqual(read_kv(self.db), before)
+        row = json.loads(bytes.fromhex(read_kv(self.db)[TOKEN]).decode())
+        self.assertEqual(row["access_token"], "NEW-A")
+        self.assertEqual(row["refresh_token"], "A-REFRESH")
+        self.assertEqual(pool_credits.parse_time(row["expires_at"]), NOW + 3600)
 
     def test_rejected_token_is_replaced_once(self):
         self.api.reject.add("LIVE-ACCESS")
@@ -394,12 +400,14 @@ class RotationTests(PoolCase):
         self.assertEqual(row["refresh_token"], "A-REFRESH-2")
         self.assertEqual(row["access_token"], "NEW-A")
 
-    def test_same_refresh_token_writes_nothing(self):
+    def test_same_refresh_token_still_writes_new_access_token(self):
         reset_db(self.db, token_text("LIVE-ACCESS", "A-REFRESH", EXPIRED), devreg_text("CID-A"))
-        before = read_kv(self.db)
         self.pool.refresh_all()
         self.assertIn("A-REFRESH", [c[3] for c in self.api.refresh_calls])
-        self.assertEqual(read_kv(self.db), before)
+        row = json.loads(bytes.fromhex(read_kv(self.db)[TOKEN]).decode())
+        self.assertEqual(row["access_token"], "NEW-A")
+        self.assertEqual(row["refresh_token"], "A-REFRESH")
+        self.assertEqual(pool_credits.parse_time(row["expires_at"]), NOW + 3600)
 
     def test_a_row_someone_else_changed_is_left_alone(self):
         before = read_files(self.root, "other.user")

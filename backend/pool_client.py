@@ -35,6 +35,7 @@ NOT_YOURS_PAIRS = frozenset({
 })
 
 TOKEN_FILE = "pool-device-token"
+DPAPI_MAGIC = b"SKDPAPI1\n"
 MAX_TOKEN_LEN = 512
 MAX_BODY = 2 * 1024 * 1024
 DEFAULT_TIMEOUT = 15
@@ -89,12 +90,22 @@ def save_token(token, root=None):
     folder = os.path.dirname(path)
     os.makedirs(folder, mode=0o700, exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
+    OS = os_select.current()
+    raw = (token + "\n").encode("ascii")
+    if getattr(OS, "PLATFORM", "") == "win32":
+        protect = getattr(OS, "protect_secret", None)
+        if not callable(protect):
+            raise PoolClientError("pool.client_token_write_failed")
+        try:
+            raw = DPAPI_MAGIC + protect(raw)
+        except Exception:
+            raise PoolClientError("pool.client_token_write_failed") from None
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="ascii") as f:
-            f.write(token + "\n")
-        os_select.current().chmod_private(tmp, 0o600)
-        os_select.current().replace_file(tmp, path)
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+        OS.chmod_private(tmp, 0o600)
+        OS.replace_file(tmp, path)
     except Exception:
         try:
             os.remove(tmp)
@@ -112,13 +123,26 @@ def load_token(root=None):
     path = token_path(root)
     try:
         info = os.lstat(path)
+        OS = os_select.current()
         if not os.path.isfile(path) or os.path.islink(path):
             return None
-        if os_select.current().mode_check_applies() and info.st_mode & 0o077:
+        if OS.mode_check_applies() and info.st_mode & 0o077:
             return None
         with open(path, "rb") as f:
-            text = f.read(MAX_TOKEN_LEN + 8).decode("ascii").strip()
+            blob = f.read(MAX_TOKEN_LEN + 1024)
     except (OSError, UnicodeDecodeError):
+        return None
+    if blob.startswith(DPAPI_MAGIC):
+        unprotect = getattr(OS, "unprotect_secret", None)
+        if getattr(OS, "PLATFORM", "") != "win32" or not callable(unprotect):
+            return None
+        try:
+            blob = unprotect(blob[len(DPAPI_MAGIC):])
+        except Exception:
+            return None
+    try:
+        text = blob.decode("ascii").strip()
+    except UnicodeDecodeError:
         return None
     return text if _valid_token(text) else None
 
