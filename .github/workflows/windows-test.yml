@@ -25,12 +25,12 @@ jobs:
         timeout-minutes: 3
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/sqlite-tools"
-          curl -sSL "https://www.sqlite.org/2024/sqlite-tools-win-x64-3460100.zip" -o "$RUNNER_TEMP/sqlite-tools.zip"
-          unzip -o -q "$RUNNER_TEMP/sqlite-tools.zip" -d "$RUNNER_TEMP/sqlite-tools"
-          SQLDIR=$(find "$RUNNER_TEMP/sqlite-tools" -name sqlite3.exe -exec dirname {} \; | head -1)
-          echo "$SQLDIR" >> "$GITHUB_PATH"
-          "$SQLDIR/sqlite3.exe" --version
+          DEST=$(cygpath -m "$RUNNER_TEMP/sqlite-extracted")
+          curl -sSL "https://www.sqlite.org/2024/sqlite-tools-win-x64-3460100.zip" -o "$DEST.zip"
+          python -m zipfile -e "$DEST.zip" "$DEST"
+          SQLDIR=$(python -c "import glob,sys,os; print(glob.glob(sys.argv[1] + '/**/sqlite3.exe', recursive=True)[0].replace(os.sep, '/'))" "$DEST")
+          echo "$SQLDIR" | xargs dirname >> "$GITHUB_PATH"
+          "$SQLDIR" --version
       - name: Run the os_windows tests
         run: python -m unittest discover -s tests -p "test_os_windows*.py" -v
 
@@ -50,12 +50,12 @@ jobs:
         timeout-minutes: 3
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/sqlite-tools"
-          curl -sSL "https://www.sqlite.org/2024/sqlite-tools-win-x64-3460100.zip" -o "$RUNNER_TEMP/sqlite-tools.zip"
-          unzip -o -q "$RUNNER_TEMP/sqlite-tools.zip" -d "$RUNNER_TEMP/sqlite-tools"
-          SQLDIR=$(find "$RUNNER_TEMP/sqlite-tools" -name sqlite3.exe -exec dirname {} \; | head -1)
-          echo "$SQLDIR" >> "$GITHUB_PATH"
-          "$SQLDIR/sqlite3.exe" --version
+          DEST=$(cygpath -m "$RUNNER_TEMP/sqlite-extracted")
+          curl -sSL "https://www.sqlite.org/2024/sqlite-tools-win-x64-3460100.zip" -o "$DEST.zip"
+          python -m zipfile -e "$DEST.zip" "$DEST"
+          SQLDIR=$(python -c "import glob,sys,os; print(glob.glob(sys.argv[1] + '/**/sqlite3.exe', recursive=True)[0].replace(os.sep, '/'))" "$DEST")
+          echo "$SQLDIR" | xargs dirname >> "$GITHUB_PATH"
+          "$SQLDIR" --version
       - name: Run Windows integration and isolated non-pool tests
         run: python tests/run_windows_suite.py --timeout 120
 
