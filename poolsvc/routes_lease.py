@@ -6,14 +6,16 @@
 
 用量上报包：交给 usage_handler（默认接 T09 的 accept_usage_report 记账）；包被拒时抛 ApiError，本请求整个回滚。
 
-令牌（账号令牌包 credential）只出现在借号和换号的响应体里，不进日志、不进审计。
+令牌（账号令牌包 credential）只出现在借号、换号和续租的响应体里，不进日志、不进审计。
+设备令牌模式（token_mode.py）的号发完整包（含长期令牌），号池不联网验证它，设备报失效按多台设备计数（device_tokens）。
 """
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
 
-from . import alerts, audit, auth, config, db, device_settings, relogin_guard, routes_device_self, scheduler, short_token, usage_probe
+from . import (alerts, audit, auth, config, db, device_login, device_settings, device_tokens, relogin_guard,
+               routes_device_self, scheduler, short_token, token_mode, usage_probe)
 from .auth import ApiError
 from .http_app import log, rfc3339
 
@@ -81,6 +83,7 @@ def _cfg(req) -> dict:
         "lease_ttl_secs": config.get(conn, cfg, "lease_ttl_secs"),
         "lease_grace_secs": config.get(conn, cfg, "grace_secs"),
         "renew_interval_secs": DEFAULT_RENEW_INTERVAL_SECS,
+        "token_mode": config.get(conn, cfg, "token_mode"),
     }
 
 
@@ -225,8 +228,22 @@ def _credential(req, account_id: str, strict: bool = True, region: str = ""):
     """发给设备的令牌包（短期令牌，见 short_token.py）：只有访问令牌和过期时间，长期令牌不出号池。
     令牌只放进响应体，别处不留。库里存的还是入池时的完整令牌包。
     region = 租约区域：槽里记着这个区域的配置就换进包里，设备不用再选配置；没记就原样发。
-    访问令牌快过期（号池还没刷新到）：借号、换号（strict）报 503 让设备下一轮再来；续租不带令牌，设备手里的先用着。"""
+    访问令牌快过期（号池还没刷新到）：借号、换号（strict）报 503 让设备下一轮再来；续租不带令牌，设备手里的先用着。
+    设备令牌模式的号：发完整包（含长期令牌，设备本机刷新），不看剩余时间，记一条完整包持有记录。"""
     stored = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
+    if token_mode.is_device(req.conn, req.app.cfg, account_id):
+        try:
+            cred = short_token.full_of(stored, db.slot_profile(req.conn, account_id, region))
+        except short_token.Unsupported:
+            log.warning("credential unsupported account=%s", account_id)
+            if not strict:
+                return None
+            raise ApiError(503, "credential_unsupported", "这个号的令牌包格式号池不支持，请管理员重新入池") from None
+        out = {"kind": "full", "data_b64": cred["data_b64"], "version": int(cred["version"])}
+        if "expires_at" in cred:
+            out["expires_at"] = cred["expires_at"]
+        device_tokens.record_grant(req.conn, account_id, req.identity.device_id, out["version"], held=1, now=req.now)
+        return out
     try:
         cred = short_token.short_of(stored, db.slot_profile(req.conn, account_id, region))
     except short_token.Unsupported:      # 认不出就不发：不能保证去得掉长期令牌。日志只记号的编号
@@ -255,9 +272,44 @@ def _verify_before_marking(req, lease_id: int, identity):
     """设备报登录失效：事务外先让号池自己验一次这个号。返回 (verdict, why) 或 None（租约不是这个人的、号已是需重新登录）。"""
     row = req.conn.execute("SELECT l.account_id, a.status FROM leases l JOIN accounts a ON a.id=l.account_id "
                            "WHERE l.id=? AND l.person_id=?", (lease_id, identity.person_id)).fetchone()
-    if row is None or row[1] == "relogin":
-        return None
+    if row is None or row[1] == "relogin" or token_mode.is_device(req.conn, req.app.cfg, row[0]):
+        return None     # 设备令牌模式：号池不联网验证，续租里按多台设备计数
     return relogin_guard.verify_account(req.app, req.conn, row[0], req.now)
+
+
+def _status(conn, account_id: str):
+    r = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return r[0] if r else None
+
+
+DEVICE_MODE_WHY = "本机读不到登录信息；设备令牌模式，号池不联网验证"
+
+
+def _renew_credential(req, out: dict, account_id: str, cred_version, region: str, resend: bool, revoked: bool) -> None:
+    """续租要不要带令牌包。central 号照原规则（设备报的版本比库里旧才带短期包）；
+    device 号：本请求没收回租约、号不是需重新登录时，设备手里不是最新完整包（或要求重发）就带完整包；
+    号切回 central 后持完整包的设备：带短期包把它换下来。"""
+    conn = req.conn
+    g = device_tokens.grant_of(conn, account_id, req.identity.device_id)
+    if token_mode.is_device(conn, req.app.cfg, account_id):
+        if revoked or _status(conn, account_id) == "relogin":
+            return
+        stored_ver = short_token.package_version(json.loads(db.read_account_token(conn, req.app.key, account_id)))
+        if resend or g is None or not g["held"] or (cred_version is not None and cred_version < stored_ver):
+            cred = _credential(req, account_id, strict=False, region=region)
+            if cred is not None:
+                out["credential"] = cred
+    elif g is not None and g["held"]:
+        if revoked:
+            return
+        cred = _credential(req, account_id, strict=False, region=region)
+        if cred is not None:
+            out["credential"] = cred
+            device_tokens.mark_short(conn, account_id, req.identity.device_id, req.now)
+    elif cred_version is not None:
+        cred = _credential(req, account_id, strict=False, region=region)
+        if cred is not None and cred_version < cred["version"]:
+            out["credential"] = cred
 
 
 class _Blocked(Exception):
@@ -317,7 +369,32 @@ def acquire(req):
                 _lease_audit(conn, who, "lease_acquire", None,
                              _lease_info(conn, lid, grant.account_id, grant.lease.get("region", "")), req.now)
     if failed:
-        raise ApiError(409, "no_available_account", failed)
+        raise ApiError(409, "no_available_account", failed, _login_hint(req))
+    return out
+
+
+def _can_login(req) -> bool:
+    caps = req.header(routes_device_self.CAPS_HEADER) or ""
+    return device_login.CAP in caps.split(",")
+
+
+def _login_hint(req):
+    """没号可借时：号池开了设备令牌模式、设备能在本机登录，就告诉它每分钟来查一次登录待办（有待办直接带上）。
+    全 central 时返回 None，响应和以前一样。"""
+    if not _can_login(req) or not token_mode.any_device(req.conn, req.app.cfg):
+        return None
+    out = {"login_poll": True}
+    task = device_login.active_for_device(req.conn, req.app.cfg, req.identity.device_id, req.now)
+    if task is not None:
+        out["login_task"] = device_login.task_of(req.conn, task)
+    return out
+
+
+def _add_login_task(req, out: dict) -> dict:
+    """这台设备有可下发的登录待办就带上 login_task（只在设备令牌模式下才会有）。"""
+    task = device_login.active_for_device(req.conn, req.app.cfg, req.identity.device_id, req.now)
+    if task is not None:
+        out["login_task"] = device_login.task_of(req.conn, task)
     return out
 
 
@@ -347,10 +424,18 @@ def renew(req):
         _apply_quota(req, who, row, quota, cfg)
         _hand_usage(req, who, report)
         usage_probe.store(conn, who.device_id, body.get("usage_probe"), req.now)      # 老客户端不带；带了也不合格就忽略，不让续租失败
-        device_failed, give_up = False, False
+        device_failed, give_up, resend = False, False, False
         if login_dead:
             acct = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
-            if acct is not None and acct[0] != "relogin":
+            if acct is not None and acct[0] != "relogin" and token_mode.is_device(conn, req.app.cfg, account_id):
+                dev = device_tokens.on_login_failed(conn, req.app, account_id, who.device_id, req.now, who.person_id)
+                resend = dev == device_tokens.RESEND        # 手里的包比库里旧：先发最新的让它重装，不计设备失败
+                if dev == device_tokens.DEVICE:             # 没凑够多台：只算这台设备的问题
+                    device_failed = True
+                    n = relogin_guard.record_device_failure(conn, who.device_id, who.person_id, account_id, req.now,
+                                                            DEVICE_MODE_WHY)
+                    give_up = n >= relogin_guard.MAX_FAILS
+            elif acct is not None and acct[0] != "relogin":
                 if verdict is not None and verdict[0] == "dead":     # 号池自己也刷新不了：号才算失效
                     db.set_account_status(conn, account_id, "relogin", now=req.now)
                     audit.write(conn, who.person_id, "account_relogin", account_id,
@@ -364,6 +449,7 @@ def renew(req):
                     give_up = n >= relogin_guard.MAX_FAILS
         elif who.device_id:
             relogin_guard.clear_device_failure(conn, who.device_id)
+            device_tokens.clear_failures(conn, account_id, who.device_id)
         res = scheduler.renew(conn, lease_id, who.person_id, cfg, now=req.now, device_id=who.device_id,
                               person_groups=_all_tags(conn))
         _touch_device(conn, lease_id, who, req.now)
@@ -373,14 +459,12 @@ def renew(req):
             out["action"], out["reason"] = "switch", "device_install_failed"
             if give_up:         # 连续失败：收回这条租约把名额放回池里，这台设备暂停借新号
                 db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
-        if cred_version is not None:
-            cred = _credential(req, account_id, strict=False, region=res.lease.get("region", ""))
-            if cred is not None and cred_version < cred["version"]:
-                out["credential"] = cred
+        _renew_credential(req, out, account_id, cred_version, res.lease.get("region", ""), resend, give_up)
         if who.device_id:       # 设备自动切换设置：记设备自报的，有新版本就带下去（没设过就不带，旧客户端不受影响）
             new_settings = device_settings.on_renew(conn, who.device_id, body, now=req.now)
             if new_settings is not None:
                 out["settings"] = new_settings
+        _add_login_task(req, out)
     return out
 
 
@@ -410,7 +494,7 @@ def switch(req):
     cfg = _cfg(req)
     failed = ""
     install_error = _optional_object(body, "install_error")
-    blocked_now = False
+    blocked_now, resend = False, False
     with db.tx(conn):
         _require_active(conn, who)
         routes_device_self.sync_hostname(req)
@@ -424,16 +508,32 @@ def switch(req):
             audit.write(conn, who.person_id, "account_region_blocked", old["account_id"],
                         None, {"account_id": old["account_id"], "region": old["region"]}, now=req.now)
         elif kind is not None:
-            n = relogin_guard.record_device_failure(conn, who.device_id, who.person_id, old["account_id"], req.now,
-                                                    "本机装号失败（写文件、令牌包格式或切换命令）")
-            if n >= relogin_guard.MAX_FAILS:        # 连续失败：收回这条租约，这台设备暂停借新号
-                db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
-                blocked_now = True
+            dev = None      # None = central 号或不是 login_failed：原规则
+            if reason == "login_failed" and token_mode.is_device(conn, req.app.cfg, old["account_id"]) \
+                    and _status(conn, old["account_id"]) != "relogin":
+                dev = device_tokens.on_login_failed(conn, req.app, old["account_id"], who.device_id, req.now,
+                                                    who.person_id)
+            if dev in (None, device_tokens.DEVICE):
+                why = "本机装号失败（写文件、令牌包格式或切换命令）" if dev is None else DEVICE_MODE_WHY
+                n = relogin_guard.record_device_failure(conn, who.device_id, who.person_id, old["account_id"], req.now,
+                                                        why)
+                if n >= relogin_guard.MAX_FAILS:        # 连续失败：收回这条租约，这台设备暂停借新号
+                    db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
+                    blocked_now = True
+            resend = dev == device_tokens.RESEND        # 设备手里的包比库里旧：不换号，续上旧租约发最新完整包
         _apply_quota(req, who, old, quota, cfg)
         _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
         try:
             if blocked_now:
                 raise _Blocked()
+            if resend:
+                if not scheduler._extend(conn, lease_id, cfg, now=req.now):
+                    raise RuntimeError("lease could not be extended")       # check_lease 刚放行过，走不到；回滚
+                _touch_device(conn, lease_id, who, req.now)
+                kept = scheduler._view(conn, lease_id, cfg)
+                return {"lease": _lease_json(conn, kept),
+                        "credential": _credential(req, old["account_id"], region=old["region"]),
+                        "reading_stale": False, "previous_lease_id": str(lease_id)}
             grant = scheduler.switch(conn, lease_id, who.person_id, cfg, now=req.now,
                                      person_groups=_all_tags(conn), device_id=who.device_id)
         except _Blocked:
@@ -484,12 +584,13 @@ def device_status(req):
     设备被吊销、人被停用由进门校验回 401/403；租约被收回、不是这台设备的或过了宽限期回 lease_revoked。"""
     _require_active(req.conn, req.identity)
     raw = req.query.get("lease_id")
+    out = {"status": "ok"}
     if raw:
         try:
             scheduler.check_lease(req.conn, int(raw), req.identity.person_id, _cfg(req),
                                   now=req.now, device_id=req.identity.device_id)
         except scheduler.LeaseRevoked as e:
-            return dict({"status": "lease_revoked"}, **(_revoke_details(e.reason) or {}))
+            out = dict({"status": "lease_revoked"}, **(_revoke_details(e.reason) or {}))
         except (ValueError, scheduler.LeaseMismatch):
-            return {"status": "lease_revoked"}
-    return {"status": "ok"}
+            out = {"status": "lease_revoked"}
+    return _add_login_task(req, out)

@@ -9,7 +9,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import audit, auth, client_package, db, device_settings, jobs_reports, report_trend
+from . import audit, auth, client_package, db, device_login, device_settings, jobs_reports, report_trend
 from .auth import ApiError
 from .http_app import json_response, rfc3339
 
@@ -91,6 +91,7 @@ def people(req):
                        "FROM devices d WHERE d.person_id=? AND d.deleted_at IS NULL ORDER BY d.id", (pid,))]
         for dv in devices:      # 本月用量按这台设备自己的上报算；没有上报是 None（页面写 --），不是 0
             dv["month_credit"], dv["first_lease_at"] = _device_month(conn, dv["device_id"], start, end)
+            dv.update(device_login.device_fields(conn, dv["device_id"], now))      # 「在这台机器上登录」
         month_usage = [{"account_id": aid, "alias": alias or aid, "credit": round(credit, 6)}
                        for aid, alias, credit in conn.execute(
                            "SELECT u.account_id, a.alias, SUM(u.credit) FROM usage u "

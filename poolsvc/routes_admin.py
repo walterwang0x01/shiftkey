@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import alerts, audit, auth, config, db, jobs_device_cleanup, relogin_guard, servers_db
+from . import alerts, audit, auth, config, db, jobs_device_cleanup, relogin_guard, servers_db, token_mode
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -23,7 +23,8 @@ RENEW_INTERVAL_SECS = 600   # shortcut: 与 routes_lease.DEFAULT_RENEW_INTERVAL_
 # 可改的配置项和各自的类型、下限（下限为开区间外：值必须大于 low，pool_max_users 例外按 >=1）
 # pool_max_users：一个号同时在用设备数上限（键名沿用，含义从人数改为设备数）
 WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "pool_cross_region", "alert_pool_low_threshold",
-            "alert_recon_ratio", "alert_offline_secs", "revoked_device_keep_days")
+            "alert_recon_ratio", "alert_offline_secs", "revoked_device_keep_days", "token_mode", "device_fail_devices",
+            "device_fail_window_secs")
 READONLY = ("lease_ttl_secs", "grace_secs", "idle_review_days")
 _ROLE_OUT = {"admin": "admin", "viewer": "viewer", "user": "member"}
 
@@ -309,14 +310,26 @@ def _invalid(msg):
     return ApiError(422, "invalid_config", msg)
 
 
+def _bad_mode(value) -> bool:
+    return value not in ("central", "device")
+
+
 def _check_value(key, value):
+    if key == "token_mode":     # 字符串项，非法回 400（FR-0.1），不走下面的数字检查
+        if _bad_mode(value):
+            raise ApiError(400, "invalid_request", "token_mode 只能是 central 或 device")
+        return value
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _invalid("%s 必须是数字" % key)
     if key in ("pool_spread", "pool_rebalance", "pool_cross_region"):
         if value != int(value) or value not in (0, 1):
             raise _invalid("%s 必须是 0 或 1" % key)
         return int(value)
-    if key in ("pool_max_users", "revoked_device_keep_days"):
+    if key == "device_fail_window_secs":
+        if value != int(value) or value < 60:
+            raise _invalid("%s 必须是不小于 60 的整数" % key)
+        return int(value)
+    if key in ("pool_max_users", "revoked_device_keep_days", "device_fail_devices"):
         if value != int(value) or value < 1:
             raise _invalid("%s 必须是不小于 1 的整数" % key)
         return int(value)
@@ -336,6 +349,8 @@ def config_put(req):
     changes = body.get("changes")
     if not isinstance(changes, dict) or not changes:
         raise ApiError(400, "invalid_request", "changes 必须是非空对象")
+    if "token_mode" in changes and _bad_mode(changes["token_mode"]):   # 先查它：和别的非法项同时出现时也回 400
+        _check_value("token_mode", changes["token_mode"])
     new = {}
     for key, value in changes.items():
         if key not in WRITABLE:
@@ -357,4 +372,6 @@ def config_put(req):
             changed.append({"key": key, "before": before[key], "after": after})
             audit.write(conn, who.person_id, "config_update", key,
                         {"value": before[key]}, {"value": after}, now=now)
+            if key == "token_mode":
+                token_mode.on_global_change(conn, cfg, before[key], after, who.person_id, now)
     return {"changed": changed}

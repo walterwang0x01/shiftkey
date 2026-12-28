@@ -1,0 +1,178 @@
+"""设备令牌模式的令牌包：完整包持有记录、设备本机刷新后回传（有条件覆盖）、多台设备报登录失效的计数。
+
+号池不能联网验证 device 号（号池不用它的长期令牌），所以：
+- 设备报失效时，先看它手里的包是不是比库里旧（旧就让它重装最新的，resend）；
+- 不旧才计数，窗口 W 秒内 N 台不同设备都报了才标「需重新登录」（marked），否则只算这台设备的问题（device）。
+- 回传只收比库里过期时刻更晚的包，比较和写入在同一个 BEGIN IMMEDIATE 事务里（调用方开事务）。
+令牌只在函数参数和返回的包里，不进日志、审计、告警。所有函数都不开事务，调用方负责。
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+from . import alerts, audit, config, db, short_token, skex, token_mode
+
+log = logging.getLogger("poolsvc")
+MAX_AHEAD_SECS = 43200      # 回传/上报的访问令牌过期时刻最多比现在晚这么久，防止被一个很远的时刻钉死
+RESEND_CAP = 3              # 同一台设备因版本落后连续被重发这么多次后，不再重发，按设备失败处理
+RESEND, MARKED, DEVICE = "resend", "marked", "device"
+
+
+def record_grant(conn, account_id: str, device_id, version: int, *, held: int = 1, now: float,
+                 reset_resend: bool = False) -> None:
+    """号池给了这台设备这个号的令牌包（held=1 完整包），或收下了它回传的包。"""
+    if not device_id:
+        return
+    row = conn.execute("SELECT version FROM full_grants WHERE account_id=? AND device_id=?",
+                       (account_id, device_id)).fetchone()
+    if row is None:
+        conn.execute("INSERT INTO full_grants(account_id, device_id, first_at, last_at, version, held) "
+                     "VALUES (?,?,?,?,?,?)", (account_id, device_id, now, now, int(version), int(held)))
+        return
+    conn.execute("UPDATE full_grants SET last_at=?, version=?, held=?, resend_n=CASE WHEN ? THEN 0 ELSE resend_n END "
+                 "WHERE account_id=? AND device_id=?",
+                 (now, int(version), int(held), 1 if reset_resend and int(version) > row[0] else 0, account_id,
+                  device_id))
+
+
+def grant_of(conn, account_id: str, device_id):
+    r = conn.execute("SELECT version, held, resend_n FROM full_grants WHERE account_id=? AND device_id=?",
+                     (account_id, device_id)).fetchone()
+    return None if r is None else {"version": r[0], "held": r[1], "resend_n": r[2]}
+
+
+def mark_short(conn, account_id: str, device_id, now: float) -> None:
+    """号切回 central 后这台设备已换成短期包。"""
+    conn.execute("UPDATE full_grants SET held=0, last_at=? WHERE account_id=? AND device_id=?",
+                 (now, account_id, device_id))
+
+
+def holders(conn, account_id: str, grace_secs: float, now: float) -> list:
+    """哪些设备拿过这个号的完整包（按最近下发倒序）。不含令牌。"""
+    rows = conn.execute(
+        "SELECT g.device_id, COALESCE(d.name, ''), COALESCE(p.name, ''), g.first_at, g.last_at, g.version, g.held, "
+        "EXISTS (SELECT 1 FROM leases l WHERE l.account_id=g.account_id AND l.device_id=g.device_id "
+        "AND l.revoked_at IS NULL AND l.expires_at + ? > ?) "
+        "FROM full_grants g LEFT JOIN devices d ON d.id=g.device_id LEFT JOIN people p ON p.id=d.person_id "
+        "WHERE g.account_id=? ORDER BY g.last_at DESC, g.device_id", (grace_secs, now, account_id)).fetchall()
+    return [{"device_id": r[0], "device_name": r[1], "person_name": r[2], "first_at": r[3], "last_at": r[4],
+             "version": r[5], "held": bool(r[6]), "has_lease": bool(r[7])} for r in rows]
+
+
+def clear_failures(conn, account_id: str, device_id=None) -> None:
+    """删失效报告：给了设备只删这一台的，否则删这个号的全部。同一台设备不带失效的续租也清它的重发计数。"""
+    if device_id is None:
+        conn.execute("DELETE FROM device_fail_reports WHERE account_id=?", (account_id,))
+        return
+    conn.execute("DELETE FROM device_fail_reports WHERE account_id=? AND device_id=?", (account_id, device_id))
+    conn.execute("UPDATE full_grants SET resend_n=0 WHERE account_id=? AND device_id=? AND resend_n>0",
+                 (account_id, device_id))
+
+
+def _stored(conn, key: bytes, account_id: str) -> dict:
+    return json.loads(db.read_account_token(conn, key, account_id))
+
+
+def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: str) -> str:
+    """device 号的一台设备报登录失效。返回 resend / marked / device（见模块说明）。
+    marked 时这里把号标成 relogin、写审计、发告警、清报告。"""
+    g = grant_of(conn, account_id, device_id)
+    try:
+        stored_ver = short_token.package_version(_stored(conn, app.key, account_id))
+    except Exception:
+        stored_ver = None
+    behind = stored_ver is not None and (g is None or not g["held"] or g["version"] < stored_ver)
+    if behind:
+        if g is None or g["resend_n"] < RESEND_CAP:
+            if g is not None:
+                conn.execute("UPDATE full_grants SET resend_n=resend_n+1 WHERE account_id=? AND device_id=?",
+                             (account_id, device_id))
+            return RESEND
+        log.warning("device_mode: resend cap account=%s device=%s", account_id, device_id)
+    conn.execute("INSERT INTO device_fail_reports(account_id, device_id, at) VALUES (?,?,?) "
+                 "ON CONFLICT(account_id, device_id) DO UPDATE SET at=excluded.at", (account_id, device_id or "", now))
+    n_need = int(config.get(conn, app.cfg, "device_fail_devices"))
+    window = float(config.get(conn, app.cfg, "device_fail_window_secs"))
+    n = conn.execute("SELECT COUNT(DISTINCT device_id) FROM device_fail_reports WHERE account_id=? AND at >= ?",
+                     (account_id, now - window)).fetchone()[0]
+    if n < n_need:
+        return DEVICE
+    status = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
+    db.set_account_status(conn, account_id, "relogin", now=now)
+    audit.write(conn, actor, "account_relogin", account_id, before={"status": status[0] if status else None},
+                after={"status": "relogin", "why": "%d 台设备在 %d 秒内都报登录失效（设备令牌模式）" % (n, int(window))},
+                now=now)
+    alerts.open_alert(conn, "token_invalid", account_id, now, dedup="hour")
+    clear_failures(conn, account_id)
+    log.warning("device_mode: marked relogin account=%s devices=%d", account_id, n)
+    return MARKED
+
+
+def _bundle_account(stored: dict):
+    """令牌包里 whoami.json 算出的 (账号编号, 登录地址)；认不出返回 None。"""
+    try:
+        data = json.loads(short_token._unb64(stored["data_b64"]))
+        files = next(iter(data["accounts"].values()))
+        email, start = skex._whoami(files)
+        return skex.account_id_of(email, start), start
+    except Exception:
+        return None
+
+
+def check_credential(credential, account_id: str, now: float):
+    """回传/上报的令牌包要合格：认得出、有长期令牌、过期时刻可读且不超前、是这个号自己的。
+    返回 (stored, reason)：合格时 reason 为 None。"""
+    stored = {"kind": "full", "data_b64": credential.get("data_b64")}
+    try:
+        short_token.check(stored)
+    except short_token.Unsupported:
+        return None, "unsupported"
+    if not short_token.has_refresh_token(stored):
+        return None, "no_refresh"
+    exp = short_token.access_expiry(stored)
+    if exp is None or exp > now + MAX_AHEAD_SECS:
+        return None, "bad_expiry"
+    who = _bundle_account(stored)
+    if who is None or who[0] != account_id:
+        return None, "account_mismatch"
+    stored["version"] = int(exp)
+    return stored, None
+
+
+def accept_update(conn, app, account_id: str, device_id, credential: dict, now: float, actor: str) -> dict:
+    """设备本机刷新后回传的完整包：只在过期时刻比库里晚时才覆盖。调用方在一个 db.tx 里调。
+    返回 {"accepted", "reason", "version"}（version 是库里现在的版本）。"""
+    text, cipher = db.read_account_token_with_cipher(conn, app.key, account_id)
+    cur_ver = short_token.package_version(json.loads(text))
+    out = lambda ok, why: {"accepted": ok, "reason": why, "version": cur_ver if not ok else new_ver}   # noqa: E731
+    new_ver = cur_ver
+    if not token_mode.is_device(conn, app.cfg, account_id):
+        return out(False, "central_mode")
+    stored, why = check_credential(credential, account_id, now)
+    if why is not None:
+        if why == "account_mismatch":
+            log.warning("credential update rejected account=%s device=%s reason=%s", account_id, device_id, why)
+            audit.write(conn, actor, "account_token_update_rejected", account_id, None,
+                        {"device": device_id, "reason": why}, now=now)
+        else:
+            log.info("credential update rejected account=%s device=%s reason=%s", account_id, device_id, why)
+        return out(False, why)
+    new_ver = stored["version"]
+    if new_ver <= cur_ver:
+        new_ver = cur_ver
+        return out(False, "not_newer")
+    if not db.write_account_token(conn, app.key, account_id, json.dumps(stored), now=now, expect_cipher=cipher):
+        log.warning("credential update lost race account=%s", account_id)
+        new_ver = cur_ver
+        return out(False, "not_newer")
+    record_grant(conn, account_id, device_id, new_ver, held=1, now=now, reset_resend=True)
+    audit.write(conn, actor, "account_token_update", account_id, {"version": cur_ver},
+                {"version": new_ver, "expires": _iso(new_ver), "device": device_id}, now=now)
+    clear_failures(conn, account_id)
+    return out(True, "ok")
+
+
+def _iso(ts) -> str:
+    from .http_app import rfc3339
+    return rfc3339(ts)

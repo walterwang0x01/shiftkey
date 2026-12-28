@@ -28,6 +28,7 @@ DEFAULT_CFG = {
     "lease_ttl_secs": 7200,       # 租约 2 小时，续租从当时起重算
     "lease_grace_secs": 1800,     # 到期后再等 30 分钟才放名额
     "renew_interval_secs": 600,   # 建议续租周期
+    "token_mode": "central",      # 令牌模式全局默认（号上有覆盖值时以号为准）；device 号不看访问令牌剩余时间
 }
 
 REASON_QUOTA = "quota_at_switch_line"
@@ -212,8 +213,9 @@ def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple
         return False, WHY_RELOGIN
     if db.region_blocked(conn, acct["id"], region) or region_missing(conn, acct["id"], region):
         return False, WHY_NO_REGION
-    exp = conn.execute("SELECT token_expires_at FROM accounts WHERE id=?", (acct["id"],)).fetchone()
-    if exp is not None and exp[0] is not None and exp[0] - now < short_token.MIN_LEFT_SECS:
+    exp = conn.execute("SELECT token_expires_at, token_mode FROM accounts WHERE id=?", (acct["id"],)).fetchone()
+    device = exp is not None and (exp[1] or cfg.get("token_mode", "central")) == "device"   # 设备本机刷新，不看剩余时间
+    if not device and exp is not None and exp[0] is not None and exp[0] - now < short_token.MIN_LEFT_SECS:
         return False, WHY_TOKEN
     slot = db.slot_for(conn, acct["id"], region)
     used, _stale, _missing = effective_reading(slot, now)
@@ -569,6 +571,29 @@ def switch(conn, lease_id: int, person_id: str, cfg=None, *, now: float, person_
     db.revoke_lease(conn, lease_id, now=now, reason="switched")
     grant.previous_lease_id = lease_id
     return grant
+
+
+def take_over(conn, account_id: str, person_id: str, device_id: str, cfg=None, *, now: float, region: str = ""):
+    """设备在本机登录入池成功后直接拿这个号的租约（设备令牌模式）。只看这一个号，不看标签、专用、指定。
+    返回 (租约号, 被换下的旧租约 [(租约号, 号, 区域)], 是否新占的名额)；设备被暂停借号或这个号满员返回 None（旧租约不动）。"""
+    from . import relogin_guard      # 放在函数里：relogin_guard 不依赖调度
+    cfg = resolve_cfg(cfg)
+    if relogin_guard.blocked(conn, device_id, now):
+        return None
+    row = conn.execute("SELECT id FROM leases WHERE account_id=? AND device_id=? AND revoked_at IS NULL "
+                       "AND expires_at + ? > ? ORDER BY id DESC LIMIT 1",
+                       (account_id, device_id, cfg["lease_grace_secs"], now)).fetchone()
+    if row is not None:
+        _extend(conn, row[0], cfg, now=now)
+        return row[0], [], False
+    lid = _claim(conn, account_id, person_id, cfg, now=now, region=region, device_id=device_id)
+    if lid is None:
+        return None
+    old = conn.execute("SELECT id, account_id, region FROM leases WHERE device_id=? AND id<>? AND revoked_at IS NULL "
+                       "AND expires_at + ? > ?", (device_id, lid, cfg["lease_grace_secs"], now)).fetchall()
+    for r in old:
+        db.revoke_lease(conn, r[0], now=now, reason="switched")
+    return lid, [tuple(r) for r in old], True
 
 
 def _claim_handoff(conn, old: dict, person_id: str, cfg: dict, *, now: float, person_groups, exclude,

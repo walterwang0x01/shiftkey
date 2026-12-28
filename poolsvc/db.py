@@ -183,6 +183,40 @@ CREATE TABLE IF NOT EXISTS web_sessions (   -- 网页登录会话（T05 用）
   created_at REAL NOT NULL,
   expires_at REAL NOT NULL
 );
+-- 以下三张是设备令牌模式用的（poolsvc/device_login.py、device_tokens.py）
+CREATE TABLE IF NOT EXISTS device_logins (   -- 管理员让某台设备在本机登录一个号的待办
+  id TEXT PRIMARY KEY,                  -- "dl_" + 24 位十六进制
+  device_id TEXT NOT NULL,
+  account_id TEXT,                      -- 选的号；NULL = 新号
+  result_account_id TEXT,               -- 设备 authorized 时报的、号池核过的账号编号
+  start_url TEXT NOT NULL,
+  region TEXT NOT NULL,
+  created_by TEXT NOT NULL,             -- 发起的管理员 person_id
+  session_hash TEXT NOT NULL,           -- 发起会话令牌的哈希；只有这个会话看得到网址和码
+  status TEXT NOT NULL,                 -- queued/waiting/authorized/success/denied/expired/failed/cancelled
+  url TEXT, code TEXT, code_expires_at REAL,
+  reason TEXT NOT NULL DEFAULT '',      -- 失败原因一句话，已抹邮箱和像令牌的串
+  created_at REAL NOT NULL, claimed_at REAL, authorized_at REAL, finished_at REAL,
+  cancelled_by TEXT,
+  result_lease_id INTEGER               -- 成功时接管的租约编号；没接管为 NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dl_created ON device_logins(created_at);
+CREATE TABLE IF NOT EXISTS full_grants (    -- 完整令牌包持有记录：号池给过哪些设备这个号的完整包
+  account_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  first_at REAL NOT NULL,
+  last_at REAL NOT NULL,
+  version INTEGER NOT NULL,                 -- 号池最后一次给这台设备（或它回传被接受）的包版本
+  held INTEGER NOT NULL DEFAULT 1,          -- 1 = 号池最后发给它的是完整包；0 = 已换成短期包
+  resend_n INTEGER NOT NULL DEFAULT 0,      -- 报失效时因版本落后连续重发的次数（到上限就按设备失败处理）
+  PRIMARY KEY (account_id, device_id)
+);
+CREATE TABLE IF NOT EXISTS device_fail_reports (   -- 设备令牌模式下各设备报登录失效（一台设备只留最近一次）
+  account_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  at REAL NOT NULL,
+  PRIMARY KEY (account_id, device_id)
+);
 """
 
 
@@ -288,6 +322,11 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "accounts", "dedicated", "INTEGER NOT NULL DEFAULT 0")   # 专用：只借给指定了这个号的设备
     _add_col(conn, "devices", "pin_account", "TEXT")                       # 管理员给这台设备指定的号；空 = 没指定
     _add_col(conn, "devices", "pin_mode", "TEXT")                          # prefer（优先）/ only（只借这个）
+    _add_col(conn, "accounts", "token_mode", "TEXT")                       # 令牌模式覆盖值：NULL 跟随全局 / central / device
+    _add_col(conn, "accounts", "origin_device", "TEXT")                    # 最近一次设备登录入池的设备
+    _add_col(conn, "accounts", "origin_login", "TEXT")                     # 对应的 device_logins.id
+    _add_col(conn, "devices", "client_caps", "TEXT NOT NULL DEFAULT ''")   # X-Client-Caps（逗号分隔）；只有 sk watch 发
+    _add_col(conn, "devices", "seen_at", "REAL")                           # 最近一次带 X-Client-Caps 的借号/续租/换号
     _split_v1_leases(conn)
     _rebuild_with_region(conn, "used_delta", _table_sql("used_delta"), "day, account_id, delta")
     _rebuild_with_region(conn, "recon", _table_sql("recon"), "day, account_id, account_delta, reported_sum, diff")
@@ -297,6 +336,10 @@ def _migrate(conn, old: int) -> None:
                      "WHERE NOT EXISTS (SELECT 1 FROM account_slots s WHERE s.account_id = a.id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_leases_slot ON leases(account_id, region, revoked_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_leases_device ON leases(device_id, revoked_at)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_dl_device_active ON device_logins(device_id) "
+                 "WHERE status IN ('queued','waiting','authorized')")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_dl_account_active ON device_logins(account_id) "
+                 "WHERE account_id IS NOT NULL AND status IN ('queued','waiting','authorized')")
 
 
 def _split_v1_leases(conn) -> None:
@@ -444,6 +487,9 @@ def delete_account(conn, account_id: str) -> bool:
         conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
     conn.execute("DELETE FROM handoffs WHERE account_id=? OR target_account=?", (account_id, account_id))
     conn.execute("DELETE FROM config WHERE key=?", ("review_until:" + account_id,))
+    for table in ("full_grants", "device_fail_reports"):
+        conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
+    conn.execute("DELETE FROM device_logins WHERE account_id=? OR result_account_id=?", (account_id, account_id))
     return conn.execute("DELETE FROM accounts WHERE id=?", (account_id,)).rowcount == 1
 
 

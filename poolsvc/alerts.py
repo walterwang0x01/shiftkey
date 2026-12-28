@@ -93,11 +93,12 @@ def open_alert(conn, kind: str, target: str, now: float, *, dedup: str) -> bool:
 
 
 def sched_cfg(conn, cfg) -> dict:
-    """调度规则要的三个值（和租约路由给 scheduler 的同名同义）。"""
+    """调度规则要的几个值（和租约路由给 scheduler 的同名同义）。"""
     return {"pool_stop_at": config.get(conn, cfg, "pool_stop_at"),
             "pool_switch_at": config.get(conn, cfg, "pool_switch_at"),
             "pool_max_users": config.get(conn, cfg, "pool_max_users"),
-            "lease_grace_secs": config.get(conn, cfg, "grace_secs")}
+            "lease_grace_secs": config.get(conn, cfg, "grace_secs"),
+            "token_mode": config.get(conn, cfg, "token_mode")}
 
 
 def _lend_any_region(conn, a: dict, sc: dict, now: float) -> tuple:

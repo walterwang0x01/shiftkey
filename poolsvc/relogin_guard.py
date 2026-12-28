@@ -17,7 +17,7 @@ import json
 import logging
 import re
 
-from . import account_lock, audit, db, kiro_login, short_token
+from . import account_lock, audit, db, kiro_login, short_token, token_mode
 
 log = logging.getLogger("poolsvc")
 MAX_FAILS = 2           # 连续装号失败几次后暂停
@@ -33,7 +33,10 @@ ACTOR = "system:relogin-guard"
 def verify_account(app, conn, aid: str, now: float, *, require_refresh: bool = False):
     """号池自己验这个号。require_refresh=True 时必须实际刷新长期令牌后才可恢复。
     返回 (verdict, why)：verdict 是 ok / dead / unknown，why 是一句话，不含令牌和邮箱。
-    不开事务；只在刷新拿到新令牌包时开一个短事务写回。"""
+    不开事务；只在刷新拿到新令牌包时开一个短事务写回。
+    设备令牌模式的号：号池不用它的长期令牌联网，直接返回 unknown。"""
+    if token_mode.is_device(conn, app.cfg, aid):
+        return "unknown", "设备令牌模式：号池不联网验证"
     try:
         with account_lock.of(app.cfg.data_dir, aid):
             try:
