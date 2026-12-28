@@ -48,6 +48,17 @@ def mark_short(conn, account_id: str, device_id, now: float) -> None:
                  (now, account_id, device_id))
 
 
+def accounts_held_by(conn, device_ids) -> list:
+    """这些设备拿过完整包（含长期令牌）的号：[{account_id, alias}]，按号排序。不含令牌。吊销设备、吊销人时提示用。"""
+    ids = [d for d in device_ids if d]
+    if not ids:
+        return []
+    rows = conn.execute("SELECT DISTINCT g.account_id, COALESCE(a.alias, '') FROM full_grants g "
+                        "LEFT JOIN accounts a ON a.id=g.account_id WHERE g.device_id IN (%s) ORDER BY g.account_id"
+                        % ",".join("?" * len(ids)), ids).fetchall()
+    return [{"account_id": r[0], "alias": r[1]} for r in rows]
+
+
 def holders(conn, account_id: str, grace_secs: float, now: float) -> list:
     """哪些设备拿过这个号的完整包（按最近下发倒序）。不含令牌。"""
     rows = conn.execute(
@@ -74,15 +85,16 @@ def _stored(conn, key: bytes, account_id: str) -> dict:
     return json.loads(db.read_account_token(conn, key, account_id))
 
 
-def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: str) -> str:
+def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: str, kind=None) -> str:
     """device 号的一台设备报登录失效。返回 resend / marked / device（见模块说明）。
+    kind = 设备报的本机装着的包（short：完整包还没装上，算落后）。
     marked 时这里把号标成 relogin、写审计、发告警、清报告。"""
     g = grant_of(conn, account_id, device_id)
     try:
         stored_ver = short_token.package_version(_stored(conn, app.key, account_id))
     except Exception:
         stored_ver = None
-    behind = stored_ver is not None and (g is None or not g["held"] or g["version"] < stored_ver)
+    behind = stored_ver is not None and (g is None or not g["held"] or g["version"] < stored_ver or kind == "short")
     if behind:
         if g is None or g["resend_n"] < RESEND_CAP:
             if g is not None:
@@ -163,6 +175,13 @@ def accept_update(conn, app, account_id: str, device_id, credential: dict, now: 
             log.info("credential update rejected account=%s device=%s reason=%s", account_id, device_id, why)
         return out(False, why)
     new_ver = stored["version"]
+    cur_cid = short_token.client_id_of(json.loads(text))
+    if cur_cid is not None and short_token.client_id_of(stored) != cur_cid:
+        # 包用的是另一个设备注册（号重新登录换了注册，这台设备还拿着旧的）：不管过期时刻多晚都不收，日志只记版本
+        log.warning("credential update rejected account=%s device=%s reason=registration_mismatch version=%s stored=%s",
+                    account_id, device_id, new_ver, cur_ver)
+        new_ver = cur_ver
+        return out(False, "registration_mismatch")
     if new_ver <= cur_ver:
         new_ver = cur_ver
         return out(False, "not_newer")

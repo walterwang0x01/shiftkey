@@ -29,6 +29,7 @@ DEFAULT_CFG = {
     "lease_grace_secs": 1800,     # 到期后再等 30 分钟才放名额
     "renew_interval_secs": 600,   # 建议续租周期
     "token_mode": "central",      # 令牌模式全局默认（号上有覆盖值时以号为准）；device 号不看访问令牌剩余时间
+    "full_ok": True,              # 请求的客户端能处理完整包（X-Client-Caps 带 device-login）；不能时不借 device 号
 }
 
 REASON_QUOTA = "quota_at_switch_line"
@@ -45,11 +46,14 @@ REBALANCE_SPACING = 1800
 WHY_RELOGIN, WHY_DISABLED, WHY_STOP, WHY_FULL = "needs_relogin", "disabled", "stop_line", "devices_full"
 WHY_TOKEN = "token_refreshing"      # 访问令牌快过期、号池还没刷新到：先不借，别让一个刷新卡住的号挡住所有借号
 WHY_NO_REGION = "no_region"         # 号在设备所在区域没有 Kiro 配置（有别的区域的格子，没有这个区域的）
+WHY_CLIENT = "client_upgrade_required"     # 设备令牌模式的号，请求的客户端不会处理完整包（老版本）：不借给它
+CLIENT_UPGRADE_TEXT = "这台设备的客户端版本太旧，借不了设备令牌模式的号，请升级客户端"
 WHY_TEXT = {WHY_RELOGIN: "需要重新登录", WHY_DISABLED: "已停用", WHY_STOP: "已用到停借线",
             WHY_FULL: DEVICES_FULL_TEXT, WHY_TOKEN: "令牌刷新中，稍后可借",
-            WHY_NO_REGION: "这个号在设备所在区域没有 Kiro 配置"}
+            WHY_NO_REGION: "这个号在设备所在区域没有 Kiro 配置", WHY_CLIENT: CLIENT_UPGRADE_TEXT}
 REASON_RELOGIN = "account_needs_relogin"
 REASON_NO_REGION = "account_no_region"
+REASON_CLIENT = "client_upgrade_required"     # 续租：device 号在老客户端上，叫它换成 central 号
 REASON_REBALANCE = "rebalance"
 REASON_PIN = "pinned"           # 设备被指定了另一个号，而且那个号现在能借：续租时叫设备换过去
 PIN_ONLY_TEXT = "这台设备只借指定的号，它现在借不了"
@@ -205,6 +209,12 @@ def region_missing(conn, account_id: str, region: str) -> bool:
     return r[0] == 0 and r[1] > 0
 
 
+def is_device_account(conn, account_id: str, cfg: dict) -> bool:
+    """号的生效令牌模式是 device（号上的覆盖值，没有就看 cfg 里的全局默认）。"""
+    r = conn.execute("SELECT token_mode FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return r is not None and (r[0] or cfg.get("token_mode", "central")) == "device"
+
+
 def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple:
     """这个号对这个区域的设备现在能不能借：返回 (能借, 原因)。不看标签。"""
     if acct["status"] == "disabled":
@@ -215,6 +225,8 @@ def lend_state(conn, acct: dict, region: str, cfg: dict, *, now: float) -> tuple
         return False, WHY_NO_REGION
     exp = conn.execute("SELECT token_expires_at, token_mode FROM accounts WHERE id=?", (acct["id"],)).fetchone()
     device = exp is not None and (exp[1] or cfg.get("token_mode", "central")) == "device"   # 设备本机刷新，不看剩余时间
+    if device and not cfg.get("full_ok", True):
+        return False, WHY_CLIENT
     if not device and exp is not None and exp[0] is not None and exp[0] - now < short_token.MIN_LEFT_SECS:
         return False, WHY_TOKEN
     slot = db.slot_for(conn, acct["id"], region)
@@ -340,6 +352,8 @@ def _account_state(conn, account_id: str, cfg: dict, *, now: float, region: str 
         return True, REASON_RELOGIN, stale
     if region_missing(conn, account_id, region):
         return True, REASON_NO_REGION, stale
+    if not cfg.get("full_ok", True) and is_device_account(conn, account_id, cfg):
+        return True, REASON_CLIENT, stale
     if used >= lend_line(a, slot, cfg):
         return True, REASON_QUOTA, stale
     return False, None, stale
@@ -424,9 +438,11 @@ def pick_account(conn, person_id: str, cfg=None, *, now: float, person_groups: I
 
 
 def no_account(why: set, cfg: dict) -> NoAvailableAccount:
-    """借不到：只因为号都满了设备，就说「这个号已有 N 台设备在用」。"""
+    """借不到：只因为号都满了设备，就说「这个号已有 N 台设备在用」；只因为客户端太旧借不了 device 号，就叫它升级。"""
     if why == {WHY_FULL}:
         return NoAvailableAccount(DEVICES_FULL_TEXT % int(cfg["pool_max_users"]))
+    if why == {WHY_CLIENT}:
+        return NoAvailableAccount(CLIENT_UPGRADE_TEXT)
     return NoAvailableAccount("no account can be leased")
 
 

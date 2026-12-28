@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import alerts, audit, auth, config, db, jobs_device_cleanup, relogin_guard, servers_db, token_mode
+from . import alerts, audit, auth, config, db, device_tokens, jobs_device_cleanup, relogin_guard, servers_db, token_mode
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -187,6 +187,18 @@ def role_check(req):
 
 # ---------- 吊销 ----------
 
+FULL_TOKEN_NOTICE = ("在线设备 1 分钟内收回；关机的设备最晚 1 小时。%s拿过下面这些号的完整令牌（设备令牌模式，含长期令牌），"
+                     "号池收不回已经在那台机器上的长期令牌：%s。建议在别的机器上对这些号发起「在这台机器上登录」重新登录。")
+
+
+def _full_token_reply(out: dict, conn, device_ids, who_text: str) -> dict:
+    """被吊销的设备拿过 device 号的完整包：列出这些号、改提示。没拿过时 out 原样（和以前逐字相同）。"""
+    held = device_tokens.accounts_held_by(conn, device_ids)
+    if held:
+        out["full_token_accounts"] = held
+        out["notice"] = FULL_TOKEN_NOTICE % (who_text, "、".join(a["alias"] or a["account_id"] for a in held))
+    return out
+
 def revoke_device(req):
     conn, who, now = req.conn, req.identity, req.now
     device_id = req.params["device_id"]
@@ -206,9 +218,11 @@ def revoke_device(req):
             db.mark_device_revoked(conn, device_id, who.person_id, now=now)
             audit.write(conn, who.person_id, "device_revoke", device_id,
                         {"revoked": False}, {"revoked": True, "revoked_leases": revoked}, now=now)
-    # 设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录
-    return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
-            "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。"}
+    # central 号：设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录。
+    # 设备拿过 device 号的完整包：长期令牌已在那台机器上，提示里列出这些号
+    return _full_token_reply({"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
+                              "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。"},
+                             conn, [device_id], "这台设备")
 
 
 def unpause_device(req):
@@ -283,13 +297,15 @@ def revoke_person(req):
     if pid == servers_db.POOL_PERSON:       # 所有服务器设备挂在它名下，吊销了页面上没有办法恢复；单台服务器用「吊销」
         raise ApiError(409, "invalid_request", "这是服务器专用的人，不能整个吊销；要停某台服务器请吊销那台设备")
     ensure_min_admins(conn, pid)
+    devices = [r[0] for r in conn.execute("SELECT id FROM devices WHERE person_id=?", (pid,)).fetchall()]
     res = jobs_feishu_sync.revoke_person(conn, pid, now=now, by=who.person_id)
     audit.write(conn, who.person_id, "person_revoke", pid, before={"status": row[0]},
                 after={"status": "disabled", "devices_revoked": res["devices"], "leases_revoked": res["leases"],
                        "accounts_marked_relogin": res["accounts"]}, now=now)
-    return {"person_id": pid, "devices_revoked": res["devices"], "leases_revoked": res["leases"],
-            "accounts_marked_relogin": res["accounts"],
-            "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。他用过的号不用重新登录，同号的其他人不受影响。"}
+    return _full_token_reply({"person_id": pid, "devices_revoked": res["devices"], "leases_revoked": res["leases"],
+                              "accounts_marked_relogin": res["accounts"],
+                              "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。他用过的号不用重新登录，同号的其他人不受影响。"},
+                             conn, devices, "他的设备")
 
 
 # ---------- 配置 ----------

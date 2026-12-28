@@ -33,9 +33,9 @@ def tearDownModule():
     tpa.tearDownModule()
 
 
-def full_cred(access, expires_at, refresh="RT-ONE"):
+def full_cred(access, expires_at, refresh="RT-ONE", client_id="CID-A"):
     tokens = {"access_token": access, "refresh_token": refresh, "expires_at": expires_at}
-    c = kiro_login.credential_of("srcA", kiro_login.build_files(SESS, tokens, PROFILE))
+    c = kiro_login.credential_of("srcA", kiro_login.build_files(dict(SESS, client_id=client_id), tokens, PROFILE))
     return {"kind": "full", "data_b64": c["data_b64"], "version": int(expires_at)}
 
 
@@ -396,3 +396,137 @@ class LoginPollTests(DeviceAgentCase):
         self.pool.requests.clear()
         pool_agent.quick_check(self.lines.append, context=self.ctx, store=self.store, clock=lambda: NOW)
         self.assertEqual(self.pool.requests, [])
+
+
+class LeaveCleanupTests(DeviceAgentCase):
+    """W-2：sk pool leave（卸载前）在通知号池之前清掉完整包租约留在本机的长期令牌；短期包租约和以前一样。"""
+
+    def kv_text(self):
+        return " ".join(bytes.fromhex(v).decode("utf-8", "replace") for v in read_kv(self.db).values())
+
+    def leave(self):
+        import pool_cmd_admin
+        out = []
+        done = pool_client.Result(pool_client.OK, 200, data={"device_id": "d", "revoked_leases": 1})
+        with mock.patch.object(pool_agent, "_default_store", return_value=self.store), \
+                mock.patch.object(pool_client, "device_leave", return_value=done) as sent:
+            code = pool_cmd_admin._leave([], out.append)
+        self.assertEqual((code, sent.call_count), (0, 1))
+
+    def test_full_lease_cleared_on_leave(self):
+        self.install()
+        self.assertIn("RT-ONE", self.kv_text())
+        self.leave()
+        st = pool_agent.load_state()
+        self.assertIsNone(st["lease"])
+        self.assertEqual(st["borrowed"], [])
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.names(), ["mine"])
+        self.assertEqual(self.store.current()["email"], tpa.EMAIL_MINE)
+
+    def test_full_lease_cleared_even_if_pool_unreachable(self):
+        self.install()
+        import pool_cmd_admin
+        down = pool_client.Result(pool_client.UNREACHABLE)
+        with mock.patch.object(pool_agent, "_default_store", return_value=self.store), \
+                mock.patch.object(pool_client, "device_leave", return_value=down):
+            self.assertEqual(pool_cmd_admin._leave([], lambda _m: None), 1)
+        self.assertNotIn("RT-ONE", self.kv_text())
+
+    def test_short_lease_leave_unchanged(self):
+        from poolsvc import short_token
+        short = short_token.short_of(dict(full_cred("ACCESS-S", NOW + 5000), version=1))
+        short = {"kind": "short", "data_b64": short["data_b64"], "version": short["version"]}
+        self.know(short)
+        self.pool.responses[ACQUIRE] = (200, {"lease": lease(), "credential": short, "reading_stale": False}, {})
+        self.tick()
+        before, st_before = read_kv(self.db), pool_agent.load_state()
+        self.leave()
+        self.assertEqual(read_kv(self.db), before)
+        self.assertEqual(pool_agent.load_state(), st_before)
+
+
+class RegistrationChangeTests(DeviceAgentCase):
+    """W-4：号在别处重新登录换了设备注册：本机还登着旧注册时续租拿到的新包要写回本机；判断本机登着的是不是借来的号
+    按账号身份，不要求注册相同；收回后新旧两份长期令牌都不留。"""
+    DEVREG = "kirocli:odic:device-registration"
+
+    def kv_text(self):
+        return " ".join(bytes.fromhex(v).decode("utf-8", "replace") for v in read_kv(self.db).values())
+
+    def live_cid(self):
+        return json.loads(bytes.fromhex(read_kv(self.db)[self.DEVREG]).decode())["client_id"]
+
+    def test_new_registration_installed_then_cleared(self):
+        self.install()
+        self.assertEqual(self.live_cid(), "CID-A")
+        new = full_cred("ACCESS-NEW", NOW + 3000, refresh="RT-TWO", client_id="CID-NEW")    # 本机令牌没过期
+        self.know(new)
+        self.keep(credential=new)
+        self.tick()
+        self.assertEqual(self.live_cid(), "CID-NEW")
+        self.assertEqual(self.live()["refresh_token"], "RT-TWO")
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "full")
+        self.err(RENEW1, 409, "lease_revoked")
+        self.tick()
+        text = self.kv_text()
+        self.assertNotIn("RT-ONE", text)
+        self.assertNotIn("RT-TWO", text)
+        self.assertEqual(self.names(), ["mine"])
+
+    def test_cleanup_by_identity_when_registration_differs(self):
+        """备份已换成新注册、本机还是旧注册（访问令牌也不同）：收回时照样清掉本机的长期令牌。"""
+        self.install()
+        import export_import
+        new = full_cred("ACCESS-NEW", NOW + 3000, refresh="RT-TWO", client_id="CID-NEW")
+        name = pool_agent.load_state()["lease"]["local_name"]
+        self.assertTrue(export_import._write_account(self.store, name, pool_agent._unpack(new)))
+        self.assertFalse(pool_agent._same_login(self.store, name))
+        self.err(RENEW1, 409, "lease_revoked")
+        self.tick()
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.store.current()["email"], tpa.EMAIL_MINE)
+
+
+class KindReportTests(DeviceAgentCase):
+    """W-5：续租报本机实际装着的包（credential_kind）；降级包没装上时仍记 full，收回时照样清本机长期令牌。"""
+
+    def kv_text(self):
+        return " ".join(bytes.fromhex(v).decode("utf-8", "replace") for v in read_kv(self.db).values())
+
+    def test_renew_reports_kind(self):
+        self.install()
+        self.keep()
+        self.tick()
+        self.assertEqual(self.renew_body()["credential_kind"], "full")
+
+    def test_failed_downgrade_keeps_full_and_cleanup_still_runs(self):
+        self.install()
+        from poolsvc import short_token
+        short = short_token.short_of(dict(full_cred("ACCESS-S", NOW + 5000), version=1))
+        short = {"kind": "short", "data_b64": short["data_b64"], "version": short["version"]}
+        self.know(short)
+        self.keep(credential=short)
+        with mock.patch.object(manual_switch, "use_account_checked", return_value=(False, "x")):
+            self.tick()
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "full")
+        self.assertEqual(self.live()["refresh_token"], "RT-ONE")
+        self.keep(credential=short)
+        self.tick()         # 号池再发一次降级包：这次装上了
+        self.assertEqual(self.renew_body()["credential_kind"], "full")
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "short")
+        self.assertNotIn("refresh_token", self.live())
+
+    def test_failed_downgrade_then_revoked_clears(self):
+        self.install()
+        from poolsvc import short_token
+        short = short_token.short_of(dict(full_cred("ACCESS-S", NOW + 5000), version=1))
+        short = {"kind": "short", "data_b64": short["data_b64"], "version": short["version"]}
+        self.know(short)
+        self.keep(credential=short)
+        with mock.patch.object(manual_switch, "use_account_checked", return_value=(False, "x")):
+            self.tick()
+        self.err(RENEW1, 409, "lease_revoked")
+        self.tick()
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.names(), ["mine"])

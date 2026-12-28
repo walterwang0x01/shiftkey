@@ -17,10 +17,10 @@ def aid_of(tag: str) -> str:
     return skex.account_id_of("%s@example.com" % tag, START)
 
 
-def cred(tag: str, expires_at=4_000_000_000, refresh="REFRESH-SECRET-", access=None) -> dict:
-    """完整令牌包（S.full_cred 同款），可换访问令牌和过期时刻。"""
+def cred(tag: str, expires_at=4_000_000_000, refresh="REFRESH-SECRET-", access=None, client_id="CID") -> dict:
+    """完整令牌包（S.full_cred 同款），可换访问令牌、过期时刻和设备注册的 client_id。"""
     from poolsvc import kiro_login
-    sess = {"region": "us-east-1", "start_url": START, "client_id": "CID", "client_secret": "CSEC-SECRET",
+    sess = {"region": "us-east-1", "start_url": START, "client_id": client_id, "client_secret": "CSEC-SECRET",
             "client_secret_expires_at": 4_100_000_000}
     profile = {"email": "%s@example.com" % tag, "name": "P",
                "arn": "arn:aws:codewhisperer:us-east-1:123456789012:profile/ABCDEF"}

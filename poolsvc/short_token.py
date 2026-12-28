@@ -134,6 +134,17 @@ def access_expiry(stored: dict):
     return expires_epoch(row) or expires_epoch(tok)
 
 
+def client_id_of(stored: dict):
+    """令牌包里设备注册（OIDC 客户端）的 client_id；认不出返回 None。"""
+    try:
+        _d, _n, files, _tok, _row = _parse(stored)
+        reg = json.loads(bytes.fromhex(_unb64(files["devreg.hex"]).decode()))
+        cid = reg.get("client_id")
+        return cid if isinstance(cid, str) and cid else None
+    except (Unsupported, KeyError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def has_refresh_token(stored: dict) -> bool:
     try:
         _d, _n, _f, tok, row = _parse(stored)

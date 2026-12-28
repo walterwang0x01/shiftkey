@@ -87,6 +87,12 @@ def _cfg(req) -> dict:
     }
 
 
+def _lease_cfg(req) -> dict:
+    """借号、续租、换号用的调度配置：另记本次请求的客户端能不能处理完整包（只有带 device-login 能力头的 sk watch 能），
+    不能的不借 device 号。网页、列表照 _cfg（不看请求头）。"""
+    return dict(_cfg(req), full_ok=_can_login(req))
+
+
 def _lease_id(req) -> int:
     """路径里的 lease_id 不是整数，等同不存在：lease_mismatch。"""
     raw = req.params["lease_id"]
@@ -230,9 +236,14 @@ def _credential(req, account_id: str, strict: bool = True, region: str = "", min
     region = 租约区域：槽里记着这个区域的配置就换进包里，设备不用再选配置；没记就原样发。
     访问令牌快过期（号池还没刷新到）：借号、换号（strict）报 503 让设备下一轮再来；续租不带令牌，设备手里的先用着。
     min_left=False：不看剩余时间也发（号切回 central 后把设备手里的完整包换下来，不能等）。
-    设备令牌模式的号：发完整包（含长期令牌，设备本机刷新），不看剩余时间，记一条完整包持有记录。"""
+    设备令牌模式的号：发完整包（含长期令牌，设备本机刷新），不看剩余时间，记一条完整包持有记录。
+    本次请求没带 device-login 能力头（老客户端，收回时不会清本机的长期令牌）：不发完整包。"""
     stored = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
     if token_mode.is_device(req.conn, req.app.cfg, account_id):
+        if not _can_login(req):
+            if not strict:
+                return None
+            raise ApiError(409, "client_upgrade_required", scheduler.CLIENT_UPGRADE_TEXT)
         try:
             cred = short_token.full_of(stored, db.slot_profile(req.conn, account_id, region))
         except short_token.Unsupported:
@@ -286,34 +297,42 @@ def _status(conn, account_id: str):
 DEVICE_MODE_WHY = "本机读不到登录信息；设备令牌模式，号池不联网验证"
 
 
-def _renew_credential(req, out: dict, account_id: str, cred_version, region: str, resend: bool, revoked: bool) -> None:
+def _renew_credential(req, out: dict, account_id: str, cred_version, region: str, resend: bool, revoked: bool,
+                      kind=None) -> None:
     """续租要不要带令牌包。central 号照原规则（设备报的版本比库里旧才带短期包）；
-    device 号：本请求没收回租约、号不是需重新登录时，设备手里不是最新完整包（或要求重发）就带完整包；
-    号切回 central 后持完整包的设备：带短期包把它换下来。"""
+    device 号：本请求没收回租约、号不是需重新登录时，设备手里不是最新完整包（或要求重发、设备报本机装的是短期包）就带完整包；
+    号切回 central 后设备报本机装的还是完整包：每次续租都带短期包，直到设备报 short 才记它换下来了。
+    kind = 设备报的本机实际装着的包（credential_kind：full / short）；老客户端不带（None），按号池的持有记录判断。"""
     conn = req.conn
     g = device_tokens.grant_of(conn, account_id, req.identity.device_id)
     if token_mode.is_device(conn, req.app.cfg, account_id):
         if revoked or _status(conn, account_id) == "relogin":
             return
         stored_ver = short_token.package_version(json.loads(db.read_account_token(conn, req.app.key, account_id)))
-        if resend or g is None or not g["held"] or (cred_version is not None and cred_version < stored_ver):
+        behind = g is None or not g["held"] or g["version"] < stored_ver or \
+            (cred_version is not None and cred_version < stored_ver)
+        if resend or kind == "short" or behind:
             cred = _credential(req, account_id, strict=False, region=region)
             if cred is not None:
                 out["credential"] = cred
-    elif g is not None and g["held"]:
+    elif kind == "full" or (kind is None and g is not None and g["held"]):
         if revoked:
             return
-        # 切回 central 后的第一次续租一定要把完整包换下来：令牌快过期也发短期包（之后按版本补发新的）
+        # 切回 central 后要把完整包换下来：令牌快过期也发短期包（之后按版本补发新的）
         cred = _credential(req, account_id, strict=False, region=region, min_left=False)
         if cred is not None:
             out["credential"] = cred
-            device_tokens.mark_short(conn, account_id, req.identity.device_id, req.now)
+            if kind is None:        # 不报装了什么的客户端：只能按发出算
+                device_tokens.mark_short(conn, account_id, req.identity.device_id, req.now)
         else:       # 包认不出、换不成短期包：收回租约，设备下次续租收到 not_yours 删掉本机的完整包
             db.revoke_lease(conn, int(out["lease"]["lease_id"]), now=req.now, reason="credential_unsupported")
-    elif cred_version is not None:
-        cred = _credential(req, account_id, strict=False, region=region)
-        if cred is not None and cred_version < cred["version"]:
-            out["credential"] = cred
+    else:
+        if kind == "short" and g is not None and g["held"]:     # 设备确认本机已换成短期包
+            device_tokens.mark_short(conn, account_id, req.identity.device_id, req.now)
+        if cred_version is not None:
+            cred = _credential(req, account_id, strict=False, region=region)
+            if cred is not None and cred_version < cred["version"]:
+                out["credential"] = cred
 
 
 class _Blocked(Exception):
@@ -351,7 +370,7 @@ def acquire(req):
     report = _optional_object(body, "usage_report")
     region = _region(body.get("region"), "region")
     who, conn = req.identity, req.conn
-    cfg = _cfg(req)
+    cfg = _lease_cfg(req)
     failed = ""
     with db.tx(conn):
         _require_active(conn, who)
@@ -416,8 +435,9 @@ def renew(req):
     cred_version = body.get("credential_version")
     if cred_version is not None and (isinstance(cred_version, bool) or not isinstance(cred_version, int)):
         raise ApiError(400, "invalid_request", "credential_version 必须是整数")
+    cred_kind = body.get("credential_kind") if body.get("credential_kind") in ("full", "short") else None   # 别的值当没带
     who, conn = req.identity, req.conn
-    cfg = _cfg(req)
+    cfg = _lease_cfg(req)
     login_dead = login_error is not None and login_error.get("kind") == "login_failed"
     verdict = _verify_before_marking(req, lease_id, who) if login_dead else None     # 联网，在事务外
     with db.tx(conn):
@@ -432,7 +452,8 @@ def renew(req):
         if login_dead:
             acct = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
             if acct is not None and acct[0] != "relogin" and token_mode.is_device(conn, req.app.cfg, account_id):
-                dev = device_tokens.on_login_failed(conn, req.app, account_id, who.device_id, req.now, who.person_id)
+                dev = device_tokens.on_login_failed(conn, req.app, account_id, who.device_id, req.now, who.person_id,
+                                                    kind=cred_kind)
                 resend = dev == device_tokens.RESEND        # 手里的包比库里旧：先发最新的让它重装，不计设备失败
                 if dev == device_tokens.DEVICE:             # 没凑够多台：只算这台设备的问题
                     device_failed = True
@@ -463,7 +484,7 @@ def renew(req):
             out["action"], out["reason"] = "switch", "device_install_failed"
             if give_up:         # 连续失败：收回这条租约把名额放回池里，这台设备暂停借新号
                 db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
-        _renew_credential(req, out, account_id, cred_version, res.lease.get("region", ""), resend, give_up)
+        _renew_credential(req, out, account_id, cred_version, res.lease.get("region", ""), resend, give_up, cred_kind)
         if who.device_id:       # 设备自动切换设置：记设备自报的，有新版本就带下去（没设过就不带，旧客户端不受影响）
             new_settings = device_settings.on_renew(conn, who.device_id, body, now=req.now)
             if new_settings is not None:
@@ -495,7 +516,7 @@ def switch(req):
     quota = _optional_object(body, "quota")
     report = _optional_object(body, "usage_report")
     who, conn = req.identity, req.conn
-    cfg = _cfg(req)
+    cfg = _lease_cfg(req)
     failed = ""
     install_error = _optional_object(body, "install_error")
     blocked_now, resend = False, False
@@ -524,7 +545,8 @@ def switch(req):
                 if n >= relogin_guard.MAX_FAILS:        # 连续失败：收回这条租约，这台设备暂停借新号
                     db.revoke_lease(conn, lease_id, now=req.now, reason="install_failed")
                     blocked_now = True
-            resend = dev == device_tokens.RESEND        # 设备手里的包比库里旧：不换号，续上旧租约发最新完整包
+            # 设备手里的包比库里旧：不换号，续上旧租约发最新完整包（老客户端拿不了完整包，照常换号）
+            resend = dev == device_tokens.RESEND and _can_login(req)
         _apply_quota(req, who, old, quota, cfg)
         _hand_usage(req, who, report)      # 旧号尾段用量要在这里报，换号后归不到旧号
         try:

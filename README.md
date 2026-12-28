@@ -397,6 +397,20 @@ the account signs in and refreshes on the target machines instead; the pool only
   exactly one) or signs it out, so the long-lived token no longer stays in the local kiro-cli login. Limits:
   a machine that is offline, or never runs `sk watch` again, never hears about it and keeps the token; on
   macOS an older copy in the system keychain is not removed.
+  `sk pool leave` (run by the install script's uninstall and `--restore`) does the same clean-up before it
+  tells the pool, whether or not the pool is reachable. If that clean-up could not run (machine was offline
+  and then uninstalled by hand, state lost), the `~/.shiftkey-pool-after-*` folder and the
+  `*.pool-after-*` kiro-cli files left by `--restore` may still hold a borrowed long-lived token; delete them.
+  If the account was signed in again elsewhere with a new OIDC registration, the client installs the new
+  bundle into kiro-cli at its next renewal, and the pool rejects pushes made with the old registration.
+- **Revoking**: when a revoked machine (or any machine of a revoked person) ever received a full bundle, the
+  revoke reply lists those accounts (`full_token_accounts`) and its notice says their long-lived tokens are
+  already on that machine; sign those accounts in again on another machine. Otherwise the reply is unchanged.
+- **Mode switch confirmation**: the client reports in each renewal which bundle kiro-cli actually holds
+  (`credential_kind`). The pool keeps resending the bundle for the new mode until the report matches, so a lost
+  reply or a failed install does not leave a full bundle behind or a short one on a device-mode account.
+  After switching an account to `device`, every machine currently holding it gets the full bundle within about
+  one renewal period.
 - **If refresh does invalidate the old long-lived token** (the assumption this mode relies on fails):
   machines holding the older bundle report failures, and once N of them do, the account is marked "needs
   re-login". As soon as a machine with the newer bundle pushes it back, the pool restores the account to
@@ -411,8 +425,11 @@ the account signs in and refreshes on the target machines instead; the pool only
   global default back to `central` (the new account keeps its own `device` setting).
 - Switching an account back to `central` restores central refresh, and machines holding the full bundle
   get a short-lived bundle at their next renewal.
-- Only a new client running `sk watch` on Linux can sign in locally. Older clients can still use device-mode
-  accounts but cannot sign in or push refreshed tokens. A machine without a lease checks for sign-in tasks
+- Only a new client running `sk watch` on Linux can sign in locally. Only requests carrying the
+  `X-Client-Caps: device-login` header (new `sk watch`) are lent device-mode accounts or get full bundles;
+  older clients, which cannot clean up a full bundle, are lent only `central` accounts (if a device-mode account
+  is all that is left they get "client too old, please upgrade"), and one already holding an account that is
+  switched to `device` is told to switch at its next renewal. A machine without a lease checks for sign-in tasks
   every minute only after the pool has device mode turned on somewhere.
 - Not to be confused with the "pool device token" (the token a device uses to call the pool API).
 
@@ -732,6 +749,15 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
   如果本机 kiro-cli 当前登着的就是这个号，就切回本机自己的号（本机只有一个自己的号时），否则退回未登录，
   本机 kiro-cli 登录里不再留着这个号的长期令牌。边界：机器离线、或之后再也不运行 `sk watch`，就收不到通知，
   令牌会一直留在本机；macOS 系统钥匙串里的旧副本不删。
+  `sk pool leave`（安装脚本卸载和 `--restore` 会调用它）在通知号池之前做同样的清理，号池连不上也清。
+  清理没能执行时（机器离线后被手工卸载、状态文件丢了），`--restore` 挪开的 `~/.shiftkey-pool-after-*`
+  和 kiro-cli 登录文件旁的 `*.pool-after-*` 里可能还有借来的长期令牌，请删除。
+  号在别处重新登录换了 OIDC 注册时，客户端下一次续租会把新包装进本机 kiro-cli，号池拒收旧注册的回传。
+- **吊销**：被吊销的设备（吊销人时是他的所有设备）拿到过完整包时，吊销接口的响应里列出这些号（`full_token_accounts`），
+  提示说明这些号的长期令牌已在那台机器上，建议在别的机器上对它们重新登录；没拿过时响应和以前一样。
+- **模式切换的确认**：客户端每次续租报本机 kiro-cli 实际装着的包（`credential_kind`），号池在设备报的和号的模式一致前
+  每次续租都重发，响应丢失或装号失败都不会把完整包留在本机、也不会让 device 号的机器停在短期包上。
+  号切到 `device` 后，当前所有持有它的机器在约一个续租周期内都会拿到完整包。
 - **如果刷新确实会作废旧长期令牌**（本模式依赖的前提不成立）：拿着旧包的机器会报失效，凑够 N 台时号被标「需重新登录」；
   一旦有拿着新包的机器回传，号池就把号恢复成可借（审计 `account_recovered`，只记版本）。两台机器共用一个号时
   还可能来回互相顶掉，每次最多掉一个续租周期（约 10 分钟）。
@@ -741,7 +767,9 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
   规避办法：先在账号页把要保持集中模式的号逐个设为 `central`，再改全局；登完新号后可以把全局改回 `central`
   （新号入池时已单独标为 `device`，不受影响）。
 - 把号切回 `central`：号池恢复集中刷新，持有完整包的机器在下一次续租时换成短期令牌包。
-- 只有在 Linux 上运行 `sk watch` 的新版客户端能在本机登录；老客户端能装用设备令牌模式的号，但不能登录和回传。
+- 只有在 Linux 上运行 `sk watch` 的新版客户端能在本机登录。只有带 `X-Client-Caps: device-login` 头的请求（新版 `sk watch`）
+  才借得到设备令牌模式的号、拿得到完整包；老客户端收回时清不掉完整包，号池只借给它 `central` 号（只剩 device 号时提示
+  「客户端版本太旧，请升级」），它借着的号被切成 `device` 时下一次续租叫它换号。
   没有租约的机器只在号池开了设备令牌模式后才每分钟查一次登录待办。
 - 「设备令牌模式」和「号池设备令牌」（设备调号池接口用的认证令牌）是两回事。
 

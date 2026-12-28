@@ -34,7 +34,8 @@ export default function Servers() {
   const [owner, setOwner] = useState({});
   const ownerOpts = d.owners.map((p) => ({ value: p.person_id, label: p.name }));
 
-  const act = async (fn, ok) => { try { await fn(); message.success(ok); data.reload(); } catch (e) { message.error(e.message); } };
+  // 吊销的服务器拿过设备令牌模式的完整包时，号池的提示（列出这些号）原样带上
+  const act = async (fn, ok) => { try { const d = await fn(); message.success(ok + (d && d.full_token_accounts && d.notice ? '。' + d.notice : '')); data.reload(); } catch (e) { message.error(e.message); } };
   const gen = async (v) => {
     setBusy(true);
     try {

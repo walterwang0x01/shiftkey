@@ -394,6 +394,29 @@ def _same_login(store, name, live_key=_UNSET):
         return False
 
 
+def _same_account(store, name):
+    """本机现在登着的是备份 name 这个号（按账号身份：whoami 的邮箱 + 登录地址），不管设备注册换没换。
+    whoami 读不出身份时退回 _same_login。"""
+    live_key = _live_key(store)
+    if live_key is None:
+        return _same_login(store, name, live_key=None)
+    try:
+        return live_key == export_import._local_key(store, name)
+    except Exception:
+        return False
+
+
+def _same_reg(store, name):
+    """本机登录和备份 name 用的是同一个设备注册（client_id 相同）。读不出就当相同。"""
+    try:
+        a, b = _row_json(store.login_rows(), devreg_row), _row_json(store.login_rows(name), devreg_row)
+    except Exception:
+        return True
+    if not a or not b or not a.get("client_id") or not b.get("client_id"):
+        return True
+    return a.get("client_id") == b.get("client_id")
+
+
 def _rt_same(store, name):
     """本机令牌行和备份 name 的令牌行带着同一个长期令牌（_same_login 第 3 条）。"""
     try:
@@ -471,7 +494,7 @@ class _Tick:
             return
         name = lease["local_name"]
         try:
-            if not (_same_login(self.store, name) or self.live_is_borrowed(lease)):
+            if not (_same_account(self.store, name) or self.live_is_borrowed(lease)):
                 return
             own = [n for n in self.store.names() if n not in self.state["borrowed"]]
             if len(own) == 1 and manual_switch.use_account_checked(self.store, own[0])[0]:
@@ -950,7 +973,7 @@ class _Tick:
             version = 0 if lost else lease.get("cred_version")
         res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
                         usage_probe=self.probe, login_error=login_error,
-                        credential_version=version,
+                        credential_version=version, credential_kind=lease.get("cred_kind"),
                         device_settings=self.my_settings(), settings_version=self.state.get("settings_version"))
         if not self.settle(res):
             return
@@ -994,13 +1017,15 @@ class _Tick:
         elif isinstance(cred, dict):
             # 完整包（设备令牌模式），或号切回 central 后的降级短期包
             new_full = cred.get("kind") == "full"
-            on_this = lost or row_missing or _same_login(self.store, lease["local_name"]) or self.live_is_borrowed(lease)
+            on_this = lost or row_missing or _same_account(self.store, lease["local_name"]) \
+                or self.live_is_borrowed(lease)
             files = _unpack(cred)
             if files and export_import._write_account(self.store, lease["local_name"], files):
                 _note_fp(self.store, self.state, lease["local_name"], lease.get("account_id", ""))
                 if new_full:
+                    # 新包换了设备注册（号重新登录过）：本机还是旧注册时也要写回
                     need = on_this and (lost or row_missing or self.state["login_failed"] or not full
-                                        or self._live_stale(cred))
+                                        or self._live_stale(cred) or not _same_reg(self.store, lease["local_name"]))
                 else:
                     need = on_this
                 if need:
@@ -1009,7 +1034,8 @@ class _Tick:
                     if written:
                         written = _match_region(self.store, lease["local_name"], lease.get("region"))[0]
                 lease["cred_version"] = cred.get("version", lease.get("cred_version"))
-                lease["cred_kind"] = "full" if new_full else "short"
+                if written or not need:     # 本机登录确实换上了（或本机登的不是这个号、只改了备份）才算装着新包
+                    lease["cred_kind"] = "full" if new_full else "short"
             if attempted and not written and full and new_full:
                 # 最新的完整包也写不回本机：用这份包实际刷新一次定性（W1）
                 q, _rotated = self._probe(lease["local_name"])
@@ -1055,6 +1081,24 @@ class _Tick:
             self.say("pool.agent_guard", why=why)
             return
         self.acquire()
+
+
+def drop_full_for_leave(root=None, store=None):
+    """sk pool leave（卸载前）：借着的是完整包租约（设备令牌模式，含长期令牌）就像收回时一样清掉：
+    本机登录退回借号前、删借来的备份、清租约。不管号池收没收到「我走了」都要清。短期包租约不动（和以前一样）。
+    返回清了没有；出错不抛。"""
+    try:
+        lease = load_state(root).get("lease")
+        if not lease or lease.get("cred_kind") != "full":
+            return False
+        t = _Tick(lambda _m: None, root, None, store, None, time.time)
+        t.drop_full_login(t.state["lease"])
+        _drop_borrowed(t.store, t.state, t.root)
+        t.state["lease"] = None
+        save_state(t.state, t.root)
+        return True
+    except Exception:
+        return False
 
 
 def quick_check(out, root=None, context=None, store=None, clock=time.time, refresh_probe=None):
