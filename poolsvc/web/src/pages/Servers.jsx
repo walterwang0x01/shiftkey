@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
-import { Card, Steps, Form, Input, Checkbox, Select, Button, Table, Tag, Space, Alert, Typography, Statistic, Popconfirm, Modal, Empty, Badge, App as AntApp } from 'antd';
-import { PlusOutlined, CheckOutlined, CloseOutlined, SettingOutlined, SwapOutlined, StopOutlined } from '@ant-design/icons';
+import { Card, Steps, Form, Input, Checkbox, Select, Button, Table, Tag, Space, Alert, Typography, Statistic, Popconfirm, Modal, Empty, Badge, Tooltip, App as AntApp } from 'antd';
+import { PlusOutlined, CheckOutlined, CloseOutlined, SettingOutlined, SwapOutlined, StopOutlined, LaptopOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page } from '../ui.jsx';
 import { useApp } from '../ctx.jsx';
 import { DeviceDrawer } from '../components/DeviceSettings.jsx';
 import { ago } from '../lib/format.js';
+import { whyText } from '../lib/deviceLogin.js';
+import { DeviceLoginStart, DeviceLoginPanel, DeviceLoginTag } from '../components/DeviceLogin.jsx';
+import { usePoolAccounts } from '../components/DeviceSettings.jsx';
 
 const ADMIN = '/api/v1/admin/servers';
 
@@ -25,6 +28,9 @@ export default function Servers() {
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawer] = useState(null);
   const [revoke, setRevoke] = useState(null);
+  const [loginDev, setLoginDev] = useState(null);
+  const [loginId, setLoginId] = useState(null);
+  const accounts = usePoolAccounts();
   const [owner, setOwner] = useState({});
   const ownerOpts = d.owners.map((p) => ({ value: p.person_id, label: p.name }));
 
@@ -54,7 +60,7 @@ export default function Servers() {
       </Space>) },
   ];
   const cols = [
-    { title: t('名称', 'Name'), dataIndex: 'name', sorter: (a, b) => a.name.localeCompare(b.name), render: (v) => <b>{v}</b> },
+    { title: t('名称', 'Name'), dataIndex: 'name', sorter: (a, b) => a.name.localeCompare(b.name), render: (v, s) => <span><b>{v}</b><DeviceLoginTag d={s} onOpen={setLoginId} /></span> },
     { title: t('系统', 'OS'), dataIndex: 'os', responsive: ['md'] },
     { title: t('负责人', 'Owner'), dataIndex: 'owner_name' },
     { title: t('状态', 'Status'), key: 's', render: (_, s) => { if (s.revoked) return <Tag color="error">{t('已吊销', 'Revoked')}</Tag>; const st = STATUS[s.status] || [s.status, 'default']; return <Tag color={st[1]}>{st[0]}</Tag>; } },
@@ -65,6 +71,8 @@ export default function Servers() {
           okText={t('转交', 'Transfer')} cancelText={t('取消', 'Cancel')}
           onConfirm={() => act(() => api(ADMIN + '/' + encodeURIComponent(s.device_id) + '/transfer', { method: 'POST', body: { owner_person_id: owner[s.device_id] ?? s.owner_person_id } }), t('已转交', 'Transferred'))}>
           <Button size="small" icon={<SwapOutlined />} data-testid={'servers-transfer-' + s.device_id}>{t('转交', 'Transfer')}</Button></Popconfirm>
+        <Tooltip title={s.device_login_ready ? '' : whyText(s.device_login_why, lang)}>
+          <Button size="small" icon={<LaptopOutlined />} disabled={!s.device_login_ready} onClick={() => setLoginDev(s)} data-testid={'servers-device-login-' + s.device_id}>{t('在这台机器上登录', 'Sign in on this machine')}</Button></Tooltip>
         <Button size="small" icon={<SettingOutlined />} onClick={() => setDrawer(s)} data-testid={'servers-settings-' + s.device_id}>{t('设置', 'Settings')}</Button>
         <Button size="small" danger icon={<StopOutlined />} onClick={() => setRevoke(s)} data-testid={'servers-revoke-' + s.device_id}>{t('吊销', 'Revoke')}</Button>
       </Space>) }] : []),
@@ -103,6 +111,8 @@ export default function Servers() {
           locale={{ emptyText: <Empty description={t('还没有服务器。在上面填名称、点「生成命令」。', 'No servers yet. Fill in a name and generate a command above.')} /> }} />
       </Card>
       <DeviceDrawer dev={drawer} onClose={() => setDrawer(null)} onSaved={data.reload} />
+      <DeviceLoginStart open={!!loginDev} device={loginDev} accounts={accounts} onClose={() => setLoginDev(null)} onStarted={setLoginId} />
+      <DeviceLoginPanel loginId={loginId} onClose={() => { setLoginId(null); data.reload(); }} />
       <Modal open={!!revoke} title={t('吊销 ', 'Revoke ') + (revoke ? revoke.name : '') + '？'} okText={t('确认吊销', 'Revoke')} cancelText={t('取消', 'Cancel')} okButtonProps={{ danger: true, 'data-testid': 'servers-revoke-confirm' }} onCancel={() => setRevoke(null)}
         onOk={async () => { const s = revoke; setRevoke(null); await act(() => api('/api/v1/admin/devices/' + encodeURIComponent(s.device_id) + '/revoke', { method: 'POST' }), t('已吊销', 'Revoked')); }}>
         <Alert type="error" showIcon message={t('租约立刻收回；在线设备 1 分钟内收回，关机的设备最晚 1 小时。', 'The lease ends now. Online devices are cut off within 1 minute; devices that are off, within 1 hour at most.')} />

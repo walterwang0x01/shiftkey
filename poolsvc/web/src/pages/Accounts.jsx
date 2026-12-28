@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Table, Tag, Button, Input, Select, Space, Progress, Dropdown, Modal, Alert, Typography, Card, Row, Col, Empty, Tooltip, App as AntApp } from 'antd';
-import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, SyncOutlined, DollarOutlined, UserOutlined, RollbackOutlined, LockOutlined, PauseCircleOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, DownloadOutlined, MoreOutlined, TagOutlined, DeleteOutlined, CloseCircleOutlined, ReloadOutlined, SyncOutlined, DollarOutlined, UserOutlined, RollbackOutlined, LockOutlined, PauseCircleOutlined, PlayCircleOutlined, KeyOutlined, LaptopOutlined, SafetyOutlined, SettingOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { Page, Pending } from '../ui.jsx';
@@ -10,6 +10,9 @@ import { fmt, pctOf, regionName, ago, labelsValid, noReading } from '../lib/form
 import { stoppedSlots, partlyStopped, stOf, sortAccounts, summarize, overPct, stopReason, deviceUsers, summaryType, reloginReadingText } from '../lib/accounts.js';
 import { takeFocus } from '../lib/focus.js';
 import { leaseEndText } from '../lib/lease.js';
+import { modeText, modeTagColor } from '../lib/tokenMode.js';
+import { AccountModeModal, GlobalModeModal, HoldersModal } from '../components/TokenMode.jsx';
+import { DeviceLoginStart, DeviceLoginPanel } from '../components/DeviceLogin.jsx';
 
 const FAINT = '#bfbfbf';
 
@@ -54,6 +57,11 @@ export default function Accounts() {
   const [confirmText, setConfirmText] = useState('');
   const [deleteFor, setDeleteFor] = useState(null);
   const [reading, setReading] = useState(false);
+  const [modeFor, setModeFor] = useState(null);
+  const [globalMode, setGlobalMode] = useState(false);
+  const [holdersFor, setHoldersFor] = useState(null);
+  const [loginFor, setLoginFor] = useState(null);
+  const [loginId, setLoginId] = useState(null);
 
   const STATUS = { available: [t('可借', 'Lendable'), 'success'], needs_relogin: [t('需重新登录', 'Needs re-login'), 'error'], disabled: [t('已暂停', 'Paused'), 'default'], partial: [t('部分停借', 'Partly stopped'), 'warning'], stopped: [t('停借', 'Stopped'), 'error'], removed: [t('已移出', 'Removed'), 'default'] };
   // 区域怎么停、整行怎么算、怎么排序，都在 lib/accounts.js（纯函数，有单测）
@@ -142,6 +150,11 @@ export default function Accounts() {
         </div>); } },
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
       sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
+    { title: t('令牌模式', 'Token mode'), key: 'tm', width: 150, render: (_, a) => (a.removed ? null : (
+      <span>
+        <Tag color={modeTagColor(a.token_mode_effective)} bordered={false} data-testid={'accounts-mode-' + a.account_id}>{modeText(a.token_mode, a.token_mode_effective, lang)}</Tag>
+        {a.login_busy && <Tag color="processing" bordered={false}>{t('登录中', 'Signing in')}</Tag>}
+      </span>)) },
     { title: t('设备', 'Devices'), key: 'dev', width: 240, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => { const du = deviceUsers(a, lang); return (
       <Tooltip title={(du.tip ? du.tip + ' · ' : '') + t(`每个号最多 ${a.max_devices} 台`, `At most ${a.max_devices} devices per account`)}>
         <span data-testid={'accounts-lend-' + a.account_id} style={{ display: 'inline-block', minWidth: 48 }}>
@@ -161,6 +174,9 @@ export default function Accounts() {
         a.status !== 'disabled' && { key: 'pause', icon: <PauseCircleOutlined />, label: t('暂停借出', 'Pause lending') },
         a.status === 'disabled' && { key: 'resume', icon: <PlayCircleOutlined />, label: t('恢复借出', 'Resume lending') },
         { key: 'overage', icon: <DollarOutlined />, label: a.allow_overage ? t('关闭超额', 'Turn off overage') : t('允许超额', 'Allow overage') },
+        { key: 'mode', icon: <KeyOutlined />, label: t('令牌模式…', 'Token mode…') },
+        { key: 'holders', icon: <SafetyOutlined />, label: t('持有完整令牌的设备', 'Machines with the full token') },
+        a.token_mode_effective === 'device' && { key: 'devlogin', icon: <LaptopOutlined />, label: t('在一台机器上登录', 'Sign in on a machine') },
         { type: 'divider' },
         { key: 'remove', icon: <DeleteOutlined />, danger: true, label: t('移出号池', 'Remove from pool') },
       ].filter(Boolean), onClick: ({ key }) => {
@@ -174,6 +190,9 @@ export default function Accounts() {
         if (key === 'dedicated') askDedicated(a);
         if (key === 'remove') { setRemoveFor(a); setRemoveImmediate(false); }
         if (key === 'delete') setDeleteFor(a);
+        if (key === 'mode') setModeFor(a);
+        if (key === 'holders') setHoldersFor(a);
+        if (key === 'devlogin') setLoginFor(a);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'accounts-menu-' + a.account_id} /></Dropdown>) }] : []),
   ];
 
@@ -209,6 +228,7 @@ export default function Accounts() {
       loading={list.loading && !list.data} error={list.error} onRetry={list.reload}
       extra={<>
         <Pending icon={<DownloadOutlined />} need={t('导出 CSV 的接口（数据量大时要后端导出）', 'a CSV export endpoint')}>{t('导出 CSV', 'Export CSV')}</Pending>
+        {isAdmin && <Button icon={<SettingOutlined />} onClick={() => setGlobalMode(true)} data-testid="accounts-token-mode-button">{t('令牌模式设置', 'Token mode settings')}</Button>}
         {isAdmin && <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)} data-testid="accounts-add-button">{t('入池新账号', 'Add account')}</Button>}
       </>}>
       <Alert type={summaryType(sum)} showIcon style={{ marginBottom: 16 }} data-testid="accounts-summary"
@@ -237,6 +257,11 @@ export default function Accounts() {
 
       <AddAccountModal open={add} onClose={() => setAdd(false)} onDone={list.reload} />
       <AddAccountModal open={!!relogin} relogin={relogin} onClose={() => setRelogin(null)} onDone={list.reload} />
+      <AccountModeModal account={modeFor} onClose={() => setModeFor(null)} onDone={list.reload} />
+      <GlobalModeModal open={globalMode} onClose={() => setGlobalMode(false)} onDone={list.reload} accounts={all} />
+      <HoldersModal account={holdersFor} onClose={() => setHoldersFor(null)} />
+      <DeviceLoginStart open={!!loginFor} account={loginFor} accounts={all} onClose={() => setLoginFor(null)} onStarted={setLoginId} />
+      <DeviceLoginPanel loginId={loginId} onClose={() => { setLoginId(null); list.reload(); }} />
       <AddAccountModal open={!!restore} restore={restore} onClose={() => setRestore(null)} onDone={list.reload} />
       <Modal open={!!labelsFor} title={t('改标签 · ', 'Edit labels · ') + (labelsFor ? labelsFor.alias : '')} onCancel={() => setLabelsFor(null)} okText={t('保存', 'Save')} cancelText={t('取消', 'Cancel')} onOk={saveLabels} okButtonProps={{ disabled: !labelsValid(labelsVal.map((s) => s.trim())) }} data-testid="accounts-labels-dialog">
         <Select mode="tags" style={{ width: '100%' }} value={labelsVal} onChange={setLabelsVal} placeholder={t('输入后回车', 'Type and press Enter')} tokenSeparators={[',', '，']} status={labelsValid(labelsVal.map((s) => s.trim())) ? undefined : 'error'} data-testid="accounts-labels-input" />

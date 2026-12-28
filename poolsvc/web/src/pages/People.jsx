@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Table, Tag, Button, Input, Space, Card, Modal, Alert, Typography, Empty, Dropdown, Segmented, Tooltip, Select, Radio, App as AntApp } from 'antd';
-import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined, PlayCircleOutlined, PushpinOutlined } from '@ant-design/icons';
+import { SearchOutlined, MoreOutlined, SettingOutlined, EditOutlined, StopOutlined, RollbackOutlined, DownloadOutlined, DeleteOutlined, PlayCircleOutlined, PushpinOutlined, LaptopOutlined } from '@ant-design/icons';
 import { api, fetchAll } from '../api.js';
 import { useLoad } from '../useLoad.js';
 import { useMinWidth } from '../useMinWidth.js';
@@ -11,6 +11,8 @@ import { regionName, ago } from '../lib/format.js';
 import { neverConnected, neverConnectedText, neverConnectedTip } from '../lib/lease.js';
 import { pinText, DEFAULT_VIEW, filterDevices, canDelete, revokedText, replacedTip, installPausedText, joinedText, clientText, probeText, monthCreditText, personLabel } from '../lib/devices.js';
 import { setFocus } from '../lib/focus.js';
+import { whyText } from '../lib/deviceLogin.js';
+import { DeviceLoginStart, DeviceLoginPanel, DeviceLoginTag } from '../components/DeviceLogin.jsx';
 
 export default function People() {
   const { t, lang, mobile, isAdmin, go } = useApp();
@@ -32,6 +34,8 @@ export default function People() {
   const [renameDev, setRenameDev] = useState(null);
   const [newName, setNewName] = useState('');
   const [typed, setTyped] = useState('');
+  const [loginDev, setLoginDev] = useState(null);
+  const [loginId, setLoginId] = useState(null);
 
   // 一行一台设备；没有设备的人单独列在下面
   const all = useMemo(() => people.flatMap((p) => p.devices.map((d) => ({ ...d, person: p }))), [people]);
@@ -54,6 +58,7 @@ export default function People() {
       <span>{v} <Typography.Text type="secondary" style={{ fontSize: 12 }}>({d.os})</Typography.Text>{d.revoked && <Tag color="error" bordered={false} style={{ marginLeft: 6 }}>{t('已吊销', 'Revoked')}</Tag>}
         {neverConnected(d) && <Tooltip title={neverConnectedTip(lang)}><Tag color="warning" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-never-' + d.device_id}>{neverConnectedText(lang)}</Tag></Tooltip>}
         {installPausedText(d, lang) && <Tooltip title={installPausedText(d, lang)}><Tag color="error" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-paused-' + d.device_id}>{installPausedText(d, lang)}</Tag></Tooltip>}
+        <DeviceLoginTag d={d} onOpen={setLoginId} />
         {pinText(d.pin, lang) && <Tag color="purple" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-pin-' + d.device_id}>{pinText(d.pin, lang)}</Tag>}
         {d.replaced_revoked && <Tooltip title={replacedTip(d, lang)}><Tag color="processing" bordered={false} style={{ marginLeft: 6 }} data-testid={'people-replaced-' + d.device_id}>{t('替换了已吊销的旧设备', 'Replaced a revoked device')}</Tag></Tooltip>}</span>) },
     ...(view === 'revoked' ? [{ title: t('吊销时间和吊销人', 'Revoked at / by'), key: 'rv', sorter: (a, b) => Date.parse(a.revoked_at || 0) - Date.parse(b.revoked_at || 0), render: (_, d) => <span data-testid={'people-revoked-' + d.device_id}>{revokedText(d, lang)}</span> }] : []),
@@ -83,6 +88,7 @@ export default function People() {
         { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
         { key: 'ren', icon: <EditOutlined />, label: t('改名', 'Rename') },
         { key: 'pin', icon: <PushpinOutlined />, label: t('指定账号', 'Pin account') },
+        { key: 'devlogin', icon: <LaptopOutlined />, disabled: !d.device_login_ready, label: d.device_login_ready ? t('在这台机器上登录', 'Sign in on this machine') : <Tooltip title={whyText(d.device_login_why, lang)}>{t('在这台机器上登录', 'Sign in on this machine')}</Tooltip> },
         d.install_paused && { key: 'unpause', icon: <PlayCircleOutlined />, label: t('解除暂停借号', 'Resume borrowing') },
         SHOW_PENDING && { key: 'rec', icon: <RollbackOutlined />, disabled: true, label: t('强制收回借的号（待后端）', 'Force reclaim lease (needs backend)') },
         { type: 'divider' },
@@ -93,6 +99,7 @@ export default function People() {
         if (key === 'ren') { setRenameDev(d); setNewName(d.name); }
         if (key === 'unpause') setUnpauseDev(d);
         if (key === 'pin') { setPinDev(d); setPinAcct(d.pin ? d.pin.account_id : null); setPinMode(d.pin ? d.pin.mode : 'prefer'); }
+        if (key === 'devlogin') setLoginDev(d);
         if (key === 'rev') setRevokeDev(d);
         if (key === 'revp') setRevokeP(d.person);
       } }}><Button type="text" icon={<MoreOutlined />} aria-label="more" data-testid={'people-menu-' + d.device_id} /></Dropdown>) : (canDelete(d, isAdmin) && (
@@ -118,6 +125,8 @@ export default function People() {
             </Table.Summary.Cell></Table.Summary.Row></Table.Summary>) : null)}
           locale={{ emptyText: <Empty description={all.length === 0 ? t('还没有人带设备进来。成员到「接入」页复制一条命令；服务器用「服务器」页的一次性命令。', 'Nobody has joined yet. Members copy the command on the Connect page; servers use the one-time command on the Servers page.') : t('没有符合条件的设备', 'No matching devices')} /> }} />
       </Card>
+      <DeviceLoginStart open={!!loginDev} device={loginDev} accounts={accounts} onClose={() => setLoginDev(null)} onStarted={setLoginId} />
+      <DeviceLoginPanel loginId={loginId} onClose={() => { setLoginId(null); list.reload(); }} />
       <DeviceDrawer dev={drawer} onClose={() => setDrawer(null)} onSaved={list.reload} />
       <Modal open={!!renameDev} title={t('改设备名 ', 'Rename device ') + (renameDev ? renameDev.name : '')} onCancel={() => setRenameDev(null)} okText={t('保存', 'Save')} cancelText={t('取消', 'Cancel')}
         okButtonProps={{ disabled: !newName.trim() || newName.trim().length > 64, 'data-testid': 'people-rename-confirm' }}
