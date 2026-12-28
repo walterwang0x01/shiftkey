@@ -365,6 +365,43 @@ same `kiro-cli` login.
 
 Settings from the command line: `python3 backend/cli.py settings` prints the auto switch, threshold, manual switch gate and hidden accounts. `set auto-switch on|off`, `set threshold <10-99>` and `set manual-gate on|off` change them. A bad value exits with 1, wrong usage with 2.
 
+## Pool: device token mode
+
+By default (`central`) the pool keeps each account's long-lived refresh token, refreshes it every 5 minutes
+from the pool server and hands devices only a short-lived access token. In **device token mode** (`device`)
+the account signs in and refreshes on the target machines instead; the pool only stores, lends and manages it.
+
+- **Switch**: global default `token_mode` (`central` or `device`) via `PUT /api/v1/admin/config` or
+  "Token mode settings" on the Accounts page; per-account override in the account's "Token mode…" menu
+  (follow global / central / device). `device_fail_devices` (N, default 2) and `device_fail_window_secs`
+  (W, default 3600) control when an account is marked "needs re-login".
+- **Sign in on a machine**: on People & devices or Servers, pick an online machine, choose "Sign in on this
+  machine" and an account (or "new account"). The machine runs a Kiro device-code sign-in locally and the
+  page shows the link, the code (only to the browser session that started it), the time left and the status;
+  it can be cancelled. On success the full token bundle is uploaded once, stored encrypted with `pool.key`,
+  and other machines that borrow the account get the bundle directly without signing in again.
+- **Where refresh happens**: the pool never refreshes or uses the token of a device-mode account. On the
+  target machine kiro-cli refreshes it when used; the ShiftKey client also refreshes it once with the local
+  long-lived token and the local OIDC registration when the access token is expired while reading quota
+  before a renewal (same as for your own accounts). Both happen on the target machine, and the newer bundle
+  is pushed back to the pool in the same cycle; the pool keeps it only if its access token expires later.
+- **Failures**: the pool cannot check a device-mode account itself. It is marked "needs re-login" only when
+  N different machines report a failed sign-in within W seconds; a single failing machine is only paused.
+  Recover it with "Sign in on a machine" from the Accounts page.
+- **Risk**: the full long-lived token lands on every machine that ever used the account. A compromised
+  machine leaks the account, and switching back to `central` cannot take back tokens already on machines.
+  The Accounts page lists the machines that received the full bundle.
+- **New accounts need the global default set to `device`**, which also turns every account that follows the
+  global default into device mode. To limit that, first set the accounts that must stay central to `central`
+  on the Accounts page, then change the global default; after signing in the new account you can set the
+  global default back to `central` (the new account keeps its own `device` setting).
+- Switching an account back to `central` restores central refresh, and machines holding the full bundle
+  get a short-lived bundle at their next renewal.
+- Only a new client running `sk watch` on Linux can sign in locally. Older clients can still use device-mode
+  accounts but cannot sign in or push refreshed tokens. A machine without a lease checks for sign-in tasks
+  every minute only after the pool has device mode turned on somewhere.
+- Not to be confused with the "pool device token" (the token a device uses to call the pool API).
+
 ## Development
 
 The tests need the `cryptography` package, which encrypts export files. The
@@ -657,6 +694,33 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 `python3 backend/cli.py watch` 在前台跑自动切换，不要网页，也不要 Kiro Crew。只有设置里打开了自动切换才会切，没打开就打印一行提示，继续看着。Ctrl+C 或 SIGTERM 退出。不要和网页后台同时开自动切换，只开一个。想当服务跑：把 `deploy/shiftkey-watch.service` 复制到 `~/.config/systemd/user/`，改好 `ExecStart` 里的路径，再运行 `systemctl --user daemon-reload && systemctl --user enable --now shiftkey-watch`。看日志：`journalctl --user -u shiftkey-watch -f`。
 
 命令行改设置：`python3 backend/cli.py settings` 打印自动切换、阈值、手动切换门禁和隐藏的账号。`set auto-switch on|off`、`set threshold <10-99>`、`set manual-gate on|off` 修改它们。值不对退出码 1，用法不对退出码 2。
+
+## 号池：设备令牌模式
+
+默认（`central`）号池保存每个号的长期令牌、每 5 分钟在号池服务器上集中刷新，设备只拿短期访问令牌。
+**设备令牌模式**（`device`）下，号的登录和刷新都在目标机器上，号池只做分配、保存和统一管理。
+
+- **开关**：全局默认 `token_mode`（`central` / `device`），经 `PUT /api/v1/admin/config` 或账号页「令牌模式设置」改；
+  按号覆盖在账号页行菜单「令牌模式…」（跟随全局 / 集中刷新 / 设备令牌）。`device_fail_devices`（N，默认 2）和
+  `device_fail_window_secs`（W，默认 3600 秒）决定什么时候标「需重新登录」。
+- **在机器上登录**：在「人员和设备」或「服务器」页选一台在线机器，点「在这台机器上登录」并选号（或「新号」）。
+  机器在本机走一次 Kiro 设备码登录，页面显示登录网址、码（只有发起的那个网页会话看得到）、剩余时间和状态，可以取消。
+  成功后完整令牌包上报一次、用 `pool.key` 加密入库，之后别的机器借到这个号直接拿到令牌包，不再登录。
+- **刷新发生在哪里**：号池不刷新、不使用设备令牌模式的号的令牌。目标机器上由 kiro-cli 在使用时刷新；
+  ShiftKey 客户端续租前读额度时，如果本机访问令牌已过期，也会用本机登录里的长期令牌和本机那份 OIDC 注册刷新一次
+  并写回本机 kiro-cli 登录库（和用户自己的号一样）。两者都从目标机器发出，刷新结果在同一周期回传号池，
+  号池只在新包的访问令牌过期时刻更晚时才覆盖。
+- **失效**：号池不能自己验证设备令牌模式的号。同一个号在 W 秒内有 N 台不同机器都报登录失效，才标「需重新登录」并告警；
+  单台机器反复失败只暂停这台机器借号。在账号页对它点「在一台机器上登录」即可恢复。
+- **风险**：完整长期令牌会落到每台用过这个号的机器上。机器被攻破即泄露该号；切回 `central` 后，已经落到机器上的
+  旧长期令牌号池无法收回。账号页「持有完整令牌的设备」列出拿到过完整包的机器。
+- **登新号只能先把全局默认改成 `device`**：这会让所有跟随全局的号一起变成设备令牌模式，风险从一个号扩大到全池。
+  规避办法：先在账号页把要保持集中模式的号逐个设为 `central`，再改全局；登完新号后可以把全局改回 `central`
+  （新号入池时已单独标为 `device`，不受影响）。
+- 把号切回 `central`：号池恢复集中刷新，持有完整包的机器在下一次续租时换成短期令牌包。
+- 只有在 Linux 上运行 `sk watch` 的新版客户端能在本机登录；老客户端能装用设备令牌模式的号，但不能登录和回传。
+  没有租约的机器只在号池开了设备令牌模式后才每分钟查一次登录待办。
+- 「设备令牌模式」和「号池设备令牌」（设备调号池接口用的认证令牌）是两回事。
 
 ## 开发
 
