@@ -3,6 +3,7 @@ import json
 import threading
 import unittest
 
+import _support  # noqa: F401  整进程防护
 import _device_mode_support as D
 from poolsvc import db, device_tokens, jobs_token_refresh, relogin_guard, short_token
 from poolsvc.jobs_runner import JobContext

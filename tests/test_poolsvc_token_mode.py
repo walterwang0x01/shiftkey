@@ -1,6 +1,7 @@
 """设备令牌模式的开关（FR-0、A0、R3）和「全 central 时接口不变」（AC-4）。"""
 import unittest
 
+import _support  # noqa: F401  整进程防护
 import _device_mode_support as D
 from poolsvc import alerts, config, db, token_mode
 

@@ -2,6 +2,7 @@
 import json
 import unittest
 
+import _support  # noqa: F401  整进程防护
 import _device_mode_support as D
 from poolsvc import config, db, device_login, relogin_guard
 
