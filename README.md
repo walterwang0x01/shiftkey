@@ -412,7 +412,9 @@ the account signs in and refreshes on the target machines instead; the pool only
   After switching an account to `device`, every machine currently holding it gets the full bundle within about
   one renewal period.
 - **If refresh does invalidate the old long-lived token** (the assumption this mode relies on fails):
-  machines holding the older bundle report failures, and once N of them do, the account is marked "needs
+  a machine whose kiro-cli is rejected first installs the newer bundle it already holds as a backup and reads
+  again; it only reports a failure when that bundle is rejected too. Machines that have nothing newer report
+  failures, and once N of them do, the account is marked "needs
   re-login". As soon as a machine with the newer bundle pushes it back, the pool restores the account to
   available (audited as `account_recovered`, version only). Two machines sharing the account may also keep
   handing it back and forth, each losing it for up to one renewal period (about 10 minutes).
@@ -758,7 +760,8 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 - **模式切换的确认**：客户端每次续租报本机 kiro-cli 实际装着的包（`credential_kind`），号池在设备报的和号的模式一致前
   每次续租都重发，响应丢失或装号失败都不会把完整包留在本机、也不会让 device 号的机器停在短期包上。
   号切到 `device` 后，当前所有持有它的机器在约一个续租周期内都会拿到完整包。
-- **如果刷新确实会作废旧长期令牌**（本模式依赖的前提不成立）：拿着旧包的机器会报失效，凑够 N 台时号被标「需重新登录」；
+- **如果刷新确实会作废旧长期令牌**（本模式依赖的前提不成立）：本机 kiro-cli 被拒的机器先把备份里号池后来发的新包装上再读一次，
+  新包也被拒才报失效；没有更新的包可装的机器会报失效，凑够 N 台时号被标「需重新登录」；
   一旦有拿着新包的机器回传，号池就把号恢复成可借（审计 `account_recovered`，只记版本）。两台机器共用一个号时
   还可能来回互相顶掉，每次最多掉一个续租周期（约 10 分钟）。
 - 对跟随全局的号发起重新登录后，它会被单独标成 `device`。

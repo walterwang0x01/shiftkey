@@ -530,3 +530,107 @@ class KindReportTests(DeviceAgentCase):
         self.tick()
         self.assertNotIn("RT-ONE", self.kv_text())
         self.assertEqual(self.names(), ["mine"])
+
+
+class UpgradeHalfWrittenTests(DeviceAgentCase):
+    """X-1：短期包租约收到完整包，写回本机后换区域失败：本机退回写之前的样子，下次续租仍报 short（号池重发）；
+    退不回去时记 full，收回时照样清掉本机的长期令牌。"""
+
+    def kv_text(self):
+        return " ".join(bytes.fromhex(v).decode("utf-8", "replace") for v in read_kv(self.db).values())
+
+    def short_lease(self):
+        from poolsvc import short_token
+        short = short_token.short_of(dict(full_cred("ACCESS-S", NOW + 5000), version=1))
+        short = {"kind": "short", "data_b64": short["data_b64"], "version": short["version"]}
+        self.know(short)
+        self.pool.responses[ACQUIRE] = (200, {"lease": lease(), "credential": short, "reading_stale": False}, {})
+        self.tick()
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "short")
+        full = full_cred("ACCESS-F", NOW + 6000)
+        self.know(full)
+        self.keep(credential=full)
+        return full
+
+    def test_region_fail_restores_and_retries(self):
+        self.short_lease()
+        with mock.patch.object(pool_agent, "_match_region", return_value=(False, "x", "")):
+            self.tick()
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "short")
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.live()["access_token"], "ACCESS-S")
+        self.tick()         # 下一次续租仍报 short，号池按 W-5 重发；这次装上了
+        self.assertEqual(self.renew_body()["credential_kind"], "short")
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "full")
+        self.assertEqual(self.live()["refresh_token"], "RT-ONE")
+
+    def test_region_fail_restore_fails_then_revoked_clears(self):
+        self.short_lease()
+        with mock.patch.object(pool_agent, "_match_region", return_value=(False, "x", "")), \
+                mock.patch.object(pool_agent.switch_check, "restore", return_value=(False, "x")):
+            self.tick()
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "full")
+        self.assertIn("RT-ONE", self.kv_text())
+        self.err(RENEW1, 409, "lease_revoked")
+        self.tick()
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.names(), ["mine"])
+
+
+class StaleLiveTokenTests(DeviceAgentCase):
+    """X-2：备份里是号池后来发的新包（本机令牌有效时只换了备份），本机旧长期令牌被 AWS 拒：先装上备份再读，
+    读得到就不报失效（不进 N 台计数）；最新的包也被拒才报。"""
+
+    def setUp(self):
+        super().setUp()
+        self.dead = set()
+
+    def reading_by_token(self):
+        return (False, pool_credits.ErrorText("x", "auth"), None) if self.live()["refresh_token"] in self.dead \
+            else (True, "", dict(self.reading))
+
+    def stale(self):
+        self.install()
+        newer = full_cred("ACCESS-2", NOW + 9000, refresh="RT-TWO")
+        self.know(newer)
+        self.keep(credential=newer)
+        self.tick()
+        self.assertEqual(self.live()["refresh_token"], "RT-ONE")     # 本机令牌有效：只换备份（AC-12）
+        self.assertEqual(self.backup_tok()["refresh_token"], "RT-TWO")
+        self.quota = self.reading_by_token
+        self.keep()
+
+    def test_old_local_token_dead_installs_backup_no_report(self):
+        self.stale()
+        self.dead.add("RT-ONE")
+        self.tick()
+        self.assertNotIn("login_error", self.renew_body())
+        self.assertEqual(self.live()["refresh_token"], "RT-TWO")
+        self.assertFalse(pool_agent.load_state()["login_failed"])
+        self.tick()
+        self.assertNotIn("login_error", self.renew_body())
+
+    def test_backup_also_dead_reports(self):
+        self.stale()
+        self.dead.update({"RT-ONE", "RT-TWO"})
+        self.tick()
+        self.assertEqual(self.live()["refresh_token"], "RT-TWO")
+        self.assertEqual(self.renew_body()["login_error"], {"kind": "login_failed"})
+
+    def test_backup_install_fails_not_reported_unless_backup_rejected(self):
+        self.stale()
+        self.dead.add("RT-ONE")
+        with mock.patch.object(manual_switch, "use_account_checked", return_value=(False, "x", False)):
+            self.tick()
+            self.assertNotIn("login_error", self.renew_body())
+            self.probe_result = ("auth", False)
+            self.tick()
+        self.assertEqual(self.renew_body()["login_error"], {"kind": "login_failed"})
+
+    def test_same_token_dead_reports_as_before(self):
+        self.install()
+        self.quota = lambda: (False, pool_credits.ErrorText("x", "auth"), None)
+        self.keep()
+        self.tick()
+        self.assertEqual(self.renew_body()["login_error"], {"kind": "login_failed"})
+        self.assertEqual(self.live()["refresh_token"], "RT-ONE")

@@ -935,11 +935,35 @@ class _Tick:
             auth_dead = kind == "auth"
             if kind == "ok" and rotated and self._sync_backup_from_live(lease):
                 self._push_backup(lease)        # 换发了长期令牌：同一周期回传，号池里不留作废的那份（D1）
+        if auth_dead and _same_account(self.store, name) and not _rt_same(self.store, name):
+            # 备份里是号池后来发的另一份长期令牌（本机只换了备份），本机这份被拒：先装上备份再读一次，
+            # 只有最新的包也被拒才算失效（前提不成立时不拿本机的旧令牌去凑 N 台）
+            if self._write_live(lease, restore=True)[0]:
+                quota, auth_dead = _quota_probe(self.read_quota, self.clock)
+            else:
+                auth_dead = self._probe(name)[0] == "auth"
+                if not auth_dead:
+                    return None     # 备份没被拒、只是装不上：这一轮不报失效，下个周期再试
         if auth_dead and _same_login(self.store, name):
             self.state["login_failed"] = True
             save_state(self.state, self.root)
             return None
         return quota
+
+    def _write_live(self, lease, restore=False):
+        """把备份 local_name 写回本机登录并换成租约区域。返回 (成功, 本机留着没装好的新令牌)。
+        restore 为真时，没装好就照写之前的留底退回；退不回去时第二项为真。"""
+        name = lease["local_name"]
+        snap = switch_check.take(self.store) if restore else None
+        ok = manual_switch.use_account_checked(self.store, name)[0]
+        if not ok:      # use_account_checked 没生效时自己会退回；它也没退回去时再照留底退一次
+            if restore and (snap is None or switch_check.changed(self.store, snap)):
+                return False, not switch_check.restore(self.store, snap)[0]
+            return False, False
+        ok = _match_region(self.store, name, lease.get("region"))[0]
+        if ok or not restore:
+            return ok, False
+        return False, not switch_check.restore(self.store, snap)[0]
 
     def _row_missing(self, lease):
         """完整包租约：本机 kiro-cli 登录表里没有令牌行（用户 logout、kiro-cli 删了失效的登录）。读不出返回 False。"""
@@ -1028,14 +1052,14 @@ class _Tick:
                                         or self._live_stale(cred) or not _same_reg(self.store, lease["local_name"]))
                 else:
                     need = on_this
+                left = False
                 if need:
                     attempted = True
-                    written = manual_switch.use_account_checked(self.store, lease["local_name"])[0]
-                    if written:
-                        written = _match_region(self.store, lease["local_name"], lease.get("region"))[0]
+                    # 短期包换成完整包没装好：本机退回写之前的样子，不留没记账的长期令牌（下次续租仍报 short，号池重发）
+                    written, left = self._write_live(lease, restore=new_full and not full)
                 lease["cred_version"] = cred.get("version", lease.get("cred_version"))
-                if written or not need:     # 本机登录确实换上了（或本机登的不是这个号、只改了备份）才算装着新包
-                    lease["cred_kind"] = "full" if new_full else "short"
+                if written or not need or left:     # 本机登录确实换上了（或本机登的不是这个号、只改了备份）才算装着新包；
+                    lease["cred_kind"] = "full" if new_full else "short"      # 退不回去时也记 full，收回时照样清
             if attempted and not written and full and new_full:
                 # 最新的完整包也写不回本机：用这份包实际刷新一次定性（W1）
                 q, _rotated = self._probe(lease["local_name"])
