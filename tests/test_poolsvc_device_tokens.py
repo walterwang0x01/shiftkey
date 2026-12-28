@@ -153,6 +153,22 @@ class RenewCredentialTest(D.DeviceCase):
         self.assertNotIn(b"REFRESH-SECRET", self.last_body)
 
 
+    def test_back_to_central_near_expiry_still_downgrades(self):
+        """V-5：切回 central 时库里访问令牌剩余不到 MIN_LEFT_SECS，第一次续租照样发短期包把完整包换下来。"""
+        self.mode("device")
+        st, js = self.acquire("p1-d1")
+        lid, ver = js["lease"]["lease_id"], js["credential"]["version"]
+        self.assertEqual(js["credential"]["kind"], "full")
+        self.mode("central")
+        self.clock.advance(1_700_003_600 - self.clock.now() - short_token.MIN_LEFT_SECS + 10)
+        st, js = self.renew("p1-d1", lid, credential_version=ver)
+        self.assertEqual((st, js["credential"]["kind"]), (200, "short"))
+        self.assertNotIn("refresh_token", D.token_json(js["credential"]))
+        self.assertEqual(device_tokens.grant_of(self.conn, self.aid, "p1-d1")["held"], 0)
+        st, js = self.acquire("p1-d2")      # 新借号仍按原规则：快过期的号不借出
+        self.assertNotEqual(st, 200)
+
+
 class FailCountTest(D.DeviceCase):
     """AC-14 / R6：N 台设备在窗口内都报失效才标需重新登录；版本落后先重发；单台只记设备失败。"""
 
@@ -237,6 +253,63 @@ class FailCountTest(D.DeviceCase):
         self.assertIsNotNone(self.conn.execute("SELECT revoked_at FROM leases WHERE id=?",
                                                (int(self.leases["p1-d1"][0]),)).fetchone()[0])
         self.assertNotIn("credential", js)
+
+
+class PremiseBrokenTest(D.DeviceCase):
+    """V-3：前提不成立（刷新会作废旧长期令牌）时，拿旧包的设备凑够 N 台把号标成需重新登录；
+    持新包的设备随后回传更新的包，号自动恢复可借，新借的设备拿到它的包。别的原因标的需重新登录不被回传恢复。"""
+
+    def setUp(self):
+        super().setUp()
+        self.person("p1", devices=("d1", "d2", "d3"))
+        self.person("p2", devices=("d1",))
+        self.aid = self.account("a", expires_at=1_700_003_600)
+        self.leases = {}
+        for d in ("p1-d1", "p1-d2", "p1-d3"):
+            st, js = self.acquire(d)
+            self.assertEqual(js["lease"]["account_id"], self.aid)
+            self.leases[d] = (js["lease"]["lease_id"], js["credential"]["version"])
+
+    def fail(self, dev):
+        lid, ver = self.leases[dev]
+        return self.renew(dev, lid, credential_version=ver, login_error={"kind": "login_failed"})
+
+    def test_newer_push_recovers_device_marked_relogin(self):
+        self.fail("p1-d2")
+        self.fail("p1-d3")
+        self.assertEqual(self.status(self.aid), "relogin")
+        st, js = self.push_back("p1-d1", self.leases["p1-d1"][0], D.cred("a", 1_700_007_200, access="ACCESS-A"))
+        self.assertEqual((st, js["accepted"]), (200, True))
+        self.assertEqual(self.status(self.aid), "available")
+        rec = self.audits("account_recovered")
+        self.assertEqual(len(rec), 1)
+        self.assertEqual(rec[0][2], {"status": "available", "why": "device_token_update", "version": 1_700_007_200})
+        self.assertNotIn("SECRET", json.dumps(rec))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM device_relogin_marks").fetchone()[0], 0)
+        lid, _ = self.leases["p1-d1"]
+        st, js = self.renew("p1-d1", lid, credential_version=1_700_007_200)
+        self.assertEqual(js["action"], "keep")
+        for l2, _v in (self.leases["p1-d2"], self.leases["p1-d3"]):
+            self.conn.execute("UPDATE leases SET revoked_at=? WHERE id=?", (self.clock.now(), int(l2)))
+        st, js = self.acquire("p2-d1")
+        self.assertEqual((st, js["lease"]["account_id"]), (200, self.aid))
+        self.assertEqual(D.token_json(js["credential"])["access_token"], "ACCESS-A")
+
+    def test_other_relogin_not_recovered_by_push(self):
+        with db.tx(self.conn):
+            db.set_account_status(self.conn, self.aid, "relogin", now=self.clock.now())
+        st, js = self.push_back("p1-d1", self.leases["p1-d1"][0], D.cred("a", 1_700_007_200))
+        self.assertEqual(js["accepted"], True)
+        self.assertEqual(self.status(self.aid), "relogin")
+        self.assertEqual(self.audits("account_recovered"), [])
+
+    def test_marked_then_other_status_change_drops_mark(self):
+        self.fail("p1-d2")
+        self.fail("p1-d3")
+        with db.tx(self.conn):      # 别的路径再标一次（或管理员处理过）：设备计数的标记作废
+            db.set_account_status(self.conn, self.aid, "relogin", now=self.clock.now())
+        self.push_back("p1-d1", self.leases["p1-d1"][0], D.cred("a", 1_700_007_200))
+        self.assertEqual(self.status(self.aid), "relogin")
 
 
 class _null:

@@ -217,6 +217,11 @@ CREATE TABLE IF NOT EXISTS device_fail_reports (   -- 设备令牌模式下各�
   at REAL NOT NULL,
   PRIMARY KEY (account_id, device_id)
 );
+CREATE TABLE IF NOT EXISTS device_relogin_marks (  -- 设备令牌模式下多台设备报失效标的「需重新登录」：标记时库里的包版本
+  account_id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL,
+  at REAL NOT NULL
+);
 """
 
 
@@ -487,7 +492,7 @@ def delete_account(conn, account_id: str) -> bool:
         conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
     conn.execute("DELETE FROM handoffs WHERE account_id=? OR target_account=?", (account_id, account_id))
     conn.execute("DELETE FROM config WHERE key=?", ("review_until:" + account_id,))
-    for table in ("full_grants", "device_fail_reports"):
+    for table in ("full_grants", "device_fail_reports", "device_relogin_marks"):
         conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
     conn.execute("DELETE FROM device_logins WHERE account_id=? OR result_account_id=?", (account_id, account_id))
     return conn.execute("DELETE FROM accounts WHERE id=?", (account_id,)).rowcount == 1
@@ -498,6 +503,7 @@ def set_account_status(conn, account_id: str, status: str, *, now: float) -> boo
         raise ValueError("bad account status: %s" % status)
     clear = ", " + RECOVER_FAIL_CLEAR if status == "available" else ""      # 回到可借：自动恢复的失败计数清零
     cur = conn.execute("UPDATE accounts SET status=?, updated_at=?" + clear + " WHERE id=?", (status, now, account_id))
+    conn.execute("DELETE FROM device_relogin_marks WHERE account_id=?", (account_id,))     # 状态换了，旧标记作废
     return cur.rowcount == 1
 
 

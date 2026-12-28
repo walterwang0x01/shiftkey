@@ -90,6 +90,7 @@ def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: st
                              (account_id, device_id))
             return RESEND
         log.warning("device_mode: resend cap account=%s device=%s", account_id, device_id)
+        return DEVICE       # 手里的包本来就落后：只算这台设备的问题，不进 N 台计数（不能凭旧包把号标失效）
     conn.execute("INSERT INTO device_fail_reports(account_id, device_id, at) VALUES (?,?,?) "
                  "ON CONFLICT(account_id, device_id) DO UPDATE SET at=excluded.at", (account_id, device_id or "", now))
     n_need = int(config.get(conn, app.cfg, "device_fail_devices"))
@@ -100,6 +101,9 @@ def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: st
         return DEVICE
     status = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
     db.set_account_status(conn, account_id, "relogin", now=now)
+    # 记下这是设备计数标的、当时库里的版本：之后有设备回传更新的包就自动恢复（见 accept_update）
+    conn.execute("INSERT INTO device_relogin_marks(account_id, version, at) VALUES (?,?,?) ON CONFLICT(account_id) "
+                 "DO UPDATE SET version=excluded.version, at=excluded.at", (account_id, int(stored_ver or 0), now))
     audit.write(conn, actor, "account_relogin", account_id, before={"status": status[0] if status else None},
                 after={"status": "relogin", "why": "%d 台设备在 %d 秒内都报登录失效（设备令牌模式）" % (n, int(window))},
                 now=now)
@@ -170,7 +174,22 @@ def accept_update(conn, app, account_id: str, device_id, credential: dict, now: 
     audit.write(conn, actor, "account_token_update", account_id, {"version": cur_ver},
                 {"version": new_ver, "expires": _iso(new_ver), "device": device_id}, now=now)
     clear_failures(conn, account_id)
+    _recover_marked(conn, account_id, new_ver, now, actor)
     return out(True, "ok")
+
+
+def _recover_marked(conn, account_id: str, new_ver: int, now: float, actor: str) -> bool:
+    """号是被多台设备失效计数标成「需重新登录」的，现在号池收下了比标记时更新的包：前提（旧长期令牌刷新后不作废）
+    不成立时，是别的设备拿着旧包报的失效，号本身是好的，恢复可借。别的原因标的 relogin（没有标记）不动。"""
+    mark = conn.execute("SELECT version FROM device_relogin_marks WHERE account_id=?", (account_id,)).fetchone()
+    status = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if mark is None or status is None or status[0] != "relogin" or new_ver <= mark[0]:
+        return False
+    db.set_account_status(conn, account_id, "available", now=now)      # 顺带清掉标记
+    audit.write(conn, actor, "account_recovered", account_id, before={"status": "relogin", "version": mark[0]},
+                after={"status": "available", "why": "device_token_update", "version": new_ver}, now=now)
+    log.warning("device_mode: recovered account=%s after newer package", account_id)
+    return True
 
 
 def _iso(ts) -> str:

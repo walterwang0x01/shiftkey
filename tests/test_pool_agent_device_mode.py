@@ -158,6 +158,60 @@ class RefreshPushTests(DeviceAgentCase):
         self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "short")
 
 
+class RevokeCleanupTests(DeviceAgentCase):
+    """V-4 / R7：完整包租约被收回、号被移出后，本机 kiro-cli 登录库里不再留着这个号的长期令牌；短期包租约和以前一样。"""
+    STATUS = ("GET", "/api/v1/device/status")
+
+    def kv_text(self):
+        return " ".join(bytes.fromhex(v).decode("utf-8", "replace") for v in read_kv(self.db).values())
+
+    def test_full_lease_not_yours_clears_local_refresh_token(self):
+        for status, code in tpa.NOT_YOURS:
+            with self.subTest(code=code):
+                self.install()
+                self.assertIn("RT-ONE", self.kv_text())
+                self.err(RENEW1, status, code)
+                self.tick()
+                st = pool_agent.load_state()
+                self.assertIsNone(st["lease"])
+                self.assertEqual(st["borrowed"], [])
+                self.assertNotIn("RT-ONE", self.kv_text())
+                self.assertEqual(self.store.current()["email"], tpa.EMAIL_MINE)     # 退回本机自己的号
+                self.assertEqual(self.names(), ["mine"])
+                self.pool.responses.clear()
+
+    def test_full_lease_without_own_account_goes_logged_out(self):
+        self.store.remove_account("mine")
+        self.install()
+        self.err(RENEW1, 409, "lease_revoked")
+        self.tick()
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertNotIn(ROW, read_kv(self.db))
+
+    def test_full_lease_account_removed_clears_local_refresh_token(self):
+        self.install()
+        self.respond(self.STATUS, 200, {"status": "lease_revoked", "reason": "account_removed"})
+        self.respond(ACQUIRE, 409, {"code": "no_available_account", "message": "m", "details": {}})
+        pool_agent.quick_check(self.lines.append, context=self.ctx, store=self.store, clock=lambda: NOW)
+        self.assertIsNone(pool_agent.load_state()["lease"])
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.names(), ["mine"])
+
+    def test_short_lease_not_yours_unchanged(self):
+        from poolsvc import short_token
+        short = short_token.short_of(dict(full_cred("ACCESS-S", NOW + 5000), version=1))
+        short = {"kind": "short", "data_b64": short["data_b64"], "version": short["version"]}
+        self.know(short)
+        self.pool.responses[ACQUIRE] = (200, {"lease": lease(), "credential": short, "reading_stale": False}, {})
+        self.tick()
+        self.assertEqual(pool_agent.load_state()["lease"]["cred_kind"], "short")
+        before = read_kv(self.db)
+        self.err(RENEW1, 409, "lease_revoked")
+        self.tick()
+        self.assertEqual(read_kv(self.db), before)      # 基线：只删借来的备份，本机登录不动
+        self.assertEqual(self.names(), ["mine"])
+
+
 class FailureProbeTests(DeviceAgentCase):
     def test_auth_reading_reports_login_failed(self):
         self.install()

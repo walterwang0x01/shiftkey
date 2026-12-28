@@ -464,8 +464,25 @@ class _Tick:
     def call(self, fn, *args, **kw):
         return fn(*args, root=self.root, context=self.context, caps=pool_client.CAP_DEVICE_LOGIN, **kw)
 
+    def drop_full_login(self, lease):
+        """完整包租约（含长期令牌，kiro-cli 会一直刷新下去）被收回、号被移出：本机登着的就是这个借来的号时，
+        本机登录退回借号前：本机只有一个自己的号就切回它，否则退回未登录。短期包租约不走这里（和以前一样）。"""
+        if not lease or lease.get("cred_kind") != "full" or not lease.get("local_name"):
+            return
+        name = lease["local_name"]
+        try:
+            if not (_same_login(self.store, name) or self.live_is_borrowed(lease)):
+                return
+            own = [n for n in self.store.names() if n not in self.state["borrowed"]]
+            if len(own) == 1 and manual_switch.use_account_checked(self.store, own[0])[0]:
+                return
+            switch_check.restore(self.store, switch_check.EMPTY_SNAP)
+        except Exception:
+            pass
+
     def not_yours(self, res):
-        """服务明确说不是你的：删本机借来的号，下个周期重新借。"""
+        """服务明确说不是你的：删本机借来的号，下个周期重新借。完整包租约先把本机登录退回借号前。"""
+        self.drop_full_login(self.state["lease"])
         _drop_borrowed(self.store, self.state, self.root)
         self.state["lease"] = None
         self.state["login_failed"] = False
@@ -629,7 +646,12 @@ class _Tick:
         return ok
 
     def _account_removed(self, cause=None):
-        """账号被移出或暂停借出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。"""
+        """账号被移出或暂停借出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。
+        完整包租约例外：本机登录退回借号前、借来的备份当场删掉，不留长期令牌。"""
+        lease = self.state["lease"]
+        if lease and lease.get("cred_kind") == "full":
+            self.drop_full_login(lease)
+            _drop_borrowed(self.store, self.state, self.root)
         self.state["lease"] = None
         self.state["login_failed"] = False
         self.state["install_failed"] = False

@@ -58,6 +58,7 @@ def _left_device(conn, account_id: str, actor: str, now: float, reason: str) -> 
     """号的生效模式离开 device：失效报告作废，进行中的设备登录待办取消。"""
     from . import device_login, device_tokens      # 放在函数里：它们反过来 import 本模块
     device_tokens.clear_failures(conn, account_id)
+    conn.execute("DELETE FROM device_relogin_marks WHERE account_id=?", (account_id,))
     device_login.cancel_for_account(conn, account_id, now, actor, reason=reason)
 
 

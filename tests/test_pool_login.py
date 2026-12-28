@@ -211,6 +211,58 @@ class RunTests(LoginCase):
         self.assertGreaterEqual(len(self.names()), len(names) - 1)
 
 
+class KeepOldLeaseTests(LoginCase):
+    """V-6：设备本来有一条租约，本机登录入池成功但号池没接管（号满员、设备暂停借号，took_over=False）：
+    号池那边旧租约不动，本机也保留它、退回原来的借号登录，下一轮照旧续租而不是去借号（单账号守卫不会卡住）。"""
+
+    def borrow_first(self):
+        self.pool.responses[tpa.ACQUIRE] = self.grant("srcB")
+        pool_agent.tick(self.lines.append, context=self.ctx, store=self.store,
+                        read_quota=lambda: (True, "", dict(self.reading)), clock=lambda: NOW)
+        self.state = pool_agent.load_state()
+        self.assertEqual(self.state["lease"]["lease_id"], "L1")
+        self.assertEqual(self.store.current()["email"], tpa.EMAIL_B)
+        self.pool.requests.clear()
+        return dict(self.state["lease"])
+
+    def next_tick_renews(self, old):
+        st = pool_agent.load_state()
+        self.assertEqual(st["lease"]["lease_id"], old["lease_id"])
+        self.assertEqual(st["lease"]["local_name"], old["local_name"])
+        self.assertIn(old["local_name"], st["borrowed"])
+        self.assertEqual(self.store.current()["email"], tpa.EMAIL_B)
+        self.respond(tpa.RENEW1, 200, {"action": "keep", "lease": tpa.lease()})
+        pool_agent.tick(self.lines.append, context=self.ctx, store=self.store,
+                        read_quota=lambda: (True, "", dict(self.reading)), clock=lambda: NOW)
+        self.assertEqual(len(self.calls(tpa.RENEW1)), 1)
+        self.assertEqual(self.calls(tpa.ACQUIRE), [])
+
+    def test_success_without_takeover_keeps_old_lease(self):
+        old = self.borrow_first()
+        self.calls_.result = [pool_client.Result(pool_client.OK, 200, data={
+            "status": "success", "lease": None, "took_over": False, "account_id": "x"})]
+        self.assertEqual(self.do_login(), "no_lease")
+        self.next_tick_renews(old)
+
+    def test_reconcile_without_takeover_keeps_old_lease(self):
+        old = self.borrow_first()
+        self.calls_.result = [pool_client.Result(pool_client.UNREACHABLE, code="network_error")]
+        self.assertEqual(self.do_login(), "pending")
+        self.calls_.get = [pool_client.Result(pool_client.OK, 200, data={
+            "status": "success", "account_id": "x", "lease": None, "took_over": False})]
+        self.assertTrue(self.tick()._recover_login())
+        self.assertIsNone(pool_agent.load_state()["login_pending"])
+        self.next_tick_renews(old)
+
+    def test_success_with_takeover_gone_clears_lease(self):
+        """号池接管过（旧租约已按换号收回）但新租约已没了：照旧清掉本机租约（H18）。"""
+        self.borrow_first()
+        self.calls_.result = [pool_client.Result(pool_client.OK, 200, data={
+            "status": "success", "lease": None, "took_over": True, "account_id": "x"})]
+        self.assertEqual(self.do_login(), "no_lease")
+        self.assertIsNone(pool_agent.load_state()["lease"])
+
+
 class ReconcileTests(LoginCase):
     def unreachable_result(self):
         self.calls_.result = [pool_client.Result(pool_client.UNREACHABLE, code="network_error")]

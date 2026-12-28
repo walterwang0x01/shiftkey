@@ -71,8 +71,8 @@ export default function Servers() {
           okText={t('转交', 'Transfer')} cancelText={t('取消', 'Cancel')}
           onConfirm={() => act(() => api(ADMIN + '/' + encodeURIComponent(s.device_id) + '/transfer', { method: 'POST', body: { owner_person_id: owner[s.device_id] ?? s.owner_person_id } }), t('已转交', 'Transferred'))}>
           <Button size="small" icon={<SwapOutlined />} data-testid={'servers-transfer-' + s.device_id}>{t('转交', 'Transfer')}</Button></Popconfirm>
-        <Tooltip title={s.device_login_ready ? '' : whyText(s.device_login_why, lang)}>
-          <Button size="small" icon={<LaptopOutlined />} disabled={!s.device_login_ready} onClick={() => setLoginDev(s)} data-testid={'servers-device-login-' + s.device_id}>{t('在这台机器上登录', 'Sign in on this machine')}</Button></Tooltip>
+        {'device_login_ready' in s && (<Tooltip title={s.device_login_ready ? '' : whyText(s.device_login_why, lang)}>
+          <Button size="small" icon={<LaptopOutlined />} disabled={!s.device_login_ready} onClick={() => setLoginDev(s)} data-testid={'servers-device-login-' + s.device_id}>{t('在这台机器上登录', 'Sign in on this machine')}</Button></Tooltip>)}
         <Button size="small" icon={<SettingOutlined />} onClick={() => setDrawer(s)} data-testid={'servers-settings-' + s.device_id}>{t('设置', 'Settings')}</Button>
         <Button size="small" danger icon={<StopOutlined />} onClick={() => setRevoke(s)} data-testid={'servers-revoke-' + s.device_id}>{t('吊销', 'Revoke')}</Button>
       </Space>) }] : []),

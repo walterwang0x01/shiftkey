@@ -391,6 +391,20 @@ the account signs in and refreshes on the target machines instead; the pool only
 - **Risk**: the full long-lived token lands on every machine that ever used the account. A compromised
   machine leaks the account, and switching back to `central` cannot take back tokens already on machines.
   The Accounts page lists the machines that received the full bundle.
+- **Clean-up on the machine**: when a full-bundle lease is taken back (lease revoked or mismatched, person
+  or machine revoked) or the account is removed from the pool, the client deletes the borrowed backup and, if
+  kiro-cli is signed in to that account, switches kiro-cli back to the machine's own account (when it has
+  exactly one) or signs it out, so the long-lived token no longer stays in the local kiro-cli login. Limits:
+  a machine that is offline, or never runs `sk watch` again, never hears about it and keeps the token; on
+  macOS an older copy in the system keychain is not removed.
+- **If refresh does invalidate the old long-lived token** (the assumption this mode relies on fails):
+  machines holding the older bundle report failures, and once N of them do, the account is marked "needs
+  re-login". As soon as a machine with the newer bundle pushes it back, the pool restores the account to
+  available (audited as `account_recovered`, version only). Two machines sharing the account may also keep
+  handing it back and forth, each losing it for up to one renewal period (about 10 minutes).
+- Re-signing in an account that followed the global default pins it to `device`.
+- A local sign-in runs inside the `sk watch` cycle and can block it for up to 15 minutes (the code's
+  lifetime); lease revocations and upgrade checks are handled after it ends.
 - **New accounts need the global default set to `device`**, which also turns every account that follows the
   global default into device mode. To limit that, first set the accounts that must stay central to `central`
   on the Accounts page, then change the global default; after signing in the new account you can set the
@@ -714,6 +728,15 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
   单台机器反复失败只暂停这台机器借号。在账号页对它点「在一台机器上登录」即可恢复。
 - **风险**：完整长期令牌会落到每台用过这个号的机器上。机器被攻破即泄露该号；切回 `central` 后，已经落到机器上的
   旧长期令牌号池无法收回。账号页「持有完整令牌的设备」列出拿到过完整包的机器。
+- **机器上的清理**：完整包租约被收回（租约收回或对不上、人员或设备被吊销）或号被移出号池时，客户端删掉借来的备份；
+  如果本机 kiro-cli 当前登着的就是这个号，就切回本机自己的号（本机只有一个自己的号时），否则退回未登录，
+  本机 kiro-cli 登录里不再留着这个号的长期令牌。边界：机器离线、或之后再也不运行 `sk watch`，就收不到通知，
+  令牌会一直留在本机；macOS 系统钥匙串里的旧副本不删。
+- **如果刷新确实会作废旧长期令牌**（本模式依赖的前提不成立）：拿着旧包的机器会报失效，凑够 N 台时号被标「需重新登录」；
+  一旦有拿着新包的机器回传，号池就把号恢复成可借（审计 `account_recovered`，只记版本）。两台机器共用一个号时
+  还可能来回互相顶掉，每次最多掉一个续租周期（约 10 分钟）。
+- 对跟随全局的号发起重新登录后，它会被单独标成 `device`。
+- 本机登录在 `sk watch` 的周期里同步进行，最长会占用 15 分钟（登录码的有效期）；这期间的收回租约、升级检查等到登录结束后才处理。
 - **登新号只能先把全局默认改成 `device`**：这会让所有跟随全局的号一起变成设备令牌模式，风险从一个号扩大到全池。
   规避办法：先在账号页把要保持集中模式的号逐个设为 `central`，再改全局；登完新号后可以把全局改回 `central`
   （新号入池时已单独标为 `device`，不受影响）。

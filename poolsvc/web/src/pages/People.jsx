@@ -88,7 +88,7 @@ export default function People() {
         { key: 'set', icon: <SettingOutlined />, label: t('设置', 'Settings') },
         { key: 'ren', icon: <EditOutlined />, label: t('改名', 'Rename') },
         { key: 'pin', icon: <PushpinOutlined />, label: t('指定账号', 'Pin account') },
-        { key: 'devlogin', icon: <LaptopOutlined />, disabled: !d.device_login_ready, label: d.device_login_ready ? t('在这台机器上登录', 'Sign in on this machine') : <Tooltip title={whyText(d.device_login_why, lang)}>{t('在这台机器上登录', 'Sign in on this machine')}</Tooltip> },
+        'device_login_ready' in d && { key: 'devlogin', icon: <LaptopOutlined />, disabled: !d.device_login_ready, label: d.device_login_ready ? t('在这台机器上登录', 'Sign in on this machine') : <Tooltip title={whyText(d.device_login_why, lang)}>{t('在这台机器上登录', 'Sign in on this machine')}</Tooltip> },
         d.install_paused && { key: 'unpause', icon: <PlayCircleOutlined />, label: t('解除暂停借号', 'Resume borrowing') },
         SHOW_PENDING && { key: 'rec', icon: <RollbackOutlined />, disabled: true, label: t('强制收回借的号（待后端）', 'Force reclaim lease (needs backend)') },
         { type: 'divider' },

@@ -4,7 +4,7 @@ import unittest
 
 import _support  # noqa: F401  整进程防护
 import _device_mode_support as D
-from poolsvc import config, db, device_login, relogin_guard
+from poolsvc import config, db, device_login, relogin_guard, routes_servers, routes_web_b
 
 URL = "https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD-EFGH"
 ARN = "arn:aws:codewhisperer:us-east-1:123456789012:profile/ABCDEF"
@@ -97,6 +97,42 @@ class StartTest(LoginCase):
                          ("device-login", self.clock.now()))
 
 
+class ListFieldsGateTest(D.DeviceCase):
+    """V-1 / R0：全 central（全局 central、没有号设过覆盖值）时，服务器页、人员页的设备行和以前一样，
+    不带「在这台机器上登录」三项；用了令牌模式设置后才带。"""
+    KEYS = {"device_login_ready", "device_login_why", "device_login"}
+
+    def setUp(self):
+        super().setUp()
+        routes_servers.register(self.app)
+        routes_web_b.register(self.app)
+
+    def rows(self):
+        st, srv = self.web("GET", "/api/v1/admin/servers")
+        self.assertEqual(st, 200, srv)
+        st, ppl = self.web("GET", "/api/v1/web/people")
+        self.assertEqual(st, 200, ppl)
+        devs = [d for p in ppl["items"] for d in p["devices"]]
+        self.assertTrue(srv["items"] and devs)
+        return srv["items"] + devs
+
+    def test_gate(self):
+        self.person("p1", devices=("d1",))
+        self.conn.execute("INSERT INTO server_meta(device_id, owner, status) VALUES (?,?,?)", ("p1-d1", "p1", "active"))
+        self.admin_session("adm")
+        self.account("c", mode=None)
+        self.conn.execute("UPDATE accounts SET token_mode=NULL")
+        for r in self.rows():
+            self.assertFalse(self.KEYS & set(r), r)
+        self.conn.execute("UPDATE accounts SET token_mode='central'")
+        for r in self.rows():
+            self.assertTrue(self.KEYS <= set(r), r)
+        self.conn.execute("UPDATE accounts SET token_mode=NULL")
+        config.set_value(self.conn, "token_mode", "device")
+        for r in self.rows():
+            self.assertTrue(self.KEYS <= set(r), r)
+
+
 class TaskDeliveryTest(LoginCase):
     def test_login_task_channels(self):
         st, js = self.acquire("p1-d1")
@@ -186,6 +222,7 @@ class FlowTest(LoginCase):
         self.authorized(lid, D.aid_of("n"))
         st, js = self.result(lid, D.cred("n", 1_700_003_600))
         self.assertNotEqual(js["lease"]["lease_id"], old_lid)
+        self.assertTrue(js["took_over"])
         self.assertEqual(self.conn.execute("SELECT end_reason FROM leases WHERE id=?", (int(old_lid),)).fetchone()[0],
                          "switched")
         self.assertEqual(self.audits("lease_switch")[-1][2]["why"], "device_login")
@@ -200,7 +237,9 @@ class FlowTest(LoginCase):
         self.waiting(lid)
         self.authorized(lid, aid)
         st, js = self.result(lid, D.cred("x", 1_700_003_600))
-        self.assertEqual((st, js["result"], js["lease"]), (200, "updated", None))
+        self.assertEqual((st, js["result"], js["lease"], js["took_over"]), (200, "updated", None, False))
+        g = self.call("p1-d1", "GET", "/api/v1/device/logins/" + lid)[1]
+        self.assertEqual((g["status"], g["lease"], g["took_over"]), ("success", None, False))
         config.set_value(self.conn, "pool_max_users", 3)
         self.conn.execute("UPDATE devices SET install_fail_count=?, install_fail_at=? WHERE id='p1-d1'",
                           (relogin_guard.MAX_FAILS, self.clock.now()))
@@ -251,7 +290,14 @@ class FlowTest(LoginCase):
                     {"status": "waiting", "url": URL, "code": "abc", "expires_in": 60},
                     {"status": "waiting", "url": URL, "code": "ABCD", "expires_in": 901}):
             self.assertEqual(self.progress(lid, **bad)[0], 400, bad)
-        for good in ("https://view.awsapps.com/start/#/device", "https://x.app.aws/d"):
+        # 主机只认本待办区域的 device.sso.<区域>.amazonaws.com 和 start_url 的主机，开放后缀一律不收
+        for url in ("https://evil.s3.amazonaws.com/x", "https://x.execute-api.us-east-1.amazonaws.com/x",
+                    "https://device.sso.eu-west-1.amazonaws.com/?user_code=ABCD", "https://view.awsapps.com/start",
+                    "https://x.app.aws/d", "https://device.sso.us-east-1.amazonaws.com.evil.com/",
+                    "https://device.sso.us-east-1.amazonaws.com@evil.com/"):
+            st, js = self.progress(lid, status="waiting", url=url, code="ABCD", expires_in=60)
+            self.assertEqual((st, js.get("code")), (400, "invalid_request"), url)
+        for good in (URL, D.START + "/#/device?user_code=ABCD"):
             l2 = self.start("p1-d2")
             st, js = self.progress(l2, "p1-d2", status="waiting", url=good, code="ABCD", expires_in=60)
             self.assertTrue(js["accepted"], good)

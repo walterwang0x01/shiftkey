@@ -224,11 +224,12 @@ def _lease_json(conn, lease: dict) -> dict:
     return out
 
 
-def _credential(req, account_id: str, strict: bool = True, region: str = ""):
+def _credential(req, account_id: str, strict: bool = True, region: str = "", min_left: bool = True):
     """发给设备的令牌包（短期令牌，见 short_token.py）：只有访问令牌和过期时间，长期令牌不出号池。
     令牌只放进响应体，别处不留。库里存的还是入池时的完整令牌包。
     region = 租约区域：槽里记着这个区域的配置就换进包里，设备不用再选配置；没记就原样发。
     访问令牌快过期（号池还没刷新到）：借号、换号（strict）报 503 让设备下一轮再来；续租不带令牌，设备手里的先用着。
+    min_left=False：不看剩余时间也发（号切回 central 后把设备手里的完整包换下来，不能等）。
     设备令牌模式的号：发完整包（含长期令牌，设备本机刷新），不看剩余时间，记一条完整包持有记录。"""
     stored = json.loads(db.read_account_token(req.conn, req.app.key, account_id))
     if token_mode.is_device(req.conn, req.app.cfg, account_id):
@@ -252,7 +253,7 @@ def _credential(req, account_id: str, strict: bool = True, region: str = ""):
             return None
         raise ApiError(503, "credential_unsupported", "这个号的令牌包格式号池不支持，请管理员重新入池") from None
     exp = short_token.access_expiry(stored)
-    if exp is not None and exp - req.now < short_token.MIN_LEFT_SECS:
+    if min_left and exp is not None and exp - req.now < short_token.MIN_LEFT_SECS:
         if not strict:
             return None
         raise ApiError(503, "token_refreshing", "号池正在刷新这个号的令牌，请稍后重试")
@@ -302,10 +303,13 @@ def _renew_credential(req, out: dict, account_id: str, cred_version, region: str
     elif g is not None and g["held"]:
         if revoked:
             return
-        cred = _credential(req, account_id, strict=False, region=region)
+        # 切回 central 后的第一次续租一定要把完整包换下来：令牌快过期也发短期包（之后按版本补发新的）
+        cred = _credential(req, account_id, strict=False, region=region, min_left=False)
         if cred is not None:
             out["credential"] = cred
             device_tokens.mark_short(conn, account_id, req.identity.device_id, req.now)
+        else:       # 包认不出、换不成短期包：收回租约，设备下次续租收到 not_yours 删掉本机的完整包
+            db.revoke_lease(conn, int(out["lease"]["lease_id"]), now=req.now, reason="credential_unsupported")
     elif cred_version is not None:
         cred = _credential(req, account_id, strict=False, region=region)
         if cred is not None and cred_version < cred["version"]:

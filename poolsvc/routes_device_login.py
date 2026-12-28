@@ -21,7 +21,6 @@ PROGRESS = ("waiting", "authorized", "denied", "expired", "failed")
 _ACCOUNT_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _CODE_RE = re.compile(r"^[A-Z0-9-]{4,16}$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_HOST_SUFFIXES = (".amazonaws.com", ".awsapps.com", ".app.aws")
 MAX_DATA = 200000
 LIST_SECS, LIST_MAX = 86400, 50
 
@@ -213,6 +212,7 @@ def device_get(req):
     if status == "success":
         out["account_id"] = row["result_account_id"]
         out["lease"] = _lease_of(req, row["result_lease_id"])
+        out["took_over"] = row["result_lease_id"] is not None     # False：号池没接管，设备原来的租约不动
     elif reason and status in device_login.FINAL:
         out["reason"] = reason
     return out
@@ -222,12 +222,14 @@ def _host(url: str) -> str:
     return url.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].lower()
 
 
-def _check_url(url, start_url) -> str:
+def _check_url(url, start_url, region) -> str:
+    """设备报的登录网址只认两种主机（精确相等，不做后缀匹配）：这条待办区域的 device.sso.<区域>.amazonaws.com，
+    或这条待办 start_url 的主机。别的 *.amazonaws.com / *.awsapps.com 谁都能申请，不能推给管理员。"""
     if not isinstance(url, str) or len(url) > 512 or not url.startswith("https://") \
             or any(c.isspace() or c in "\"'<>" for c in url):
         raise ApiError(400, "invalid_request", "登录网址的主机不在允许范围")
     host = _host(url)
-    if not host or not (host == _host(start_url) or host.endswith(_HOST_SUFFIXES)):
+    if not host or host not in (_host(start_url), "device.sso.%s.amazonaws.com" % str(region).lower()):
         raise ApiError(400, "invalid_request", "登录网址的主机不在允许范围")
     return url
 
@@ -238,7 +240,7 @@ def _progress_input(body: dict, row: dict) -> dict:
         raise ApiError(400, "invalid_request", "status 必须是 %s 之一" % "、".join(PROGRESS))
     out = {"status": status, "reason": device_login.clean_reason(body.get("reason"))}
     if status == "waiting":
-        out["url"] = _check_url(body.get("url"), row["start_url"])
+        out["url"] = _check_url(body.get("url"), row["start_url"], row["region"])
         code, exp = body.get("code"), body.get("expires_in")
         if not isinstance(code, str) or not _CODE_RE.fullmatch(code):
             raise ApiError(400, "invalid_request", "code 不合格")
@@ -458,4 +460,4 @@ def _success(req, row, aid, acct, stored, body, region, report) -> dict:
                  "status_before": before_status, "status_after": after_status, "lease": lease_id,
                  "version": version, "regions": [p["region"] for p in regions]}, now=now)
     return {"status": "success", "account_id": aid, "alias": alias, "result": result_kind, "lease": lease,
-            "credential_version": version}
+            "took_over": lease_id is not None, "credential_version": version}

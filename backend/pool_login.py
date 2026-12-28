@@ -199,7 +199,9 @@ def run(task, *, store, state, root, call, say, clock=time.time, sleep=time.slee
             pool_agent.save_state(state, root)
             say("pool.agent_login_done", alias=data["lease"].get("alias") or alias)
             return "success"
-        state["lease"] = None if data.get("status") == "success" else state.get("lease")
+        if data.get("status") == "success" and data.get("took_over") is not False:
+            state["lease"] = None       # 号池接管过、旧租约已按换号收回
+        # took_over 为 False（设备被暂停借号、号满员）：号池没动原来的租约，本机照旧续它
         undo()
         say("pool.agent_login_failed", why=i18n.t("pool.agent_login_not_taken"))
         return "no_lease"
@@ -269,6 +271,12 @@ def reconcile(tick) -> bool:
             state["login_pending"] = None
             pool_agent.save_state(state, tick.root)
             tick.say("pool.agent_login_adopted", alias=lease.get("alias") or "")
+            return True
+        if data.get("took_over") is False:     # 号池没接管：原来的租约不动，本机退回原来的登录照旧续它
+            old = (state.get("lease") or {}).get("local_name")
+            if not lp.get("prev_name") and old and old != lp["name"]:
+                lp["prev_name"] = old           # 登录前本机登着的就是这条租约借来的号
+            _restore_local(tick, lp, False)
             return True
         state["lease"] = None           # 号池那边旧租约已按换号收回（H18）
         if isinstance(lease, dict) and lease.get("lease_id"):
