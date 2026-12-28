@@ -41,6 +41,7 @@ MAX_BODY = 2 * 1024 * 1024
 DEFAULT_TIMEOUT = 15
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~+/=-]+$")
 _ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+CAP_DEVICE_LOGIN = "device-login"      # X-Client-Caps：这个进程能在本机执行号池下发的设备登录（只有 sk watch 带）
 
 
 class Result:
@@ -197,8 +198,9 @@ def _classify(status, code):
     return REJECTED
 
 
-def request(method, path, body=None, query=None, auth=True, root=None, context=None, timeout=DEFAULT_TIMEOUT):
+def request(method, path, body=None, query=None, auth=True, root=None, context=None, timeout=DEFAULT_TIMEOUT, caps=None):
     """发一个请求，返回 Result。地址或令牌不合格抛 PoolClientError，其余问题都变成 Result。
+    caps：客户端能力（逗号分隔），给了才带 X-Client-Caps 头。
 
     context：ssl.SSLContext；默认用系统信任库并校验证书和主机名。测试把自签证书加进它的信任里。
     """
@@ -213,6 +215,8 @@ def request(method, path, body=None, query=None, auth=True, root=None, context=N
         pending = pool_build.pending_build()
         if pending and pending != build:
             headers["X-Client-Pending-Build"] = pending     # 新程序已换好、等重启：页面标「已更新，待重启」
+    if caps:
+        headers["X-Client-Caps"] = caps
     if auth:
         token = load_token(root)
         if token is None:
@@ -375,6 +379,27 @@ def lease_release(lease_id, usage_report=None, **kw):
     """4.5 POST /api/v1/leases/{lease_id}/release。"""
     body = {"usage_report": usage_report} if usage_report is not None else None
     return request("POST", f"/api/v1/leases/{_seg(lease_id)}/release", body, **kw)
+
+
+def lease_credential(lease_id, credential, **kw):
+    """POST /api/v1/leases/{lease_id}/credential：设备令牌模式下本机刷新后回传完整令牌包。
+    data：{accepted, reason, version}。令牌包只在请求体里。"""
+    return request("POST", f"/api/v1/leases/{_seg(lease_id)}/credential", {"credential": credential}, **kw)
+
+
+def device_login_get(login_id, **kw):
+    """GET /api/v1/device/logins/{login_id}：号池下发给本机的登录待办现在的状态（成功时带 account_id 和 lease）。"""
+    return request("GET", f"/api/v1/device/logins/{_seg(login_id)}", **kw)
+
+
+def device_login_progress(login_id, body, **kw):
+    """POST .../progress：报进度（waiting 带网址和码；authorized 带账号编号；终态带原因）。不含令牌。"""
+    return request("POST", f"/api/v1/device/logins/{_seg(login_id)}/progress", body, **kw)
+
+
+def device_login_result(login_id, body, **kw):
+    """POST .../result：登录成功后上报完整令牌包入池。"""
+    return request("POST", f"/api/v1/device/logins/{_seg(login_id)}/result", body, **kw)
 
 
 def device_leave(**kw):
