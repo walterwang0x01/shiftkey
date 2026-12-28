@@ -310,32 +310,68 @@ def _note_fp(store, state, name, account_id):
 
 
 def _install(store, state, root, grant, now_ms):
-    """把服务给的号落地：写备份、切过去、核对、删旧副本。成功返回 (True, 空, 空)，失败返回 (False, 原因, 代号)；
-    代号见 _match_region，只有 NO_REGION_PROFILE 一种。"""
+    """把服务给的号落地：写备份、切过去、核对、删旧副本。成功返回 (True, 空, 空, 空)，失败返回 (False, 原因, 代号, stray)；
+    代号见 _match_region，只有 NO_REGION_PROFILE 一种。stray 见 _drop_stray_full：完整包没装好、本机清不掉时是备份名。"""
     lease, cred = grant.get("lease"), grant.get("credential")
     if not isinstance(lease, dict) or not isinstance(cred, dict) or not lease.get("lease_id"):
-        return False, i18n.t("pool.agent_bad_grant"), ""
+        return False, i18n.t("pool.agent_bad_grant"), "", ""
     files = _unpack(cred)
     if files is None:
-        return False, i18n.t("pool.agent_bad_grant"), ""
+        return False, i18n.t("pool.agent_bad_grant"), "", ""
+    full = cred.get("kind") == "full"
     name = _local_name(store, state, lease.get("alias"), lease.get("account_id"))
     fresh = not store.exists(name)
     snap = switch_check.take(store)
     if not export_import._write_account(store, name, files):
-        return False, i18n.t("pool.agent_write_failed"), ""
-    ok, msg, _reverted = manual_switch.use_account_checked(store, name)
+        return False, i18n.t("pool.agent_write_failed"), "", ""
+    ok, msg, reverted = manual_switch.use_account_checked(store, name)
     if not ok:
-        if fresh:
+        # 完整包：use_account_checked 没退回去（拿不到留底、退回失败）时再照留底退一次，还不行就当场清掉
+        left = full and not reverted and (snap is None or switch_check.changed(store, snap)) \
+            and not switch_check.restore(store, snap)[0]
+        stray = _drop_stray_full(store, state, name) if left else ""
+        if fresh and not stray:
             store.remove_account(name)
-        return False, str(msg), ""
+        return False, str(msg), "", stray
     ok, why, code = _match_region(store, name, lease.get("region"))
     if not ok:
-        switch_check.restore(store, snap)       # 本机登录退回借号前的样子，借来的备份删掉
-        if fresh:
+        left = not switch_check.restore(store, snap)[0]       # 本机登录退回借号前的样子，借来的备份删掉
+        stray = _drop_stray_full(store, state, name) if full and left else ""
+        if fresh and not stray:
             store.remove_account(name)
-        return False, why or i18n.t("pool.agent_region_not_changed", region=lease.get("region")), code
+        return False, why or i18n.t("pool.agent_region_not_changed", region=lease.get("region")), code, stray
     _adopt(store, state, root, lease, cred, name, now_ms)
-    return True, "", ""
+    return True, "", "", ""
+
+
+def _full_name(lease):
+    """本机装着这个租约的完整包（含长期令牌）时的备份名：完整包租约的 local_name，或装号失败留下的 stray_full。"""
+    if not lease:
+        return ""
+    if lease.get("cred_kind") == "full" and lease.get("local_name"):
+        return lease["local_name"]
+    return lease.get("stray_full") or ""
+
+
+def _drop_stray_full(store, state, name):
+    """完整包装号失败、又退不回借号前的样子：kiro-cli 里留着这个号的长期令牌。按 drop_full_login 的规则当场清：
+    本机只有一个自己的号就切回它，否则退回未登录。清掉了返回空；还清不掉（或读不出）返回 name，
+    调用方留着备份、把它记进借号名单和临时租约的 stray_full，收回、移出、卸载时再清。"""
+    try:
+        own = [n for n in store.names() if n not in state["borrowed"] and n != name]
+        if not (len(own) == 1 and manual_switch.use_account_checked(store, own[0])[0]):
+            switch_check.restore(store, switch_check.EMPTY_SNAP)
+    except Exception:
+        pass
+    try:
+        rt = (_row_json(store.login_rows(name), keychain_token_row) or {}).get("refresh_token")
+        if not rt or (_row_json(store.login_rows(), keychain_token_row) or {}).get("refresh_token") != rt:
+            return ""
+    except Exception:
+        pass        # 读不出：当作还在
+    if name not in state["borrowed"]:
+        state["borrowed"].append(name)
+    return name
 
 
 def _adopt(store, state, root, lease, cred, name, now_ms):
@@ -490,9 +526,10 @@ class _Tick:
     def drop_full_login(self, lease):
         """完整包租约（含长期令牌，kiro-cli 会一直刷新下去）被收回、号被移出：本机登着的就是这个借来的号时，
         本机登录退回借号前：本机只有一个自己的号就切回它，否则退回未登录。短期包租约不走这里（和以前一样）。"""
-        if not lease or lease.get("cred_kind") != "full" or not lease.get("local_name"):
+        name = _full_name(lease)
+        if not name:
             return
-        name = lease["local_name"]
+        lease = dict(lease, local_name=name)
         try:
             if not (_same_account(self.store, name) or self.live_is_borrowed(lease)):
                 return
@@ -645,7 +682,8 @@ class _Tick:
             pool_usage.commit(self.cursor, self.report["report_id"])
 
     def grant(self, data, key):
-        ok, why, code = _install(self.store, self.state, self.root, data, int(self.clock() * 1000))
+        old = self.state["lease"] or {}
+        ok, why, code, stray = _install(self.store, self.state, self.root, data, int(self.clock() * 1000))
         save_state(self.state, self.root)
         if ok:
             self.say(key, alias=self.state["lease"]["alias"])
@@ -663,6 +701,11 @@ class _Tick:
             if new.get("lease_id"):
                 self.state["lease"] = {"lease_id": new["lease_id"], "account_id": new.get("account_id", ""),
                                        "alias": new.get("alias", ""), "local_name": "", "cred_version": None}
+                # 完整包没装好、本机又清不掉（_drop_stray_full）：记下备份名，收回、移出、卸载时照完整包租约清。
+                # 上一个临时租约留下的也接着记（它的备份还在借号名单里，本机可能退回的正是它）
+                stray = stray or (old.get("stray_full") if old.get("stray_full") in self.state["borrowed"] else "")
+                if stray:
+                    self.state["lease"]["stray_full"] = stray
             self.state["login_failed"] = login_dead
             self.state["install_failed"] = not login_dead
             save_state(self.state, self.root)
@@ -672,7 +715,7 @@ class _Tick:
         """账号被移出或暂停借出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。
         完整包租约例外：本机登录退回借号前、借来的备份当场删掉，不留长期令牌。"""
         lease = self.state["lease"]
-        if lease and lease.get("cred_kind") == "full":
+        if lease and (lease.get("cred_kind") == "full" or lease.get("stray_full")):
             self.drop_full_login(lease)
             _drop_borrowed(self.store, self.state, self.root)
         self.state["lease"] = None
@@ -1113,7 +1156,7 @@ def drop_full_for_leave(root=None, store=None):
     返回清了没有；出错不抛。"""
     try:
         lease = load_state(root).get("lease")
-        if not lease or lease.get("cred_kind") != "full":
+        if not lease or (lease.get("cred_kind") != "full" and not lease.get("stray_full")):
             return False
         t = _Tick(lambda _m: None, root, None, store, None, time.time)
         t.drop_full_login(t.state["lease"])

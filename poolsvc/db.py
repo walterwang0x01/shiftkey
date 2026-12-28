@@ -222,6 +222,10 @@ CREATE TABLE IF NOT EXISTS device_relogin_marks (  -- 设备令牌模式下多�
   version INTEGER NOT NULL,
   at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS device_recoveries (    -- 设备令牌模式下回传把计数标的「需重新登录」自动恢复的时刻（冷却期用）
+  account_id TEXT PRIMARY KEY,
+  at REAL NOT NULL
+);
 """
 
 
@@ -492,7 +496,7 @@ def delete_account(conn, account_id: str) -> bool:
         conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
     conn.execute("DELETE FROM handoffs WHERE account_id=? OR target_account=?", (account_id, account_id))
     conn.execute("DELETE FROM config WHERE key=?", ("review_until:" + account_id,))
-    for table in ("full_grants", "device_fail_reports", "device_relogin_marks"):
+    for table in ("full_grants", "device_fail_reports", "device_relogin_marks", "device_recoveries"):
         conn.execute("DELETE FROM %s WHERE account_id=?" % table, (account_id,))
     conn.execute("DELETE FROM device_logins WHERE account_id=? OR result_account_id=?", (account_id, account_id))
     return conn.execute("DELETE FROM accounts WHERE id=?", (account_id,)).rowcount == 1

@@ -115,7 +115,7 @@ class RegistrationTest(D.DeviceCase):
             db.write_account_token(self.conn, self.key, self.aid, json.dumps(new), now=self.clock.now())
 
     def test_old_registration_push_rejected(self):
-        st, js = self.push_back("p1-d1", self.lid, D.cred("a", 1_700_009_000, access="ACCESS-OLDREG"))
+        st, js = self.push_back("p1-d1", self.lid, D.cred("a", 1_700_007_000, access="ACCESS-OLDREG"))
         self.assertEqual((st, js["accepted"], js["reason"]), (200, False, "registration_mismatch"))
         self.assertEqual(short_token.client_id_of(self.stored(self.aid)), "CID-NEW")
         self.assertEqual(D.token_json(self.stored(self.aid))["access_token"], "ACCESS-NEWREG")

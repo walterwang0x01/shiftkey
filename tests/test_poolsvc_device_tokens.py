@@ -107,13 +107,13 @@ class AcceptUpdateTest(D.DeviceCase):
             results.append(resp.status)
             c.close()
 
-        ts = [threading.Thread(target=go, args=(e,)) for e in (1_700_009_000, 1_700_008_000, 1_700_007_000)]
+        ts = [threading.Thread(target=go, args=(e,)) for e in (1_700_007_000, 1_700_006_000, 1_700_005_000)]
         for t in ts:
             t.start()
         for t in ts:
             t.join()
         self.assertEqual(results, [200, 200, 200])
-        self.assertEqual(short_token.package_version(self.stored(self.aid)), 1_700_009_000)
+        self.assertEqual(short_token.package_version(self.stored(self.aid)), 1_700_007_000)
 
 
 class RenewCredentialTest(D.DeviceCase):
@@ -310,6 +310,94 @@ class PremiseBrokenTest(D.DeviceCase):
             db.set_account_status(self.conn, self.aid, "relogin", now=self.clock.now())
         self.push_back("p1-d1", self.leases["p1-d1"][0], D.cred("a", 1_700_007_200))
         self.assertEqual(self.status(self.aid), "relogin")
+
+
+class RecoverLoopTest(D.DeviceCase):
+    """Y-2：前提不成立时每个刷新周期都有一段「一台已刷新、还没回传」的窗口，另外两台拿旧包报失效凑满 N 台。
+    回传自动恢复过一次后，冷却期内的失效报告只算设备的问题，不再「标记 → 恢复 → 再标记」。"""
+
+    def setUp(self):
+        super().setUp()
+        self.person("p1", devices=("d1", "d2", "d3"))
+        self.aid = self.account("a", expires_at=1_700_003_600)
+        self.leases = {}
+        for d in ("p1-d1", "p1-d2", "p1-d3"):
+            st, js = self.acquire(d)
+            self.leases[d] = [js["lease"]["lease_id"], js["credential"]["version"]]
+
+    def report_fail(self, dev):
+        lid, ver = self.leases[dev]
+        return self.renew(dev, lid, credential_version=ver, login_error={"kind": "login_failed"})
+
+    def cycle(self, i, exp):
+        devs = sorted(self.leases)
+        refresher = devs[i % 3]
+        with self.assertLogs("poolsvc", "WARNING"):
+            for d in devs:
+                if d != refresher:
+                    self.report_fail(d)
+        st, js = self.push_back(refresher, self.leases[refresher][0], D.cred("a", exp, access="ACCESS-%d" % i))
+        self.assertEqual((st, js["accepted"]), (200, True), i)
+        self.leases[refresher][1] = exp
+        for d in devs:      # 另外两台下一次续租拿到重发的新包、装上
+            if d != refresher:
+                st, js = self.renew(d, self.leases[d][0], credential_version=self.leases[d][1])
+                self.assertEqual(js["credential"]["version"], exp, (i, d))
+                self.leases[d][1] = exp
+        self.clock.advance(3600)      # 每个周期一小时：包的超前量保持在 MAX_AHEAD_SECS 以内
+
+    def test_three_cycles_mark_and_recover_at_most_once(self):
+        for i in range(3):
+            self.cycle(i, 1_700_007_200 + 3600 * i)
+        self.assertEqual(len(self.audits("account_relogin")), 1)
+        self.assertEqual(len(self.audits("account_recovered")), 1)
+        self.assertEqual(self.status(self.aid), "available")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='token_invalid'").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM device_fail_reports").fetchone()[0], 0)
+        rows = self.conn.execute("SELECT * FROM device_recoveries").fetchall()
+        self.assertEqual([r[0] for r in rows], [self.aid])
+        self.assertNotIn("SECRET", json.dumps(rows))
+
+    def test_counting_resumes_after_cooldown(self):
+        self.cycle(0, 1_700_007_200)
+        self.conn.execute("UPDATE device_recoveries SET at=at-?", (device_tokens.RECOVER_COOLDOWN_SECS,))   # 冷却期已过（租约还在）
+        self.report_fail("p1-d2")
+        self.report_fail("p1-d3")
+        self.assertEqual(self.status(self.aid), "relogin")
+        self.assertEqual(len(self.audits("account_relogin")), 2)
+
+    def test_mode_switch_clears_cooldown(self):
+        self.cycle(0, 1_700_007_200)
+        from poolsvc import token_mode
+        with db.tx(self.conn):
+            token_mode.set_override(self.conn, self.app.cfg, self.aid, "central", "admin", self.clock.now())
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM device_recoveries").fetchone()[0], 0)
+
+
+class ClockAheadTest(D.DeviceCase):
+    """Y-3：包版本用的是设备时钟；超前号池现在 MAX_AHEAD_SECS（2 小时）以上的回传被拒，库里不变；范围内的照收。"""
+
+    def setUp(self):
+        super().setUp()
+        self.person("p1", devices=("d1", "d2"))
+        self.aid = self.account("a", expires_at=1_700_003_600)
+        self.lids = {d: self.acquire(d)[1]["lease"]["lease_id"] for d in ("p1-d1", "p1-d2")}
+
+    def test_three_hours_ahead_rejected_then_normal_device_accepted(self):
+        self.assertLessEqual(device_tokens.MAX_AHEAD_SECS, 7200)
+        now = self.clock.now()
+        before = self.stored(self.aid)
+        st, js = self.push_back("p1-d1", self.lids["p1-d1"], D.cred("a", int(now + 3 * 3600), access="ACCESS-FAST"))
+        self.assertEqual((st, js["accepted"], js["reason"]), (200, False, "bad_expiry"))
+        self.assertEqual(self.stored(self.aid), before)
+        st, js = self.push_back("p1-d2", self.lids["p1-d2"], D.cred("a", int(now + 5400), access="ACCESS-OK"))
+        self.assertEqual((js["accepted"], js["version"]), (True, int(now + 5400)))
+        self.assertEqual(D.token_json(self.stored(self.aid))["access_token"], "ACCESS-OK")
+
+    def test_within_limit_accepted(self):
+        exp = int(self.clock.now() + device_tokens.MAX_AHEAD_SECS - 60)
+        st, js = self.push_back("p1-d1", self.lids["p1-d1"], D.cred("a", exp))
+        self.assertEqual((js["accepted"], js["version"]), (True, exp))
 
 
 class _null:

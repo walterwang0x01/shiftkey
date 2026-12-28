@@ -22,6 +22,7 @@ _ACCOUNT_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _CODE_RE = re.compile(r"^[A-Z0-9-]{4,16}$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_DATA = 200000
+CLOCK_TEXT = "上报的令牌包过期时刻超前太多：目标机器的时钟可能不准（偏差超过约 1 小时），请校准时间后重试"
 LIST_SECS, LIST_MAX = 86400, 50
 
 
@@ -371,6 +372,9 @@ def result(req):
             if why == "account_mismatch" or (who_start and _norm_url(who_start[1]) != _norm_url(row["start_url"])):
                 reject = _reject(conn, row, ApiError(409, "account_mismatch", "上报的令牌包不是这个号的"),
                                  "上报的令牌包不是这个号的", who.person_id, now)
+            elif why == "bad_expiry":     # 版本用设备时钟：超前太多多半是目标机器时钟不准
+                reject = _reject(conn, row, ApiError(400, "credential_unsupported", CLOCK_TEXT),
+                                 CLOCK_TEXT, who.person_id, now)
             elif why is not None:
                 reject = _reject(conn, row, ApiError(400, "credential_unsupported", "上报的令牌包格式不对"),
                                  "上报的令牌包格式不对", who.person_id, now)

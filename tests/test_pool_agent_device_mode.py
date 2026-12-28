@@ -577,6 +577,79 @@ class UpgradeHalfWrittenTests(DeviceAgentCase):
         self.assertEqual(self.names(), ["mine"])
 
 
+class GrantHalfWrittenTests(DeviceAgentCase):
+    """Y-1：借号、换号收到完整包没装好又退不回借号前的样子时，kiro-cli 里不留没记账的长期令牌：
+    当场按 drop_full_login 的规则清；还清不掉时临时租约记 stray_full，收回、卸载时再清。短期包和退回成功时不变。"""
+
+    def kv_text(self):
+        return " ".join(bytes.fromhex(v).decode("utf-8", "replace") for v in read_kv(self.db).values())
+
+    def offer(self):
+        cred = full_cred("ACCESS-1", NOW + 3600)
+        self.know(cred)
+        self.pool.responses[ACQUIRE] = (200, {"lease": lease(), "credential": cred, "reading_stale": False}, {})
+
+    def test_region_and_restore_fail_cleared_at_once_then_revoked(self):
+        self.offer()
+        with mock.patch.object(pool_agent, "_match_region", return_value=(False, "x", "")), \
+                mock.patch.object(pool_agent.switch_check, "restore", return_value=(False, "x")):
+            self.tick()
+        st = pool_agent.load_state()
+        self.assertEqual((st["lease"]["local_name"], st["lease"].get("stray_full")), ("", None))
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.store.current()["email"], tpa.EMAIL_MINE)     # 切回了本机唯一的自有号
+        self.err(RENEW1, 409, "lease_revoked")
+        self.err(tpa.SWITCH1, 409, "lease_revoked")
+        self.tick()
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.names(), ["mine"])
+
+    def revert_failed(self, store, name):
+        """use_account_checked 替身：借来的号写进了本机、退不回去（REVERT_FAILED）；切回自有号也失败。"""
+        if name != "mine":
+            store.use_account(name)
+        return False, pool_agent.switch_check.outcome(pool_agent.switch_check.REVERT_FAILED, name, "x"), False
+
+    def stray(self):
+        self.offer()
+        with mock.patch.object(manual_switch, "use_account_checked", side_effect=self.revert_failed), \
+                mock.patch.object(pool_agent.switch_check, "restore", return_value=(False, "x")):
+            self.tick()
+        st = pool_agent.load_state()
+        self.assertEqual((st["lease"]["local_name"], st["lease"].get("cred_kind")), ("", None))
+        self.assertTrue(st["lease"]["stray_full"])
+        self.assertIn(st["lease"]["stray_full"], st["borrowed"])
+        self.assertIn("RT-ONE", self.kv_text())
+
+    def test_revert_failed_then_leave_clears(self):
+        self.stray()
+        self.assertTrue(pool_agent.drop_full_for_leave(store=self.store))
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.names(), ["mine"])
+        self.assertIsNone(pool_agent.load_state()["lease"])
+
+    def test_revert_failed_then_revoked_clears(self):
+        self.stray()
+        self.err(tpa.SWITCH1, 409, "lease_revoked")      # 下个周期照常申请换号（install_failed），号池说租约已收回
+        self.tick()
+        self.assertEqual(json.loads(self.calls(tpa.SWITCH1)[-1]["body"])["reason"], "manual")
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.assertEqual(self.names(), ["mine"])
+
+    def test_revert_ok_unchanged(self):
+        """对照组：退回成功时临时租约和以前一样（不记 full、不记 stray_full），下个周期照常申请换号。"""
+        self.offer()
+        with mock.patch.object(pool_agent, "_match_region", return_value=(False, "x", "")):
+            self.tick()
+        st = pool_agent.load_state()
+        self.assertEqual(st["lease"], {"lease_id": "L1", "account_id": "acct_aaaaaa111111", "alias": "a",
+                                       "local_name": "", "cred_version": None})
+        self.assertNotIn("RT-ONE", self.kv_text())
+        self.pool.requests.clear()
+        self.tick()
+        self.assertEqual(json.loads(self.calls(tpa.SWITCH1)[-1]["body"])["reason"], "manual")
+
+
 class StaleLiveTokenTests(DeviceAgentCase):
     """X-2：备份里是号池后来发的新包（本机令牌有效时只换了备份），本机旧长期令牌被 AWS 拒：先装上备份再读，
     读得到就不报失效（不进 N 台计数）；最新的包也被拒才报。"""

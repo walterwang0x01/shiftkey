@@ -324,6 +324,19 @@ class RejectTest(LoginCase):
         self.authorized(lid, aid)
         self.assertEqual(self.row(lid)["reason"], "这个号已移出号池，请在账号页先恢复")
 
+    def test_result_clock_ahead_rejected_with_reason(self):
+        """Y-3：设备登录结果的访问令牌过期时刻超前号池 3 小时（目标机器时钟偏快）：拒绝，待办失败原因说明时钟。"""
+        from poolsvc import routes_device_login
+        aid = self.account("a")
+        before = self.cipher(aid)
+        lid = self.start(account_id=aid)
+        self.waiting(lid)
+        self.authorized(lid, aid)
+        st, js = self.result(lid, D.cred("a", int(self.clock.now() + 3 * 3600)))
+        self.assertEqual((st, js["code"]), (400, "credential_unsupported"))
+        self.assertEqual((self.row(lid)["status"], self.row(lid)["reason"]), ("failed", routes_device_login.CLOCK_TEXT))
+        self.assertEqual(self.cipher(aid), before)
+
     def test_result_rejections_keep_cipher(self):
         """AC-8：各种拒绝后令牌密文字节不变、待办是带原因的终态、有 device_login_rejected 审计。"""
         aid = self.account("a")

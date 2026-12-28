@@ -3,6 +3,7 @@
 号池不能联网验证 device 号（号池不用它的长期令牌），所以：
 - 设备报失效时，先看它手里的包是不是比库里旧（旧就让它重装最新的，resend）；
 - 不旧才计数，窗口 W 秒内 N 台不同设备都报了才标「需重新登录」（marked），否则只算这台设备的问题（device）。
+  号被回传自动恢复后的冷却期（RECOVER_COOLDOWN_SECS，且不短于 W）内不计数，只算设备的问题，防止振荡。
 - 回传只收比库里过期时刻更晚的包，比较和写入在同一个 BEGIN IMMEDIATE 事务里（调用方开事务）。
 令牌只在函数参数和返回的包里，不进日志、审计、告警。所有函数都不开事务，调用方负责。
 """
@@ -14,7 +15,9 @@ import logging
 from . import alerts, audit, config, db, short_token, skex, token_mode
 
 log = logging.getLogger("poolsvc")
-MAX_AHEAD_SECS = 43200      # 回传/上报的访问令牌过期时刻最多比现在晚这么久，防止被一个很远的时刻钉死
+MAX_AHEAD_SECS = 7200       # 回传/上报的访问令牌过期时刻最多比号池现在晚这么久（访问令牌寿命 1 小时加 1 小时余量）：
+                            # 版本用的是设备时钟，时钟偏快的设备最多把库里版本钉住约 1 小时；偏得更多的包被拒（bad_expiry）
+RECOVER_COOLDOWN_SECS = 86400   # 回传自动恢复过一次后这么久（且不短于失效计数窗口）内，失效报告不再按多台设备计数
 RESEND_CAP = 3              # 同一台设备因版本落后连续被重发这么多次后，不再重发，按设备失败处理
 RESEND, MARKED, DEVICE = "resend", "marked", "device"
 
@@ -103,10 +106,17 @@ def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: st
             return RESEND
         log.warning("device_mode: resend cap account=%s device=%s", account_id, device_id)
         return DEVICE       # 手里的包本来就落后：只算这台设备的问题，不进 N 台计数（不能凭旧包把号标失效）
-    conn.execute("INSERT INTO device_fail_reports(account_id, device_id, at) VALUES (?,?,?) "
-                 "ON CONFLICT(account_id, device_id) DO UPDATE SET at=excluded.at", (account_id, device_id or "", now))
     n_need = int(config.get(conn, app.cfg, "device_fail_devices"))
     window = float(config.get(conn, app.cfg, "device_fail_window_secs"))
+    rec = conn.execute("SELECT at FROM device_recoveries WHERE account_id=?", (account_id,)).fetchone()
+    if rec is not None and now < rec[0] + max(RECOVER_COOLDOWN_SECS, window):
+        # 刚被回传自动恢复过：前提（刷新后旧长期令牌不作废）可能不成立，再计数会「标记→恢复→再标记」地振荡。
+        # 冷却期内只算这台设备的问题（relogin_guard 按设备暂停），不进 N 台计数
+        log.warning("device_mode: failure during recovery cooldown account=%s device=%s, "
+                    "refresh may invalidate old refresh tokens", account_id, device_id)
+        return DEVICE
+    conn.execute("INSERT INTO device_fail_reports(account_id, device_id, at) VALUES (?,?,?) "
+                 "ON CONFLICT(account_id, device_id) DO UPDATE SET at=excluded.at", (account_id, device_id or "", now))
     n = conn.execute("SELECT COUNT(DISTINCT device_id) FROM device_fail_reports WHERE account_id=? AND at >= ?",
                      (account_id, now - window)).fetchone()[0]
     if n < n_need:
@@ -205,6 +215,8 @@ def _recover_marked(conn, account_id: str, new_ver: int, now: float, actor: str)
     if mark is None or status is None or status[0] != "relogin" or new_ver <= mark[0]:
         return False
     db.set_account_status(conn, account_id, "available", now=now)      # 顺带清掉标记
+    conn.execute("INSERT INTO device_recoveries(account_id, at) VALUES (?,?) "
+                 "ON CONFLICT(account_id) DO UPDATE SET at=excluded.at", (account_id, now))     # 冷却期从这里算（见 on_login_failed）
     audit.write(conn, actor, "account_recovered", account_id, before={"status": "relogin", "version": mark[0]},
                 after={"status": "available", "why": "device_token_update", "version": new_ver}, now=now)
     log.warning("device_mode: recovered account=%s after newer package", account_id)

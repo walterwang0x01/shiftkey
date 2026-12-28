@@ -416,8 +416,17 @@ the account signs in and refreshes on the target machines instead; the pool only
   again; it only reports a failure when that bundle is rejected too. Machines that have nothing newer report
   failures, and once N of them do, the account is marked "needs
   re-login". As soon as a machine with the newer bundle pushes it back, the pool restores the account to
-  available (audited as `account_recovered`, version only). Two machines sharing the account may also keep
+  available (audited as `account_recovered`, version only). Automatic recovery is limited: for 24 hours after
+  one (and never shorter than `device_fail_window_secs`), failure reports for that account only pause the
+  reporting machines and no longer mark the account, and the pool logs a warning that the assumption may not
+  hold. If the account really stops working in that period, an admin has to handle it (for example, sign it
+  in again from the web UI). Two machines sharing the account may also keep
   handing it back and forth, each losing it for up to one renewal period (about 10 minutes).
+- **Target machine clocks must be accurate.** Bundle versions are the access-token expiry written by the
+  target machine's own clock. The pool rejects a pushed bundle or a local sign-in result whose expiry is more
+  than 2 hours ahead of the pool's clock (`bad_expiry`; the sign-in shows "the target machine's clock may be
+  wrong"), so a machine whose clock is off by more than about 1 hour cannot push back or sign in. A machine
+  whose clock runs fast by less than that can hold the stored version for at most about 1 hour.
 - Re-signing in an account that followed the global default pins it to `device`.
 - A local sign-in runs inside the `sk watch` cycle and can block it for up to 15 minutes (the code's
   lifetime); lease revocations and upgrade checks are handled after it ends.
@@ -762,8 +771,13 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
   号切到 `device` 后，当前所有持有它的机器在约一个续租周期内都会拿到完整包。
 - **如果刷新确实会作废旧长期令牌**（本模式依赖的前提不成立）：本机 kiro-cli 被拒的机器先把备份里号池后来发的新包装上再读一次，
   新包也被拒才报失效；没有更新的包可装的机器会报失效，凑够 N 台时号被标「需重新登录」；
-  一旦有拿着新包的机器回传，号池就把号恢复成可借（审计 `account_recovered`，只记版本）。两台机器共用一个号时
+  一旦有拿着新包的机器回传，号池就把号恢复成可借（审计 `account_recovered`，只记版本）。自动恢复有上限：
+  恢复后 24 小时内（且不短于 `device_fail_window_secs`），这个号的失效报告只暂停报告的那台设备、不再把号标失效，
+  号池日志里会警告前提可能不成立；这期间号若真的失效，需要管理员处理（例如在网页上对它重新登录）。两台机器共用一个号时
   还可能来回互相顶掉，每次最多掉一个续租周期（约 10 分钟）。
+- **目标机器的时钟要准**：令牌包的版本是目标机器按本机时钟写的访问令牌过期时刻。回传的包或本机登录结果的过期时刻
+  比号池时钟超前 2 小时以上时号池拒收（`bad_expiry`；本机登录显示「目标机器的时钟可能不准」），所以时钟偏差超过约 1 小时的
+  机器回传和本机登录都会被拒；偏快不到这个量的机器最多把库里的版本钉住约 1 小时。
 - 对跟随全局的号发起重新登录后，它会被单独标成 `device`。
 - 本机登录在 `sk watch` 的周期里同步进行，最长会占用 15 分钟（登录码的有效期）；这期间的收回租约、升级检查等到登录结束后才处理。
 - **登新号只能先把全局默认改成 `device`**：这会让所有跟随全局的号一起变成设备令牌模式，风险从一个号扩大到全池。
