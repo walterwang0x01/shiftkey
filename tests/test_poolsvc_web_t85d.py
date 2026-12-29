@@ -9,8 +9,8 @@ class WiringTest(unittest.TestCase):
     def test_accounts_device_column_names_users_and_summary_color(self):
         s = W.page("Accounts")
         self.assertIn("deviceUsers(a, lang)", s)
-        self.assertIn("{du.text}", s)
-        self.assertIn("du.tip", s)
+        self.assertIn("du.text ||", s)
+        self.assertIn("du.items.slice(0, DEV_LINES)", s)
         self.assertIn("<Alert type={summaryType(sum)}", s)
         self.assertNotIn("台在用`", s)
 

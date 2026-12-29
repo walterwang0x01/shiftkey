@@ -59,23 +59,34 @@ export function summarize(items) {
   };
 }
 
-// 「设备」列：谁在用。每台写「设备名（人名）」，同一台设备只写一次；某人没有设备名就只写人名。悬停给设备名清单
+// 「设备」列：谁在用。每台写「设备名 · 区域（人名）」，同一台设备只写一次；某人没有设备名就只写人名。悬停给设备名清单。
+// 区域取自这台设备的有效租约所在的区域（和「人员和设备」页「现在借的号（区域）」是同一个值）；没读到区域就不写。
+// items：逐台的 { device, person, region }，页面按行显示；device 为空表示这个人没有设备名。
 export function deviceUsers(a, lang) {
   const zh = lang === 'zh';
   const people = new Map();
+  const items = [];
   for (const s of a.slots || []) for (const u of s.users || []) {
     const cur = people.get(u.person_id) || { name: u.person_name, devices: [] };
-    for (const d of u.devices || []) if (!cur.devices.includes(d)) cur.devices.push(d);
+    for (const d of u.devices || []) if (!cur.devices.includes(d)) { cur.devices.push(d); items.push({ device: d, person: u.person_name, region: s.region || '' }); }
     people.set(u.person_id, cur);
   }
+  for (const [pid, p] of people) if (!p.devices.length) {
+    const s = (a.slots || []).find((x) => (x.users || []).some((u) => u.person_id === pid));
+    items.push({ device: '', person: p.name, region: (s && s.region) || '' });
+  }
   const n = a.device_count || 0;
-  if (n <= 0) return { text: '', tip: '' };
-  const paren = (d, name) => (zh ? `${d}（${name}）` : `${d} (${name})`);
-  const names = [...people.values()].flatMap((p) => (p.devices.length ? p.devices.map((d) => paren(d, p.name)) : [p.name]));
+  if (n <= 0) return { text: '', tip: '', items: [] };
+  const paren = (it) => {
+    const head = it.device ? (it.region ? it.device + ' · ' + it.region : it.device) : '';
+    if (!head) return it.person;
+    return zh ? `${head}（${it.person}）` : `${head} (${it.person})`;
+  };
+  const names = items.map(paren);
   const sep = zh ? '、' : ', ';
   const text = zh ? `${n} 台` + (names.length ? '：' + names.join(sep) : '在用') : `${n} in use` + (names.length ? ': ' + names.join(sep) : '');
   const devs = [...people.values()].flatMap((p) => p.devices);
-  return { text, tip: devs.join(sep) };
+  return { text, tip: devs.join(sep), items };
 }
 
 // 顶部摘要只在超额或有号到停借线时变黄，平时是蓝色
