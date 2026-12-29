@@ -12,6 +12,7 @@ import { takeFocus } from '../lib/focus.js';
 import { leaseEndText } from '../lib/lease.js';
 
 const FAINT = '#bfbfbf';
+const DEV_LINES = 4;
 
 const BASE = '/api/v1/admin/accounts/';
 
@@ -143,11 +144,21 @@ export default function Accounts() {
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
       sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
     { title: t('设备', 'Devices'), key: 'dev', width: 240, sorter: (a, b) => a.device_count - b.device_count, render: (_, a) => { const du = deviceUsers(a, lang); return (
-      <Tooltip title={(du.tip ? du.tip + ' · ' : '') + t(`每个号最多 ${a.max_devices} 台`, `At most ${a.max_devices} devices per account`)}>
-        <span data-testid={'accounts-lend-' + a.account_id} style={{ display: 'inline-block', minWidth: 48 }}>
-          {du.text}
-          {a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}
-        </span></Tooltip>); } },
+      <Tooltip title={(du.items.length ? du.items.map((it) => [it.device || it.person, it.region].filter(Boolean).join(' · ')).join('、') + ' · ' : '') + t(`每个号最多 ${a.max_devices} 台`, `At most ${a.max_devices} devices per account`)}>
+        <div data-testid={'accounts-lend-' + a.account_id} style={{ minWidth: 48, maxWidth: '100%' }}>
+          {du.items.length === 0 && <span>{du.text || <span style={{ color: FAINT }}>--</span>}</span>}
+          {du.items.length > 0 && <div>{t(`${a.device_count} 台`, `${a.device_count} in use`)}
+            {a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}</div>}
+          {du.items.slice(0, DEV_LINES).map((it, i) => (
+            <div key={i} data-testid="accounts-dev-line" title={[it.device, it.region ? regionName(it.region, lang) : '', it.person].filter(Boolean).join(' · ')}
+              style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, fontSize: 12 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: '0 1 auto' }}>{it.device || it.person}</span>
+              {it.device && it.region ? <Tag bordered={false} style={{ margin: 0, flex: 'none' }} data-testid="accounts-dev-region">{it.region}</Tag> : null}
+              {it.device ? <span style={{ color: FAINT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: '0 100 auto' }}>{it.person}</span> : null}
+            </div>))}
+          {du.items.length > DEV_LINES && <div style={{ fontSize: 12, color: FAINT }}>{t(`另 ${du.items.length - DEV_LINES} 台，悬停看全部`, `+${du.items.length - DEV_LINES} more, hover for all`)}</div>}
+          {du.items.length === 0 && a.why === 'devices_full' && <Tag color="warning" bordered={false} style={{ marginLeft: 4 }}>{t('已满', 'Full')}</Tag>}
+        </div></Tooltip>); } },
     { title: t('上次借出', 'Last lent out'), dataIndex: 'last_borrowed_at', width: 120, sorter: (a, b) => Date.parse(a.last_borrowed_at || 0) - Date.parse(b.last_borrowed_at || 0), render: (v) => <Tooltip title={t('上次把这个号借给设备的时间，不代表现在还在借', 'When this account was last lent to a device. It does not mean it is still lent')}>{v ? <span>{ago(v, lang)}</span> : <span style={{ color: FAINT }}>--</span>}</Tooltip> },
     ...(isAdmin ? [{ title: '', key: 'op', width: 64, fixed: mobile ? undefined : 'right', render: (_, a) => (
       <Dropdown trigger={['click']} menu={{ items: a.removed ? [
