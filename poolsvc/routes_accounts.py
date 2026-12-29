@@ -93,6 +93,7 @@ def _store(req, item) -> str:
     created = db.upsert_account(conn, req.app.key, aid, item["alias"], json.dumps(cred), now=now,
                                 tags=item["labels"])
     device_tokens.clear_failures(conn, aid)     # 重新入池：设备令牌模式的失效报告作废
+    device_tokens.clear_recovery(conn, aid)     # 自动恢复的冷却期也作废
     q = item["quota"]
     if q:
         db.update_account_usage(conn, aid, used=q.get("used", 0), quota_limit=q.get("limit", 0),

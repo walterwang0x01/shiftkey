@@ -64,15 +64,16 @@ def _day_start(now: float) -> float:
     return d.timestamp()
 
 
-def open_alert(conn, kind: str, target: str, now: float, *, dedup: str) -> bool:
+def open_alert(conn, kind: str, target: str, now: float, *, dedup: str, after_recovery: bool = False) -> bool:
     """按已有规则原子地开一条告警。
 
     dedup 为 open/hour/day，分别保持原来 OPEN_ONCE、租约路由和批处理的语义。
     token_invalid 另加恢复后的短冷却，防止同一号在恢复和失效之间抖动时反复发卡。
+    after_recovery=True：调用方保证这次失效不会再自动恢复（设备令牌模式冷却期内的标记），不受这个短冷却限制。
     """
     if dedup not in {"open", "hour", "day"}:
         raise ValueError("unknown alert dedup: %s" % dedup)
-    if kind == TOKEN_INVALID:
+    if kind == TOKEN_INVALID and not after_recovery:
         row = conn.execute("SELECT 1 FROM alerts WHERE type=? AND target=? AND handled_at IS NOT NULL "
                            "AND handled_at > ? LIMIT 1", (kind, target, now - ALERT_COOLDOWN_SECS)).fetchone()
         if row is not None:

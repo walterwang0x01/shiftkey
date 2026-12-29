@@ -313,8 +313,9 @@ class PremiseBrokenTest(D.DeviceCase):
 
 
 class RecoverLoopTest(D.DeviceCase):
-    """Y-2：前提不成立时每个刷新周期都有一段「一台已刷新、还没回传」的窗口，另外两台拿旧包报失效凑满 N 台。
-    回传自动恢复过一次后，冷却期内的失效报告只算设备的问题，不再「标记 → 恢复 → 再标记」。"""
+    """前提不成立时每个刷新周期都有一段「一台已刷新、还没回传」的窗口，另外两台拿旧包报失效凑满 N 台。
+    第一次：标「需重新登录」并告警，之后回传更新的包自动恢复一次。
+    自动恢复后的冷却期内再凑满 N 台：照常标记并告警（R6），但不再自动恢复，只能管理员重新登录解除，不会振荡。"""
 
     def setUp(self):
         super().setUp()
@@ -346,17 +347,54 @@ class RecoverLoopTest(D.DeviceCase):
                 self.leases[d][1] = exp
         self.clock.advance(3600)      # 每个周期一小时：包的超前量保持在 MAX_AHEAD_SECS 以内
 
-    def test_three_cycles_mark_and_recover_at_most_once(self):
-        for i in range(3):
-            self.cycle(i, 1_700_007_200 + 3600 * i)
+    def token_alerts(self):
+        return self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='token_invalid'").fetchone()[0]
+
+    def alert_job_resolves(self):
+        """告警任务看到号恢复成可借后把 token_invalid 收尾（handled）。这里直接模拟那一步。"""
+        self.conn.execute("UPDATE alerts SET handled=1, handled_at=? WHERE type='token_invalid' AND handled=0",
+                          (self.clock.now(),))
+
+    def marks(self):
+        return self.conn.execute("SELECT COUNT(*) FROM device_relogin_marks WHERE account_id=?",
+                                 (self.aid,)).fetchone()[0]
+
+    def test_first_mark_recovers_once(self):
+        self.cycle(0, 1_700_007_200)
         self.assertEqual(len(self.audits("account_relogin")), 1)
         self.assertEqual(len(self.audits("account_recovered")), 1)
         self.assertEqual(self.status(self.aid), "available")
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='token_invalid'").fetchone()[0], 1)
+        self.assertEqual(self.token_alerts(), 1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM device_fail_reports").fetchone()[0], 0)
         rows = self.conn.execute("SELECT * FROM device_recoveries").fetchall()
         self.assertEqual([r[0] for r in rows], [self.aid])
         self.assertNotIn("SECRET", json.dumps(rows))
+
+    def test_mark_in_cooldown_alerts_and_does_not_recover(self):
+        """验证门 C15 的场景：自动恢复过一次后 24 小时内，N 台设备拿最新版本报失效。"""
+        self.cycle(0, 1_700_007_200)
+        self.alert_job_resolves()          # 第一次的告警已收尾：6 小时内按老规则不会再发卡
+        with self.assertLogs("poolsvc", "WARNING") as cm:
+            self.report_fail("p1-d2")
+            self.report_fail("p1-d3")
+        self.assertTrue(any("during recovery cooldown" in m for m in cm.output), cm.output)
+        self.assertEqual(self.status(self.aid), "relogin")
+        relogins = self.audits("account_relogin")
+        self.assertEqual(len(relogins), 2)
+        self.assertIn("不再自动恢复", json.dumps(relogins[-1], ensure_ascii=False))
+        self.assertEqual(self.token_alerts(), 2)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='token_invalid' AND handled=0")
+                         .fetchone()[0], 1)
+        self.assertEqual(self.marks(), 0)          # 没有自动恢复标记
+        # 拿着更新包的设备回传：包照收，号仍停在「需重新登录」，不再自动恢复
+        st, js = self.push_back("p1-d1", self.leases["p1-d1"][0], D.cred("a", 1_700_009_000, access="ACCESS-X"))
+        self.assertEqual(self.status(self.aid), "relogin")
+        self.assertEqual(len(self.audits("account_recovered")), 1)
+        # 告警任务跑一轮：号还是 relogin，告警保持未处理
+        from poolsvc import alerts
+        alerts.check_alerts(self.conn, self.app, self.clock.now())
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alerts WHERE type='token_invalid' AND handled=0")
+                         .fetchone()[0], 1)
 
     def test_counting_resumes_after_cooldown(self):
         self.cycle(0, 1_700_007_200)
@@ -365,6 +403,21 @@ class RecoverLoopTest(D.DeviceCase):
         self.report_fail("p1-d3")
         self.assertEqual(self.status(self.aid), "relogin")
         self.assertEqual(len(self.audits("account_relogin")), 2)
+        self.assertEqual(self.marks(), 1)          # 冷却期过了：这次标记又可以被回传自动恢复
+
+    def test_admin_reimport_clears_cooldown(self):
+        self.cycle(0, 1_700_007_200)
+        st, js = self.web("POST", "/api/v1/admin/accounts/import", {"items": [
+            {"account_id": self.aid, "alias": "a", "credential": D.cred("a", 1_700_007_200 + 1800, access="ACCESS-ADMIN")}]})
+        self.assertEqual((st, js["results"][0]["result"]), (200, "updated"), js)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM device_recoveries").fetchone()[0], 0)
+
+    def test_clear_recovery_only_touches_that_account(self):
+        self.cycle(0, 1_700_007_200)
+        self.conn.execute("INSERT INTO device_recoveries(account_id, at) VALUES ('other', ?)", (self.clock.now(),))
+        with db.tx(self.conn):
+            device_tokens.clear_recovery(self.conn, self.aid)
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT account_id FROM device_recoveries")], ["other"])
 
     def test_mode_switch_clears_cooldown(self):
         self.cycle(0, 1_700_007_200)

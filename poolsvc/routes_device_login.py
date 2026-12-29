@@ -437,6 +437,7 @@ def _success(req, row, aid, acct, stored, body, region, report) -> dict:
                     {"override": "device", "effective": "device", "via": "device_login"}, now=now)
     device_tokens.record_grant(conn, aid, who.device_id, version, held=1, now=now)
     device_tokens.clear_failures(conn, aid)
+    device_tokens.clear_recovery(conn, aid)       # 管理员发起的重新登录：自动恢复的冷却期作废
     lease_id, lease = None, None
     if after_status == "available":
         sc = routes_lease._cfg(req)

@@ -188,6 +188,7 @@ def confirm(req):
         was_removed = exists and db.account_removed(conn, aid)
         result = _save(conn, req.app.key, item, now)
         device_tokens.clear_failures(conn, aid)     # 重新登录入池：设备令牌模式的失效报告作废
+        device_tokens.clear_recovery(conn, aid)     # 自动恢复的冷却期也作废
         for p in cur["profiles"]:       # 额度按区域分槽记（核心线的槽模型），一个区域一行
             if p["used"] is not None:
                 db.update_account_usage(conn, aid, used=p["used"], quota_limit=p["limit"], overage=p["overage"] or 0,

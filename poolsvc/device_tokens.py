@@ -3,7 +3,9 @@
 号池不能联网验证 device 号（号池不用它的长期令牌），所以：
 - 设备报失效时，先看它手里的包是不是比库里旧（旧就让它重装最新的，resend）；
 - 不旧才计数，窗口 W 秒内 N 台不同设备都报了才标「需重新登录」（marked），否则只算这台设备的问题（device）。
-  号被回传自动恢复后的冷却期（RECOVER_COOLDOWN_SECS，且不短于 W）内不计数，只算设备的问题，防止振荡。
+  多台设备计数标的「需重新登录」，之后有设备回传比标记时更新的包就自动恢复（前提不成立时是别的设备拿旧包报的失效）。
+  自动恢复过一次后的冷却期（RECOVER_COOLDOWN_SECS，且不短于 W）内照常计数、标记、告警，但这次标记不再自动恢复，
+  只能由管理员重新登录（或切模式）解除，这样不会「标记 → 恢复 → 再标记」地振荡，也不会漏掉告警。
 - 回传只收比库里过期时刻更晚的包，比较和写入在同一个 BEGIN IMMEDIATE 事务里（调用方开事务）。
 令牌只在函数参数和返回的包里，不进日志、审计、告警。所有函数都不开事务，调用方负责。
 """
@@ -17,7 +19,7 @@ from . import alerts, audit, config, db, short_token, skex, token_mode
 log = logging.getLogger("poolsvc")
 MAX_AHEAD_SECS = 7200       # 回传/上报的访问令牌过期时刻最多比号池现在晚这么久（访问令牌寿命 1 小时加 1 小时余量）：
                             # 版本用的是设备时钟，时钟偏快的设备最多把库里版本钉住约 1 小时；偏得更多的包被拒（bad_expiry）
-RECOVER_COOLDOWN_SECS = 86400   # 回传自动恢复过一次后这么久（且不短于失效计数窗口）内，失效报告不再按多台设备计数
+RECOVER_COOLDOWN_SECS = 86400   # 回传自动恢复过一次后这么久（且不短于失效计数窗口）内，再被计数标的「需重新登录」不再自动恢复
 RESEND_CAP = 3              # 同一台设备因版本落后连续被重发这么多次后，不再重发，按设备失败处理
 RESEND, MARKED, DEVICE = "resend", "marked", "device"
 
@@ -109,12 +111,7 @@ def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: st
     n_need = int(config.get(conn, app.cfg, "device_fail_devices"))
     window = float(config.get(conn, app.cfg, "device_fail_window_secs"))
     rec = conn.execute("SELECT at FROM device_recoveries WHERE account_id=?", (account_id,)).fetchone()
-    if rec is not None and now < rec[0] + max(RECOVER_COOLDOWN_SECS, window):
-        # 刚被回传自动恢复过：前提（刷新后旧长期令牌不作废）可能不成立，再计数会「标记→恢复→再标记」地振荡。
-        # 冷却期内只算这台设备的问题（relogin_guard 按设备暂停），不进 N 台计数
-        log.warning("device_mode: failure during recovery cooldown account=%s device=%s, "
-                    "refresh may invalidate old refresh tokens", account_id, device_id)
-        return DEVICE
+    in_cooldown = rec is not None and now < rec[0] + max(RECOVER_COOLDOWN_SECS, window)
     conn.execute("INSERT INTO device_fail_reports(account_id, device_id, at) VALUES (?,?,?) "
                  "ON CONFLICT(account_id, device_id) DO UPDATE SET at=excluded.at", (account_id, device_id or "", now))
     n = conn.execute("SELECT COUNT(DISTINCT device_id) FROM device_fail_reports WHERE account_id=? AND at >= ?",
@@ -122,16 +119,24 @@ def on_login_failed(conn, app, account_id: str, device_id, now: float, actor: st
     if n < n_need:
         return DEVICE
     status = conn.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
-    db.set_account_status(conn, account_id, "relogin", now=now)
-    # 记下这是设备计数标的、当时库里的版本：之后有设备回传更新的包就自动恢复（见 accept_update）
-    conn.execute("INSERT INTO device_relogin_marks(account_id, version, at) VALUES (?,?,?) ON CONFLICT(account_id) "
-                 "DO UPDATE SET version=excluded.version, at=excluded.at", (account_id, int(stored_ver or 0), now))
+    db.set_account_status(conn, account_id, "relogin", now=now)       # 顺带清掉旧的自动恢复标记
+    why = "%d 台设备在 %d 秒内都报登录失效（设备令牌模式）" % (n, int(window))
+    if in_cooldown:
+        # 刚被回传自动恢复过又凑满 N 台：前提（刷新后旧长期令牌不作废）多半不成立，再自动恢复会「标记→恢复→再标记」地振荡。
+        # 不写自动恢复标记：号停在「需重新登录」，只能管理员重新登录或切模式解除；告警照发
+        why += "；自动恢复后 %d 小时内再次失效，不再自动恢复" % (max(RECOVER_COOLDOWN_SECS, window) // 3600)
+        log.warning("device_mode: marked relogin during recovery cooldown account=%s devices=%d, no auto recovery; "
+                    "refresh may invalidate old refresh tokens", account_id, n)
+    else:
+        # 记下这是设备计数标的、当时库里的版本：之后有设备回传更新的包就自动恢复（见 accept_update）
+        conn.execute("INSERT INTO device_relogin_marks(account_id, version, at) VALUES (?,?,?) ON CONFLICT(account_id) "
+                     "DO UPDATE SET version=excluded.version, at=excluded.at", (account_id, int(stored_ver or 0), now))
+        log.warning("device_mode: marked relogin account=%s devices=%d", account_id, n)
     audit.write(conn, actor, "account_relogin", account_id, before={"status": status[0] if status else None},
-                after={"status": "relogin", "why": "%d 台设备在 %d 秒内都报登录失效（设备令牌模式）" % (n, int(window))},
-                now=now)
-    alerts.open_alert(conn, "token_invalid", account_id, now, dedup="hour")
+                after={"status": "relogin", "why": why}, now=now)
+    # 冷却期内的这次标记不会自动恢复，不存在抖动，不受 token_invalid 恢复后 6 小时不再发卡的限制
+    alerts.open_alert(conn, "token_invalid", account_id, now, dedup="hour", after_recovery=in_cooldown)
     clear_failures(conn, account_id)
-    log.warning("device_mode: marked relogin account=%s devices=%d", account_id, n)
     return MARKED
 
 
@@ -205,6 +210,11 @@ def accept_update(conn, app, account_id: str, device_id, credential: dict, now: 
     clear_failures(conn, account_id)
     _recover_marked(conn, account_id, new_ver, now, actor)
     return out(True, "ok")
+
+
+def clear_recovery(conn, account_id: str) -> None:
+    """管理员重新登录（或重新入池）了这个号：自动恢复的冷却期作废，之后再被计数标失效时照常可以自动恢复一次。"""
+    conn.execute("DELETE FROM device_recoveries WHERE account_id=?", (account_id,))
 
 
 def _recover_marked(conn, account_id: str, new_ver: int, now: float, actor: str) -> bool:
