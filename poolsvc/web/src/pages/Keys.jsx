@@ -17,9 +17,11 @@ const STATUS_TAG = {
 export default function Keys() {
   const { t, isAdmin } = useApp();
   const { message } = AntApp.useApp();
-  const list = useLoad(() => api('/api/v1/admin/keys'), []);
-  const devs = useLoad(() => api('/api/v1/admin/key-devices'), []);
-  const settings = useLoad(() => api('/api/v1/admin/keys/settings'), []);
+  const en = useLoad(() => api('/api/v1/admin/keys/enabled'), []);
+  const enabled = !!(en.data && en.data.enabled);
+  const list = useLoad(() => (enabled ? api('/api/v1/admin/keys') : Promise.resolve({ items: [] })), [enabled]);
+  const devs = useLoad(() => (enabled ? api('/api/v1/admin/key-devices') : Promise.resolve({ items: [] })), [enabled]);
+  const settings = useLoad(() => (enabled ? api('/api/v1/admin/keys/settings') : Promise.resolve({ items: null })), [enabled]);
 
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState({ alias: '', apiKey: '', limit: 1000, resetDay: '', confirmOff: false, models: '' });
@@ -42,7 +44,7 @@ export default function Keys() {
     try {
       await fn();
       if (okText) message.success(okText);
-      list.reload(); devs.reload(); settings.reload();
+      en.reload(); list.reload(); devs.reload(); settings.reload();
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -105,17 +107,24 @@ export default function Keys() {
 
   return (
     <Page title={t('Key 账号', 'Keys')} desc={t('管理 Kiro API Key（ksk_），给服务器上的无头 kiro-cli 按租约下发；每把 Key 同一时刻只借给一个执行者。', 'Manage Kiro API keys for headless kiro-cli; one active lease per key.')}
-      loading={list.loading && !list.data} error={list.error} onRetry={list.reload} data-testid="keys-page">
+      loading={en.loading && !en.data} error={en.error} onRetry={en.reload} data-testid="keys-page">
       <Card style={{ marginBottom: 16 }} title={t('总开关', 'Master switch')}>
         <Space wrap size="large">
-          <Switch checked={!!(cfgForm && cfgForm.keypool_enabled)} disabled={!isAdmin || busy}
+          <Switch checked={enabled} disabled={!isAdmin || busy}
             checkedChildren={t('开', 'On')} unCheckedChildren={t('关', 'Off')}
             onChange={(on) => run(() => api('/api/v1/admin/keys/settings', { method: 'PUT', body: { changes: { keypool_enabled: on ? 1 : 0 } } }))} />
-          <Button type="primary" disabled={!isAdmin} onClick={() => { setAddOpen(true); }}>{t('添加 Key', 'Add key')}</Button>
-          <Button onClick={() => { list.reload(); }}>{t('刷新', 'Refresh')}</Button>
+          {enabled && <Button type="primary" disabled={!isAdmin} onClick={() => { setAddOpen(true); }}>{t('添加 Key', 'Add key')}</Button>}
+          {enabled && <Button onClick={() => { list.reload(); }}>{t('刷新', 'Refresh')}</Button>}
         </Space>
       </Card>
 
+      {!enabled && (
+        <Alert type="info" showIcon data-testid="keys-disabled-hint"
+          message={t('Key 池当前关闭', 'Key pool is off')}
+          description={t('打开上面的总开关后，才会出现 Key 列表、Key 设置与执行端专用设备令牌。默认关闭，不影响原有登录账号池。', 'Turn on the master switch above to manage keys, settings and runner tokens. It is off by default and does not affect the existing login account pool.')} />
+      )}
+
+      {enabled && (<>
       <Card title={t('Key 列表', 'Keys list')} data-testid="keys-table">
         <Table size="middle" rowKey="id" dataSource={list.data ? list.data.items : []} columns={columns} pagination={false} scroll={{ x: 1150 }} />
       </Card>
@@ -130,14 +139,39 @@ export default function Keys() {
             <span>{t('单租约最长秒数', 'Max lease secs')} <InputNumber min={300} step={600} value={cfgForm.keypool_max_lease_secs} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_max_lease_secs: v })} /></span>
             <span>{t('跨 Key 续会话', 'Resume across keys')} <Switch checked={!!cfgForm.keypool_resume_across_keys} disabled={!isAdmin} onChange={(on) => setCfgForm({ ...cfgForm, keypool_resume_across_keys: on ? 1 : 0 })} /></span>
             <span>{t('模型未知不借', 'Require known models')} <Switch checked={!!cfgForm.keypool_require_models_known} disabled={!isAdmin} onChange={(on) => setCfgForm({ ...cfgForm, keypool_require_models_known: on ? 1 : 0 })} /></span>
+            <span>{t('同 Key 最小间隔秒', 'Min interval secs')} <InputNumber min={0} step={5} value={cfgForm.keypool_min_interval_secs} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_min_interval_secs: v })} /></span>
+            <span>{t('启动随机延迟上限秒', 'Start jitter secs')} <InputNumber min={0} step={5} value={cfgForm.keypool_start_jitter_secs} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_start_jitter_secs: v })} /></span>
+            <span>{t('出口 IP 告警上限', 'Max egress IPs')} <InputNumber min={0} value={cfgForm.keypool_egress_max_ips} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_egress_max_ips: v })} /></span>
+            <span>{t('IP 统计窗口秒', 'IP window secs')} <InputNumber min={60} step={3600} value={cfgForm.keypool_egress_window_secs} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_egress_window_secs: v })} /></span>
+            <span>{t('安静时段开始时', 'Quiet start hour')} <InputNumber min={0} max={23} value={cfgForm.keypool_quiet_start_hour} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_quiet_start_hour: v })} /></span>
+            <span>{t('安静时段结束时', 'Quiet end hour')} <InputNumber min={0} max={23} value={cfgForm.keypool_quiet_end_hour} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_quiet_end_hour: v })} /></span>
+            <span>{t('安静时段占比 %', 'Quiet share %')} <InputNumber min={0} max={100} value={cfgForm.keypool_quiet_share_pct} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_quiet_share_pct: v })} /></span>
+            <span>{t('时段告警最少租约', 'Min leases for time alert')} <InputNumber min={1} value={cfgForm.keypool_quiet_min_leases} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_quiet_min_leases: v })} /></span>
+            <span>{t('时区偏移（小时）', 'UTC offset hours')} <InputNumber min={-12} max={14} value={cfgForm.keypool_utc_offset_hours} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_utc_offset_hours: v })} /></span>
             <Button type="primary" disabled={!isAdmin || busy} onClick={() => run(async () => {
               await api('/api/v1/admin/keys/settings', { method: 'PUT', body: { changes: {
                 keypool_switch_pct: cfgForm.keypool_switch_pct, keypool_stop_pct: cfgForm.keypool_stop_pct,
                 keypool_spike_per_hour: cfgForm.keypool_spike_per_hour, keypool_max_lease_secs: cfgForm.keypool_max_lease_secs,
                 keypool_resume_across_keys: cfgForm.keypool_resume_across_keys,
                 keypool_require_models_known: cfgForm.keypool_require_models_known,
+                keypool_min_interval_secs: cfgForm.keypool_min_interval_secs,
+                keypool_start_jitter_secs: cfgForm.keypool_start_jitter_secs,
+                keypool_model_preferences: cfgForm.keypool_model_preferences || '',
+                keypool_egress_max_ips: cfgForm.keypool_egress_max_ips,
+                keypool_egress_window_secs: cfgForm.keypool_egress_window_secs,
+                keypool_quiet_start_hour: cfgForm.keypool_quiet_start_hour,
+                keypool_quiet_end_hour: cfgForm.keypool_quiet_end_hour,
+                keypool_quiet_share_pct: cfgForm.keypool_quiet_share_pct,
+                keypool_quiet_min_leases: cfgForm.keypool_quiet_min_leases,
+                keypool_utc_offset_hours: cfgForm.keypool_utc_offset_hours,
               } } });
             }, t('设置已保存', 'Settings saved'))}>{t('保存设置', 'Save settings')}</Button>
+            <div style={{ width: '100%' }}>
+              <div style={{ marginBottom: 4 }}>{t('模型偏好（JSON：请求模型 → 有序备选模型；空=不启用）', 'Model preferences (JSON: requested model -> ordered fallbacks; empty = off)')}</div>
+              <Input.TextArea rows={2} value={cfgForm.keypool_model_preferences} disabled={!isAdmin}
+                placeholder='{"claude-sonnet-5.5": ["claude-sonnet-5.5", "claude-haiku-5.5"]}'
+                onChange={(e) => setCfgForm({ ...cfgForm, keypool_model_preferences: e.target.value })} />
+            </div>
           </Space>
         )}
       </Card>
@@ -164,6 +198,7 @@ export default function Keys() {
             ) },
           ]} />
       </Card>
+      </>)}
 
       <Modal open={addOpen} title={t('添加 Key', 'Add key')} onCancel={() => setAddOpen(false)} onOk={submitAdd} confirmLoading={busy} okText={t('添加', 'Add')}>
         <Space direction="vertical" style={{ width: '100%' }} size="middle">

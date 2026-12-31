@@ -64,6 +64,17 @@ class Config:
     keypool_low_threshold: int = 2
     keypool_quota_read: int = 0            # 用 Key 读控制面额度的开关，B00 T5 验证前默认 0
     keypool_require_models_known: int = 0  # 1=模型列表未知的 Key 不借给指定模型任务
+    # ---- 二期：节奏控制与行为异常告警（默认关闭）----
+    keypool_min_interval_secs: float = 0.0   # 同一 Key 两次非粘性租约最小间隔（0=关闭）
+    keypool_start_jitter_secs: float = 0.0   # 租约下发后客户端启动前随机等待上限（0=关闭）
+    keypool_model_preferences: str = ""      # JSON：请求模型 -> 有序备选模型列表
+    keypool_egress_max_ips: int = 0          # 窗口内同一 Key 最多允许的出口 IP 数（0=关闭告警）
+    keypool_egress_window_secs: int = 86400
+    keypool_quiet_start_hour: int = 1        # 安静时段开始小时（按 keypool_utc_offset_hours 本地时间）
+    keypool_quiet_end_hour: int = 6
+    keypool_quiet_share_pct: int = 0         # 安静时段调用占比阈值（0=关闭告警）
+    keypool_quiet_min_leases: int = 10       # 统计安静时段占比所需的最少租约数
+    keypool_utc_offset_hours: int = 8
     # ---- 外部服务（T04 T05 T10 T11 读；密钥类放环境变量）----
     public_url: str = ""
     feishu_app_id: str = ""
@@ -108,8 +119,15 @@ class Config:
         if self.keypool_renew_secs >= self.keypool_lease_ttl:
             raise ValueError("keypool_renew_secs 必须小于 keypool_lease_ttl")
         if min(self.keypool_grace_secs, self.keypool_cooldown_secs, self.keypool_node_reserve,
-               self.keypool_spike_per_hour) < 0:
-            raise ValueError("keypool_* 宽限/冷却/预留/小时阈值不能为负")
+               self.keypool_spike_per_hour, self.keypool_min_interval_secs, self.keypool_start_jitter_secs) < 0:
+            raise ValueError("keypool_* 宽限/冷却/预留/小时阈值/间隔/抖动不能为负")
+        if min(self.keypool_egress_max_ips, self.keypool_egress_window_secs, self.keypool_quiet_start_hour,
+               self.keypool_quiet_end_hour, self.keypool_quiet_share_pct, self.keypool_quiet_min_leases) < 0:
+            raise ValueError("keypool_* 出口 IP 与时段告警参数不能为负")
+        if self.keypool_quiet_start_hour > 23 or self.keypool_quiet_end_hour > 23 or self.keypool_quiet_share_pct > 100:
+            raise ValueError("keypool_quiet_* 小时需在 0~23、占比需在 0~100")
+        if not (-12 <= self.keypool_utc_offset_hours <= 14):
+            raise ValueError("keypool_utc_offset_hours 需在 -12~14")
 
 
 TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "pool_cross_region", "lease_ttl_secs", "grace_secs",
@@ -118,7 +136,11 @@ TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "p
            "keypool_enabled", "keypool_switch_pct", "keypool_stop_pct", "keypool_lease_ttl", "keypool_renew_secs",
            "keypool_grace_secs", "keypool_spike_per_hour", "keypool_quota_fail_n", "keypool_cooldown_secs",
            "keypool_node_reserve", "keypool_resume_across_keys", "keypool_max_lease_secs", "keypool_low_threshold",
-           "keypool_quota_read", "keypool_require_models_known")
+           "keypool_quota_read", "keypool_require_models_known",
+           "keypool_min_interval_secs", "keypool_start_jitter_secs", "keypool_model_preferences",
+           "keypool_egress_max_ips", "keypool_egress_window_secs", "keypool_quiet_start_hour",
+           "keypool_quiet_end_hour", "keypool_quiet_share_pct", "keypool_quiet_min_leases",
+           "keypool_utc_offset_hours")
 
 _FIELDS = {f.name: f for f in dataclasses.fields(Config) if f.name != "extra"}
 _DEFAULTS = Config()

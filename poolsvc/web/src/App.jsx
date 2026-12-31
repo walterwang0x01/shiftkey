@@ -60,18 +60,18 @@ function Shell({ dark, setDark, lang, setLang, session }) {
   // 还在用系统生成的初始密码：先去改密码
   const forced = session.must_change_password;
   const cur0 = (forced ? ROUTES.find((r) => r.key === 'password') : ROUTES.find((r) => r.key === route)) || ROUTES[0];
-  const cur = cur0.adminOnly && !kpEnabled ? ROUTES[0] : cur0;
+  const cur = cur0.adminOnly && !isAdmin ? ROUTES[0] : cur0;
   const Page = cur.C;
   useEffect(() => {
-    if (kp.data && !kpEnabled && route === 'keys') go('overview');
-  }, [kp.data, kpEnabled, route]);
+    if (route === 'keys' && !isAdmin) go('overview');
+  }, [route, isAdmin]);
   const ctx = useMemo(() => ({ lang, dark, t, go, mobile, isAdmin, session, person, overview: ov }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lang, dark, mobile, session, ov.data, ov.loading, ov.error]);
 
   const menu = (
     <Menu mode="inline" selectedKeys={[cur.key]} onClick={(e) => go(e.key)} style={{ borderInlineEnd: 0 }}
-      items={ROUTES.filter((r) => !r.hidden && (!r.adminOnly || kpEnabled)).map((r) => ({ key: r.key, icon: r.icon, label: t(r.zh, r.en), 'data-testid': 'menu-' + r.key }))} />
+      items={ROUTES.filter((r) => !r.hidden && (!r.adminOnly || kpEnabled || isAdmin)).map((r) => ({ key: r.key, icon: r.icon, label: t(r.zh, r.en), 'data-testid': 'menu-' + r.key }))} />
   );
   const logo = (
     <div style={{ height: 56, display: 'flex', alignItems: 'center', gap: 10, padding: '0 20px', fontWeight: 600, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden' }}>

@@ -28,6 +28,7 @@
 - `LOOPOOL_KEYPOOL_URL=https://<号池地址>`
 - `LOOPOOL_KEYPOOL_TOKEN_FILE=/run/secrets/keypool-token`（0600 文件；**不要**把令牌放进环境变量）
 - `LOOPOOL_KEYPOOL_FALLBACK=wait`（默认：领不到 Key 有限退避等待后节点失败；设为 `legacy` 可在号池明确关闭 Key 功能时退回旧 OAuth 登录复制——前提是服务器仍保留有效登录）
+- 二期响应字段（Loopool 已适配）：租约响应里的 `model` 是模型偏好实际选中的模型，Loopool 会用它覆盖本次任务的模型；`start_delay_secs` 是服务端下发的启动错峰等待秒数，Loopool 在启动 `kiro-cli` 前按它可取消地等待。
 
 ## 4. 额度记账与限流策略（保守模式）
 
@@ -38,12 +39,20 @@
 - `quota_error` 先冷却并计数，连续 `quota_fail_n` 次且账本接近停借线 90% 才转 `exhausted`；重置周期到来自动清零恢复。
 - 每把 Key 超过 24 小时未人工校准会出 `key_stale` 提醒；告警恢复时自动发恢复卡片。
 
-## 5. 模型过滤
+## 5. 模型过滤与模型偏好
 
 - 添加 Key 或点页面「模型」按钮可维护该 Key 可用模型 ID 列表（例如 `["auto", "claude-sonnet-5.5", "claude-haiku-5.5"]`）。B00 输出也带有 `models_available_sample` 可直接复制。
-- 租约请求带 `model` 时，只借给模型列表包含该模型的 Key；未设置模型列表的 Key 默认仍可借（设置 `keypool_require_models_known=1` 后只允许已明确录入模型列表且匹配的 Key）。用于把 `loopool-04` 这类服务端无 Claude 的 Key 排除在 Claude 任务之外。
+- 租约请求带 `model`（或有序列表 `models`）时，只借给模型列表包含候选的 Key；未设置模型列表的 Key 默认仍可借（设置 `keypool_require_models_known=1` 后只允许已明确录入模型列表且匹配的 Key）。用于把 `loopool-04` 这类服务端无 Claude 的 Key 排除在 Claude 任务之外。
+- 模型偏好 `keypool_model_preferences`（Keys 页设置，JSON，例如 `{"claude-sonnet-5.5": ["claude-sonnet-5.5", "claude-haiku-5.5"]}`）：按请求模型展开成有序候选，**按顺序稳定选择**（不随机跳模型）。优先分给支持靠前候选的 Key；租约响应里的 `model` 是实际选中的模型，Loopool 用它覆盖本次任务的模型；同会话粘性保持同一 Key 与模型。
 
-## 6. 权限与安全
+## 6. 节奏控制与行为异常告警（二期，默认关闭）
+
+- `keypool_min_interval_secs`：同一 Key 两次**非粘性**新租约的最小间隔（默认 0 关闭）。同会话粘性续用不受限，避免打断正常续跑。建议 30~60 秒。
+- `keypool_start_jitter_secs`：租约下发后返回 `start_delay_secs`（0 ~ 上限的均匀随机），Loopool 在启动 `kiro-cli` 前按它可取消地等待（默认 0 关闭）。建议 5~15 秒，让多台 runner 的启动错峰。
+- `keypool_egress_max_ips` / `keypool_egress_window_secs`：每把 Key 在窗口内见过的来源 IP（取 `X-Forwarded-For` 最后一项，没有则用 TCP 对端地址）超过上限时触发 `key_ip_anomaly` 告警（默认 0 关闭，建议 1~2）。
+- `keypool_quiet_share_pct` / `keypool_quiet_min_leases` / `keypool_quiet_start_hour` / `keypool_quiet_end_hour` / `keypool_utc_offset_hours`：最近 24 小时租约中落在安静时段的比例达到阈值且租约数不少于下限时触发 `key_time_anomaly` 告警（`keypool_quiet_share_pct=0` 关闭，建议 50% / 10 次 / 01:00-06:00 / UTC+8）。
+
+## 7. 权限与安全
 
 - Key 专用令牌（`key_devices.token_hash` 存哈希）与旧 `devices` 令牌互不相通：互调对方接口都返回 401。专用令牌只能调 `/api/v1/keys/lease`、续租、释放，调不了管理接口和旧租约接口。
 - 开关关闭时：除 `/api/v1/admin/keys/enabled` 外所有 Key 接口返回 **503 `keypool_disabled` 并带 `Retry-After: 30`**。开关由开启改关闭的 `PUT settings` 本身返回 200 并返回最新设置。

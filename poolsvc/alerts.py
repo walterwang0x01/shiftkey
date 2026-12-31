@@ -25,7 +25,8 @@ QUOTA_FORECAST = "quota_forecast"   # 按本月日均速度，号池额度月底
 DEVICE_INSTALL_FAILED = "device_install_failed"   # 设备连续装号失败，已暂停借新号（relogin_guard）；号本身没问题
 KEY_LOW, KEY_STOP, KEY_SPIKE, KEY_STALE, KEY_OVERAGE = (
     "key_low", "key_stop", "key_spike", "key_stale", "key_overage")
-KEY_ALERT_TYPES = (KEY_LOW, KEY_STOP, KEY_SPIKE, KEY_STALE, KEY_OVERAGE)
+KEY_IP_ANOMALY, KEY_TIME_ANOMALY = "key_ip_anomaly", "key_time_anomaly"
+KEY_ALERT_TYPES = (KEY_LOW, KEY_STOP, KEY_SPIKE, KEY_STALE, KEY_OVERAGE, KEY_IP_ANOMALY, KEY_TIME_ANOMALY)
 TYPES = (POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF, FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL,
          DEVICE_INSTALL_FAILED, QUOTA_FORECAST, CLIENT_UPGRADE_FAILED) + KEY_ALERT_TYPES
 EXTERNAL_TEXT = {   # 由别的任务记进表的类型 -> 告警文字（不含人名、邮箱、令牌）
@@ -50,6 +51,8 @@ CARD_META = {
     KEY_SPIKE: ("Key 小时用量突增", notify.ORANGE, "到 Key 账号页检查是否死循环任务，必要时调阈值或暂停", "keys"),
     KEY_STALE: ("Key 额度待校准", notify.ORANGE, "到 Kiro 网页核对真实用量，在 Key 账号页点校准填入", "keys"),
     KEY_OVERAGE: ("Key 疑似进入超额", notify.RED, "立即检查 Kiro 侧超额开关是否关闭，并在 Key 账号页暂停该 Key", "keys"),
+    KEY_IP_ANOMALY: ("Key 出口 IP 异常", notify.ORANGE, "到 Key 账号页检查这把 Key 是否在多台机器/多个出口共用，必要时暂停", "keys"),
+    KEY_TIME_ANOMALY: ("Key 调用时段异常", notify.ORANGE, "到 Key 账号页检查是否有异常时段的批量任务，必要时调整调度或暂停", "keys"),
 }
 OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED, ACCOUNT_STOP, RECON_DIFF) + KEY_ALERT_TYPES
 ALERT_COOLDOWN_SECS = 6 * 3600   # token_invalid 恢复后短时间内再失效，不再额外发卡
@@ -341,6 +344,8 @@ FIX_EN = {
     KEY_SPIKE: "Check for a runaway loop task on the Keys page; tune the threshold or pause if needed",
     KEY_STALE: "Check real usage on Kiro Web and enter it with Calibrate on the Keys page",
     KEY_OVERAGE: "Check that overage is off in Kiro, then pause this key on the Keys page",
+    KEY_IP_ANOMALY: "Check whether this key is used from too many egress IPs; pause it on the Keys page if unexpected",
+    KEY_TIME_ANOMALY: "Check for batch tasks running in quiet hours; adjust scheduling or pause the key on the Keys page",
 }
 TYPE_EN = {
     ACCOUNT_STOP: "Account stopped", TOKEN_INVALID: "Token invalid", DEVICE_OFFLINE: "Device offline",
@@ -349,6 +354,7 @@ TYPE_EN = {
     CLIENT_UPGRADE_FAILED: "Client upgrade failed",
     KEY_LOW: "Few lendable keys", KEY_STOP: "Key at stop line", KEY_SPIKE: "Key hourly usage spike",
     KEY_STALE: "Key quota needs calibration", KEY_OVERAGE: "Key overage suspected",
+    KEY_IP_ANOMALY: "Key egress IP anomaly", KEY_TIME_ANOMALY: "Key usage time anomaly",
 }
 REGION_NAME = {"us-east-1": ("美国", "US"), "eu-central-1": ("欧洲", "Europe")}
 

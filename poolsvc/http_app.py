@@ -113,7 +113,7 @@ def cookie_header(token: str, max_age: int) -> str:
 # ---------- 请求 ----------
 
 class Request:
-    def __init__(self, app, method, path, query, headers, body, params, now, request_id):
+    def __init__(self, app, method, path, query, headers, body, params, now, request_id, peer=""):
         self.app = app
         self.method = method
         self.path = path
@@ -123,6 +123,7 @@ class Request:
         self.params = params
         self.now = now
         self.request_id = request_id
+        self.peer = peer or ""        # TCP 对端地址（反向代理后是代理地址）
         self.identity = None
         self._conn = None
         self.cookies = {}
@@ -137,6 +138,11 @@ class Request:
 
     def header(self, name: str):
         return self.headers.get(name)
+
+    def client_ip(self) -> str:
+        """来源 IP：反向代理追加的 X-Forwarded-For 最后一项优先，否则用 TCP 对端地址。"""
+        xff = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+        return (xff or self.peer or "")[:64]
 
     @property
     def conn(self):
@@ -216,7 +222,7 @@ class App:
                 return r, {k: urllib.parse.unquote(v) for k, v in m.groupdict().items()}
         return None, {}
 
-    def handle(self, method: str, target: str, headers, content_length: int, rfile) -> Response:
+    def handle(self, method: str, target: str, headers, content_length: int, rfile, peer: str = "") -> Response:
         """处理一个请求，返回 Response。永不抛异常。"""
         request_id = "r_" + secrets.token_hex(4)
         started = time.monotonic()
@@ -235,7 +241,7 @@ class App:
             body = rfile.read(content_length) if content_length > 0 else b""
             unread = False
             query = {k: v[0] for k, v in urllib.parse.parse_qs(parts.query, keep_blank_values=True).items()}
-            req = Request(self, method.upper(), path, query, headers, body, params, self.now(), request_id)
+            req = Request(self, method.upper(), path, query, headers, body, params, self.now(), request_id, peer)
             req.identity = auth.authenticate(req, route.access)
             out = route.handler(req)
             resp = _as_response(out)
@@ -294,7 +300,8 @@ def _handler_class(app: App):
                 resp = _error_response(400, "invalid_request", "Content-Length 无效", {}, "r_none")
                 resp.headers["Connection"] = "close"
             else:
-                resp = app.handle(self.command, self.path, self.headers, length, self.rfile)
+                resp = app.handle(self.command, self.path, self.headers, length, self.rfile,
+                                  peer=(self.client_address[0] if self.client_address else ""))
             self.send_response(resp.status)
             self.send_header("Content-Type", resp.content_type)
             self.send_header("Content-Length", str(len(resp.body)))
