@@ -44,6 +44,22 @@ class Config:
     idle_review_days: int = 30          # 多少天没人借进复核名单
     revoked_device_keep_days: int = 90  # 设备吊销满这么多天，每天一次的清理任务自动删记录（软删除，用量保留）
     quota_read_secs: int = 3600         # 号池自己读每个号额度的间隔（jobs_quota 读，启动时读一次）
+    # ---- Key 账号池（ksk_ API Key，默认全部关闭，与旧登录账号并存）----
+    keypool_enabled: int = 0
+    keypool_switch_pct: int = 85
+    keypool_stop_pct: int = 95
+    keypool_lease_ttl: int = 1800
+    keypool_renew_secs: int = 300
+    keypool_grace_secs: int = 300
+    keypool_spike_per_hour: float = 200.0   # 单 Key 滚动 1 小时自报用量熔断阈值（0=关闭）
+    keypool_quota_fail_n: int = 3
+    keypool_cooldown_secs: int = 600
+    keypool_node_reserve: float = 50.0
+    keypool_resume_across_keys: int = 0
+    keypool_max_lease_secs: int = 14400
+    keypool_low_threshold: int = 2
+    keypool_quota_read: int = 0            # 用 Key 读控制面额度的开关，B00 T5 验证前默认 0
+    keypool_require_models_known: int = 0  # 1=模型列表未知的 Key 不借给指定模型任务
     # ---- 外部服务（T04 T05 T10 T11 读；密钥类放环境变量）----
     public_url: str = ""
     feishu_app_id: str = ""
@@ -73,11 +89,28 @@ class Config:
             raise ValueError("quota_read_secs 至少 60")
         if not (0 <= self.port <= 65535):
             raise ValueError("port 超出范围")
+        if self.keypool_enabled not in (0, 1) or self.keypool_resume_across_keys not in (0, 1) \
+                or self.keypool_quota_read not in (0, 1) or self.keypool_require_models_known not in (0, 1):
+            raise ValueError("keypool_* 开关只能是 0 或 1")
+        if not (1 <= self.keypool_switch_pct < self.keypool_stop_pct <= 100):
+            raise ValueError("需满足 1 <= keypool_switch_pct < keypool_stop_pct <= 100")
+        if min(self.keypool_lease_ttl, self.keypool_renew_secs, self.keypool_quota_fail_n,
+               self.keypool_max_lease_secs, self.keypool_low_threshold) < 1:
+            raise ValueError("keypool_* 周期与阈值必须为正整数")
+        if self.keypool_renew_secs >= self.keypool_lease_ttl:
+            raise ValueError("keypool_renew_secs 必须小于 keypool_lease_ttl")
+        if min(self.keypool_grace_secs, self.keypool_cooldown_secs, self.keypool_node_reserve,
+               self.keypool_spike_per_hour) < 0:
+            raise ValueError("keypool_* 宽限/冷却/预留/小时阈值不能为负")
 
 
 TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "pool_cross_region", "lease_ttl_secs", "grace_secs",
            "alert_pool_low_threshold", "alert_recon_ratio", "alert_offline_secs",
-           "idle_review_days", "revoked_device_keep_days")
+           "idle_review_days", "revoked_device_keep_days",
+           "keypool_enabled", "keypool_switch_pct", "keypool_stop_pct", "keypool_lease_ttl", "keypool_renew_secs",
+           "keypool_grace_secs", "keypool_spike_per_hour", "keypool_quota_fail_n", "keypool_cooldown_secs",
+           "keypool_node_reserve", "keypool_resume_across_keys", "keypool_max_lease_secs", "keypool_low_threshold",
+           "keypool_quota_read", "keypool_require_models_known")
 
 _FIELDS = {f.name: f for f in dataclasses.fields(Config) if f.name != "extra"}
 _DEFAULTS = Config()

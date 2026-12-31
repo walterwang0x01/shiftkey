@@ -16,6 +16,7 @@ REDACTED = "[redacted]"
 _SECRET_KEY_PARTS = ("token", "secret", "password", "passwd", "authorization",
                      "cipher", "email", "mail", "api_key", "apikey", "cookie")
 _EMAIL_RE = re.compile(r"[^\s@\"'<>,;]+@[^\s@\"'<>,;]+\.[^\s@\"'<>,;]+")
+_KSK_RE = re.compile(r"ksk_[A-Za-z0-9_\-]{6,}")
 
 
 def _clean(value):
@@ -30,7 +31,7 @@ def _clean(value):
     if isinstance(value, (list, tuple)):
         return [_clean(v) for v in value]
     if isinstance(value, str):
-        return _EMAIL_RE.sub(REDACTED, value)
+        return _KSK_RE.sub(REDACTED, _EMAIL_RE.sub(REDACTED, value))
     return value
 
 
@@ -45,8 +46,8 @@ def write(conn: sqlite3.Connection, actor: str, action: str, target: str = "",
     """写一条审计，返回行号。before/after 可以是 dict、list、字符串或 None。"""
     cur = conn.execute(
         "INSERT INTO audit(ts, actor, action, target, before, after) VALUES (?,?,?,?,?,?)",
-        (now, _EMAIL_RE.sub(REDACTED, str(actor)), str(action),
-         _EMAIL_RE.sub(REDACTED, str(target)), _dump(before), _dump(after)))
+        (now, _KSK_RE.sub(REDACTED, _EMAIL_RE.sub(REDACTED, str(actor))), str(action),
+         _KSK_RE.sub(REDACTED, _EMAIL_RE.sub(REDACTED, str(target))), _dump(before), _dump(after)))
     return cur.lastrowid
 
 

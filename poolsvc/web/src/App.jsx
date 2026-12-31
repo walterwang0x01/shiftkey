@@ -22,6 +22,7 @@ const page = (loader) => lazy(loader);
 const ROUTES = [
   { key: 'overview', icon: <DashboardOutlined />, zh: '总览', en: 'Overview', C: page(() => import('./pages/Overview.jsx')) },
   { key: 'accounts', icon: <TeamOutlined />, zh: '账号', en: 'Accounts', C: page(() => import('./pages/Accounts.jsx')) },
+  { key: 'keys', icon: <KeyOutlined />, zh: 'Key 账号', en: 'Keys', C: page(() => import('./pages/Keys.jsx')), adminOnly: true },
   { key: 'people', icon: <DesktopOutlined />, zh: '人员和设备', en: 'People & devices', C: page(() => import('./pages/People.jsx')) },
   { key: 'connect', icon: <LinkOutlined />, zh: '接入', en: 'Connect', C: page(() => import('./pages/Connect.jsx')) },
   { key: 'servers', icon: <CloudServerOutlined />, zh: '服务器', en: 'Servers', C: page(() => import('./pages/Servers.jsx')) },
@@ -51,11 +52,17 @@ function Shell({ dark, setDark, lang, setLang, session }) {
   const go = (k) => { location.hash = '#/' + k; setDrawer(false); };
   // 还在用系统生成的初始密码：先去改密码
   const forced = session.must_change_password;
-  const cur = (forced ? ROUTES.find((r) => r.key === 'password') : ROUTES.find((r) => r.key === route)) || ROUTES[0];
+  const cur0 = (forced ? ROUTES.find((r) => r.key === 'password') : ROUTES.find((r) => r.key === route)) || ROUTES[0];
+  const cur = cur0.adminOnly && !kpEnabled ? ROUTES[0] : cur0;
   const Page = cur.C;
 
   // 总览数据：总览页和顶栏的告警数共用一份
   const ov = useLoad(() => api('/api/v1/web/overview'), []);
+  const kp = useLoad(() => api('/api/v1/admin/keys/enabled'), []);
+  const kpEnabled = isAdmin && !!(kp.data && kp.data.enabled);
+  useEffect(() => {
+    if (kp.data && !kpEnabled && route === 'keys') go('overview');
+  }, [kp.data, kpEnabled, route]);
   const person = session.person;
   const isAdmin = person.role === 'admin';
   const ctx = useMemo(() => ({ lang, dark, t, go, mobile, isAdmin, session, person, overview: ov }),
@@ -64,7 +71,7 @@ function Shell({ dark, setDark, lang, setLang, session }) {
 
   const menu = (
     <Menu mode="inline" selectedKeys={[cur.key]} onClick={(e) => go(e.key)} style={{ borderInlineEnd: 0 }}
-      items={ROUTES.filter((r) => !r.hidden).map((r) => ({ key: r.key, icon: r.icon, label: t(r.zh, r.en), 'data-testid': 'menu-' + r.key }))} />
+      items={ROUTES.filter((r) => !r.hidden && (!r.adminOnly || kpEnabled)).map((r) => ({ key: r.key, icon: r.icon, label: t(r.zh, r.en), 'data-testid': 'menu-' + r.key }))} />
   );
   const logo = (
     <div style={{ height: 56, display: 'flex', alignItems: 'center', gap: 10, padding: '0 20px', fontWeight: 600, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden' }}>

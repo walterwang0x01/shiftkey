@@ -38,6 +38,11 @@ export const ALERTS = {
   login_locked: ['登录被锁定', 'Login locked', 'error', '确认是不是本人在试；不是的话改密码，锁 15 分钟后自动解开', 'Check whether it was the owner; if not, change the password. The lock lifts after 15 minutes', 'audit'],
   feishu_sync_failed: ['飞书同步失败', 'Feishu sync failed', 'error', '到「敏感参数」页检查飞书应用 ID 和密钥', 'Check the Feishu app ID and secret', 'sensitive'],
   admin_group_small: ['管理员群人数太少', 'Admin group too small', 'warning', '到「敏感参数」页检查管理员飞书群 ID', 'Check the admin Feishu group ID', 'sensitive'],
+  key_low: ['可借 Key 不足', 'Few lendable keys', 'warning', '到「Key 账号」页补充或等恢复', 'Open Keys page', 'keys'],
+  key_stop: ['Key 到线停借', 'Key at stop line', 'error', '等额度重置或校准', 'Wait for reset or calibrate', 'keys'],
+  key_spike: ['Key 小时用量突增', 'Key usage spike', 'warning', '到「Key 账号」页检查限流冷却', 'Open Keys page', 'keys'],
+  key_stale: ['Key 额度待校准', 'Key quota needs calibration', 'warning', '到「Key 账号」页校准', 'Calibrate on Keys page', 'keys'],
+  key_overage: ['Key 疑似超额', 'Key overage suspected', 'error', '到「Key 账号」页检查并暂停', 'Pause on Keys page', 'keys'],
 };
 export const alertMeta = (type) => ALERTS[type] || [type, type, 'default', '', '', 'overview'];
 
