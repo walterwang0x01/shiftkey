@@ -1,6 +1,21 @@
 // 审计页「动作」列：英文原名 -> 中文说明。没配的显示原名，不报错。原名放在悬停提示里，筛选仍按原名。
 // 新增写审计的动作时，要在这里加一条；tests/test_poolsvc_audit_actions.py 会检查代码里每个动作都有说明。
 export const ACTION_ZH = {
+  key_add: '添加 Key 账号',
+  key_calibrate: '校准 Key 额度',
+  key_cycle_reset: 'Key 月度额度重置',
+  key_delete: '删除 Key 账号',
+  key_device_create: '创建 Key 专用令牌',
+  key_device_limit: '修改 Key 专用令牌限额',
+  key_device_revoke: '吊销 Key 专用令牌',
+  key_lease_acquire: '领取 Key 租约',
+  key_lease_expire: 'Key 租约过期',
+  key_lease_release: '释放 Key 租约',
+  key_models: '更新 Key 可用模型',
+  key_pause: '暂停 Key 账号',
+  key_resume: '恢复 Key 账号',
+  key_revoke: '标记 Key 已撤销',
+  key_settings_set: '修改 Key 池设置',
   account_contribute: '设备贡献账号',
   account_dedicated: '专用开关变化',
   account_delete: '彻底删除账号',

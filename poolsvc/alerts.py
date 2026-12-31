@@ -23,8 +23,11 @@ FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL = "feishu_sync_failed", "admin_group_small
 CLIENT_UPGRADE_FAILED = "client_upgrade_failed"   # 设备上的号池客户端自动升级失败，还在用旧程序（设备自己报上来）
 QUOTA_FORECAST = "quota_forecast"   # 按本月日均速度，号池额度月底前会用完（橙色，同一天只报一次）
 DEVICE_INSTALL_FAILED = "device_install_failed"   # 设备连续装号失败，已暂停借新号（relogin_guard）；号本身没问题
+KEY_LOW, KEY_STOP, KEY_SPIKE, KEY_STALE, KEY_OVERAGE = (
+    "key_low", "key_stop", "key_spike", "key_stale", "key_overage")
+KEY_ALERT_TYPES = (KEY_LOW, KEY_STOP, KEY_SPIKE, KEY_STALE, KEY_OVERAGE)
 TYPES = (POOL_LOW, ACCOUNT_STOP, DEVICE_OFFLINE, TOKEN_INVALID, RECON_DIFF, FEISHU_SYNC_FAILED, ADMIN_GROUP_SMALL,
-         DEVICE_INSTALL_FAILED, QUOTA_FORECAST, CLIENT_UPGRADE_FAILED)
+         DEVICE_INSTALL_FAILED, QUOTA_FORECAST, CLIENT_UPGRADE_FAILED) + KEY_ALERT_TYPES
 EXTERNAL_TEXT = {   # 由别的任务记进表的类型 -> 告警文字（不含人名、邮箱、令牌）
     FEISHU_SYNC_FAILED: "飞书同步出错：有人员或群查询失败，已跳过，下次同步重试",
     ADMIN_GROUP_SMALL: "管理员群人数不足：同步后管理员会少于 2 人，角色没有改",
@@ -42,8 +45,13 @@ CARD_META = {
     RECON_DIFF: ("对账差额过大", notify.ORANGE, "到报告页看这个号每天的差额", "reports"),
     QUOTA_FORECAST: ("月底前额度会用完", notify.ORANGE, "到报告页看每日用量和预测，必要时到账号页加入新号", "reports"),
     ADMIN_GROUP_SMALL: ("管理员太少", notify.ORANGE, "到敏感参数页检查管理员飞书群 ID，保证至少 2 人", "sensitive"),
+    KEY_LOW: ("可借 Key 不足", notify.ORANGE, "到 Key 账号页补充 Key 或等冷却/额度恢复", "keys"),
+    KEY_STOP: ("Key 到线停借", notify.RED, "等订阅额度重置，或在 Key 账号页校准/补充 Key", "keys"),
+    KEY_SPIKE: ("Key 小时用量突增", notify.ORANGE, "到 Key 账号页检查是否死循环任务，必要时调阈值或暂停", "keys"),
+    KEY_STALE: ("Key 额度待校准", notify.ORANGE, "到 Kiro 网页核对真实用量，在 Key 账号页点校准填入", "keys"),
+    KEY_OVERAGE: ("Key 疑似进入超额", notify.RED, "立即检查 Kiro 侧超额开关是否关闭，并在 Key 账号页暂停该 Key", "keys"),
 }
-OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED, ACCOUNT_STOP, RECON_DIFF)   # 这几类：同一对象只要还有一条未处理就不再新记、不再重发
+OPEN_ONCE = (POOL_LOW, DEVICE_OFFLINE, CLIENT_UPGRADE_FAILED, ACCOUNT_STOP, RECON_DIFF) + KEY_ALERT_TYPES
 ALERT_COOLDOWN_SECS = 6 * 3600   # token_invalid 恢复后短时间内再失效，不再额外发卡
 BEIJING = timezone(timedelta(hours=8))
 
@@ -295,6 +303,9 @@ def _conditions(conn, cfg, now: float) -> dict:
             out[(RECON_DIFF, aid)] = _c("号 %s 近 %d 天对账差额 %g，占已用增量 %d%%（阈值 %d%%）" % (
                 alias, RECON_WINDOW_DAYS, diff, round(abs(diff) / delta * 100), round(ratio * 100)),
                 alias=alias, days=RECON_WINDOW_DAYS, diff=diff, pct=round(abs(diff) / delta * 100), ratio=round(ratio * 100))
+    from . import key_lease
+    for (typ, target), text in key_lease.alert_conditions(conn, cfg, now).items():
+        out[(typ, target)] = text
     return out
 
 
@@ -310,7 +321,8 @@ def _button_url(app, page: str) -> str:
 
 
 PAGE_NAME = {"accounts": ("账号页", "Accounts"), "people": ("人员和设备页", "People and devices"), "reports": ("报告页", "Reports"),
-             "audit": ("审计页", "Audit log"), "sensitive": ("敏感参数页", "Secrets"), "overview": ("总览页", "Overview")}
+             "audit": ("审计页", "Audit log"), "sensitive": ("敏感参数页", "Secrets"), "overview": ("总览页", "Overview"),
+             "keys": ("Key 账号页", "Keys")}
 FIX_EN = {
     ACCOUNT_STOP: "Wait for the quota reset, or add a new account on the Accounts page",
     TOKEN_INVALID: "Re-login this account on the Accounts page",
@@ -322,12 +334,19 @@ FIX_EN = {
     RECON_DIFF: "See the daily gap of this account on the Reports page",
     QUOTA_FORECAST: "See daily usage and the forecast on the Reports page; add accounts if needed",
     ADMIN_GROUP_SMALL: "Check the admin Feishu group ID on the Secrets page; keep at least 2 admins",
+    KEY_LOW: "Add keys on the Keys page, or wait for cooldown/quota recovery",
+    KEY_STOP: "Wait for quota reset, or calibrate / add a key on the Keys page",
+    KEY_SPIKE: "Check for a runaway loop task on the Keys page; tune the threshold or pause if needed",
+    KEY_STALE: "Check real usage on Kiro Web and enter it with Calibrate on the Keys page",
+    KEY_OVERAGE: "Check that overage is off in Kiro, then pause this key on the Keys page",
 }
 TYPE_EN = {
     ACCOUNT_STOP: "Account stopped", TOKEN_INVALID: "Token invalid", DEVICE_OFFLINE: "Device offline",
     FEISHU_SYNC_FAILED: "Feishu sync failed", DEVICE_INSTALL_FAILED: "Device install failed", POOL_LOW: "Pool nearly empty",
     RECON_DIFF: "Reconciliation gap", QUOTA_FORECAST: "Quota runs out", ADMIN_GROUP_SMALL: "Too few admins",
     CLIENT_UPGRADE_FAILED: "Client upgrade failed",
+    KEY_LOW: "Few lendable keys", KEY_STOP: "Key at stop line", KEY_SPIKE: "Key hourly usage spike",
+    KEY_STALE: "Key quota needs calibration", KEY_OVERAGE: "Key overage suspected",
 }
 REGION_NAME = {"us-east-1": ("美国", "US"), "eu-central-1": ("欧洲", "Europe")}
 
@@ -477,6 +496,9 @@ def _target_label(conn, typ: str, target: str) -> str:
         aid, _, region = target.partition("|")
         row = conn.execute("SELECT alias FROM accounts WHERE id=?", (aid,)).fetchone()
         return "号 %s（%s）" % (row[0] if row else aid, region) if region else "号 %s" % (row[0] if row else aid)
+    if typ in KEY_ALERT_TYPES and target != "keypool":
+        row = conn.execute("SELECT alias FROM key_accounts WHERE id=?", (target,)).fetchone()
+        return "Key %s" % (row[0] if row else target)
     if typ in (DEVICE_OFFLINE, DEVICE_INSTALL_FAILED, CLIENT_UPGRADE_FAILED):
         row = conn.execute("SELECT name FROM devices WHERE id=?", (target,)).fetchone()
         name = row[0] if row and row[0] else target

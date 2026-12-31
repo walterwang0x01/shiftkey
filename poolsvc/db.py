@@ -183,6 +183,67 @@ CREATE TABLE IF NOT EXISTS web_sessions (   -- 网页登录会话（T05 用）
   created_at REAL NOT NULL,
   expires_at REAL NOT NULL
 );
+-- Key 账号池（默认关闭，独立于旧 accounts/leases；init_db 每次启动都会 executescript _SCHEMA）
+CREATE TABLE IF NOT EXISTS key_accounts (
+  id TEXT PRIMARY KEY,
+  alias TEXT NOT NULL,
+  key_cipher BLOB NOT NULL,
+  key_fp TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'available'
+    CHECK (status IN ('available','paused','exhausted','revoked','disabled')),
+  used REAL NOT NULL DEFAULT 0,
+  quota_limit REAL NOT NULL DEFAULT 0,
+  reset_day TEXT NOT NULL DEFAULT '',
+  period TEXT NOT NULL DEFAULT '',
+  read_source TEXT NOT NULL DEFAULT '',
+  read_at REAL,
+  calibrated_at REAL,
+  cooldown_until REAL NOT NULL DEFAULT 0,
+  quota_fail_count INTEGER NOT NULL DEFAULT 0,
+  overage_off_by TEXT NOT NULL DEFAULT '',
+  overage_off_at REAL,
+  models_json TEXT,
+  models_updated_at REAL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_key_accounts_alias_live ON key_accounts(alias) WHERE status != 'disabled';
+CREATE TABLE IF NOT EXISTS key_devices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  max_leases INTEGER NOT NULL DEFAULT 1,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL,
+  revoked_at REAL,
+  revoked_by TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_key_devices_token ON key_devices(token_hash);
+CREATE TABLE IF NOT EXISTS key_leases (
+  id TEXT PRIMARY KEY,
+  key_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  holder TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  run_id TEXT NOT NULL DEFAULT '',
+  node_id TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  expires_at REAL NOT NULL,
+  released_at REAL,
+  end_reason TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_key_leases_active ON key_leases(key_id) WHERE released_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_key_leases_device_active ON key_leases(device_id, released_at);
+CREATE INDEX IF NOT EXISTS idx_key_leases_session ON key_leases(session_id, released_at);
+CREATE TABLE IF NOT EXISTS key_usage (
+  lease_id TEXT PRIMARY KEY,
+  key_id TEXT NOT NULL,
+  credits REAL NOT NULL DEFAULT 0,
+  trusted INTEGER NOT NULL DEFAULT 0,
+  at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_key_usage_key_at ON key_usage(key_id, at);
 """
 
 
