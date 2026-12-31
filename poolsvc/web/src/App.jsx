@@ -50,16 +50,18 @@ function Shell({ dark, setDark, lang, setLang, session }) {
     return () => window.removeEventListener('hashchange', f);
   }, []);
   const go = (k) => { location.hash = '#/' + k; setDrawer(false); };
-  // 还在用系统生成的初始密码：先去改密码
-  const forced = session.must_change_password;
+  // 先声明再用：const 在声明前读会抛错，整个页面登录后变空白（tests/test_poolsvc_shell_order.py）
   const person = session.person;
   const isAdmin = person.role === 'admin';
+  // 总览数据：总览页和顶栏的告警数共用一份
+  const ov = useLoad(() => api('/api/v1/web/overview'), []);
+  const kp = useLoad(() => api('/api/v1/admin/keys/enabled'), []);
+  const kpEnabled = isAdmin && !!(kp.data && kp.data.enabled);
+  // 还在用系统生成的初始密码：先去改密码
+  const forced = session.must_change_password;
   const cur0 = (forced ? ROUTES.find((r) => r.key === 'password') : ROUTES.find((r) => r.key === route)) || ROUTES[0];
   const cur = cur0.adminOnly && !isAdmin ? ROUTES[0] : cur0;
   const Page = cur.C;
-
-  // 总览数据：总览页和顶栏的告警数共用一份
-  const ov = useLoad(() => api('/api/v1/web/overview'), []);
   useEffect(() => {
     if (route === 'keys' && !isAdmin) go('overview');
   }, [route, isAdmin]);
@@ -69,7 +71,7 @@ function Shell({ dark, setDark, lang, setLang, session }) {
 
   const menu = (
     <Menu mode="inline" selectedKeys={[cur.key]} onClick={(e) => go(e.key)} style={{ borderInlineEnd: 0 }}
-      items={ROUTES.filter((r) => !r.hidden && (!r.adminOnly || isAdmin)).map((r) => ({ key: r.key, icon: r.icon, label: t(r.zh, r.en), 'data-testid': 'menu-' + r.key }))} />
+      items={ROUTES.filter((r) => !r.hidden && (!r.adminOnly || kpEnabled || isAdmin)).map((r) => ({ key: r.key, icon: r.icon, label: t(r.zh, r.en), 'data-testid': 'menu-' + r.key }))} />
   );
   const logo = (
     <div style={{ height: 56, display: 'flex', alignItems: 'center', gap: 10, padding: '0 20px', fontWeight: 600, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden' }}>
