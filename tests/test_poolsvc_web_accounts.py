@@ -31,7 +31,7 @@ class AccountsDataTest(W.WebBase):
             "last_lease": {"state": "active", "ended_at": None, "device": None},
             "user_count": 1, "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}],
             "device_count": 1, "allow_overage": False, "dedicated": False, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
-            "slots": [{"region": "", "region_known": False, "used": 1234.5, "limit": 10000, "overage": 12.5,
+            "slots": [{"region": "", "region_known": False, "used": 1234.5, "limit": 10000, "overage": 12.5, "models": [], "models_at": None,
                        "reset_at": "2027-01-01", "reading_at": http_ts(now - 60), "reading_stale": False, "reading_state": "ok",
                        "device_count": 1, "lendable": True, "why": None, "block_reason": None, "why_text": "", "switch_at": 9500.0, "stop_at": 10000.0, "max_devices": 3,
                        "users": [{"person_id": "pa", "person_name": "名pa", "devices": []}]}],
@@ -209,6 +209,11 @@ class AccountsPageSourceTest(unittest.TestCase):
         self.assertIn("method: 'PUT'", self.src)
         self.assertIn("'/remove', { method: 'POST', body: { immediate: removeImmediate } }", self.src)
         self.assertIn("'/overage', { method: 'POST'", self.src)
+
+    def test_slot_cell_shows_model_count(self):
+        # 账号页的槽格里显示号池自动探测到的模型数（数据来自 /api/v1/web/accounts 的 slots[].models，不额外发请求）
+        self.assertIn("s.models", self.src)
+        self.assertIn("models.length", self.src)
 
     def test_summary_line_names_every_over_quota_slot_with_the_real_percent(self):
         # 原来的两张大卡（用得最多、超额最多）合成顶部一行摘要；超额点名来自 summarize（有单测：号 kiro-02 用了 151%）

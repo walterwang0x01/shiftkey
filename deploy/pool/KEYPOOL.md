@@ -41,7 +41,8 @@
 
 ## 5. 模型过滤与模型偏好
 
-- 添加 Key 或点页面「模型」按钮可维护该 Key 可用模型 ID 列表（例如 `["auto", "claude-sonnet-5.5", "claude-haiku-5.5"]`）。B00 输出也带有 `models_available_sample` 可直接复制。
+- **自动检测**：号池主机装有 `kiro-cli` 时（`PATH` 里能找到，或启动配置 `keypool_kiro_cli=/path/to/kiro-cli`），定时任务 `key_models_probe` 每 30 分钟检查一遍到期的 Key，用 `kiro-cli chat --list-models --format json`（临时 HOME 隔离，`KIRO_API_KEY` 只进子进程环境）自动写回模型列表。间隔由 Key 设置「自动检测模型间隔秒」`keypool_models_probe_secs` 控制（默认 86400，0=关闭；新建的 Key 先等一个间隔）。也可在 Key 列表点「自动检测模型」立即探测。主机没有 `kiro-cli` 时定时任务跳过、按钮提示原因，此时仍可手动填写。
+- 添加 Key、点页面「模型」按钮或「自动检测模型」会写该 Key 可用模型 ID 列表（例如 `["auto", "claude-sonnet-5.5", "claude-haiku-5.5"]`）。手动填写会覆盖自动检测结果，下次到期后再自动刷新。B00 输出也带有 `models_available_sample` 可直接复制。
 - 租约请求带 `model`（或有序列表 `models`）时，只借给模型列表包含候选的 Key；未设置模型列表的 Key 默认仍可借（设置 `keypool_require_models_known=1` 后只允许已明确录入模型列表且匹配的 Key）。用于把 `loopool-04` 这类服务端无 Claude 的 Key 排除在 Claude 任务之外。
 - 模型偏好 `keypool_model_preferences`（Keys 页设置，JSON，例如 `{"claude-sonnet-5.5": ["claude-sonnet-5.5", "claude-haiku-5.5"]}`）：按请求模型展开成有序候选，**按顺序稳定选择**（不随机跳模型）。优先分给支持靠前候选的 Key；租约响应里的 `model` 是实际选中的模型，Loopool 用它覆盖本次任务的模型；同会话粘性保持同一 Key 与模型。
 

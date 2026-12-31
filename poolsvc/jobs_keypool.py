@@ -1,10 +1,11 @@
 """Key 池定时任务：租约过期清扫、月度账本重置、滚动小时限流。全部受 keypool_enabled 开关控制。
 
 租约过期清理会写审计（动作字面量 key_lease_expire）。
+Key 可用模型列表定时探测（key_models_probe）也挂在这里，实现见 key_models_probe.py。
 """
 from __future__ import annotations
 
-from . import audit, config, db, key_lease
+from . import audit, config, db, key_lease, key_models_probe
 
 ACTOR = "system:keypool_expire"
 
@@ -13,6 +14,7 @@ def register(runner):
     runner.add("key_lease_expire", expire_leases, every_secs=300)
     runner.add("key_cycle_reset", reset_cycle, every_secs=3600)
     runner.add("key_spike", check_spike, every_secs=300)
+    key_models_probe.register(runner)
 
 
 def expire_leases(ctx) -> dict:

@@ -171,9 +171,22 @@ def _read_one(ctx, aid: str, discover: bool = False) -> bool:
     if not items:
         log.warning("quota_read: no reading account=%s", aid)
         return False
+    models = {}
+    for p in items:         # 顺手探测这个区域的模型列表；失败只记日志，不影响额度读数
+        if not p.get("arn"):
+            continue
+        try:
+            found = kiro_login.list_models(access, p["arn"], p["region"], post)
+        except Exception as e:
+            log.warning("quota_models: failed account=%s region=%s type=%s", aid, p["region"], type(e).__name__)
+            found = None
+        if found is not None:
+            models[p["region"]] = found
     with db.tx(conn):
         for p in items:
             _write_slot(conn, aid, p, now)
+            if p["region"] in models:
+                db.set_slot_models(conn, aid, p["region"], models[p["region"]], now)
         email = next((p["email"] for p in items if p["email"]), None)
         if email:       # 还叫旧自动名的号，拿到邮箱后改成邮箱前缀（人手起的名字不动）
             auto_alias.rename_if_auto(conn, aid, email, now)

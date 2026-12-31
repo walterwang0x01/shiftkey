@@ -66,6 +66,33 @@ class KiroOidcTest(unittest.TestCase):
             self.assertEqual(pool_cmd_admin.account_id_of({"email": email, "start_url": url}), want)
         self.assertEqual(kiro_oidc.alias_of("dev.user+x@example.com"), "dev.user-x")
 
+    def test_list_models_uses_control_plane_target_and_pages(self):
+        arn = "arn:aws:codewhisperer:us-east-1:123456789012:profile/ABCDEF"
+        calls = []
+
+        def post(url, headers, body):
+            req = json.loads(body)
+            calls.append((url, headers["X-Amz-Target"], headers["User-Agent"], req))
+            if "nextToken" not in req:
+                return 200, json.dumps({"models": [{"modelId": "claude-sonnet-5.5"}, {"modelId": "bad id!"}],
+                                        "nextToken": "n1"})
+            return 200, json.dumps({"models": [{"modelId": "gpt-5.6"}, {"modelId": "claude-sonnet-5.5"}]})
+
+        self.assertEqual(kiro_login.list_models("AT", arn, "us-east-1", post), ["claude-sonnet-5.5", "gpt-5.6"])
+        self.assertEqual(calls[0][1], "KiroControlPlaneBearerService.ListAvailableModels")
+        self.assertEqual(calls[0][2], "ShiftKey-pool/1.0")
+        self.assertEqual(calls[0][3], {"origin": "AI_EDITOR", "profileArn": arn})
+        self.assertEqual(calls[1][3]["nextToken"], "n1")
+        self.assertEqual(calls[1][0], "https://management.us-east-1.kiro.dev/")
+
+    def test_list_models_returns_none_when_not_available(self):
+        arn = "arn:aws:codewhisperer:us-east-1:123456789012:profile/ABCDEF"
+        self.assertIsNone(kiro_login.list_models("AT", arn, "us-east-1", lambda *a: (403, json.dumps({"message": "no"}))))
+        self.assertIsNone(kiro_login.list_models("AT", arn, "us-east-1", lambda *a: (200, "not json")))
+        self.assertIsNone(kiro_login.list_models("AT", arn, "us-east-1", lambda *a: (200, json.dumps({"models": "x"}))))
+        self.assertIsNone(kiro_login.list_models("AT", "not-an-arn", "us-east-1", lambda *a: self.fail("should not call")))
+        self.assertIsNone(kiro_login.list_models("AT", arn, "ap-south-1", lambda *a: self.fail("should not call")))
+
     def test_only_stdlib_imports(self):
         with open(os.path.join(ROOT, "backend", "kiro_oidc.py"), encoding="utf-8") as f:
             tree = ast.parse(f.read())

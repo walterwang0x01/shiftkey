@@ -268,6 +268,8 @@ def accounts(req):
         for sl in db.slots_of(conn, aid):       # 一个区域一行；区域为空的写「区域未读到」
             su = _slot_users(conn, aid, sl["region"], now)
             slots.append(dict(_reading_json(sl, now, status), region=sl["region"], region_known=bool(sl["region"]),
+                              models=db._clean_models_json(sl.get("models_json")) or [],
+                              models_at=_ts(sl.get("models_at")),
                               device_count=_device_count(conn, aid, sl["region"], now),
                               users=list(su.values()), **_lend_json(conn, acct, sl["region"], cfg, now)))
         item = {"account_id": aid, "alias": alias, "labels": json.loads(tags),

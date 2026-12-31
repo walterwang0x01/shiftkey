@@ -38,6 +38,8 @@ class ReadNowCase(S.PoolCase):
                 self.gate.wait(10)
             if target == "ListAvailableProfiles":
                 return 200, json.dumps({"profiles": [{"arn": ARN % region, "profileName": "P"}]})
+            if target == "ListAvailableModels":
+                return 200, json.dumps({"models": [{"modelId": "claude-sonnet-5.5"}]})
             return 200, json.dumps({"userInfo": {"email": "a@example.com"}, "nextDateReset": 1_702_000_000,
                                     "usageBreakdownList": [{"resourceType": "CREDIT", "currentUsageWithPrecision": self.used[region],
                                                             "usageLimitWithPrecision": 10000}]})
