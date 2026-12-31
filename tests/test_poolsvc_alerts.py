@@ -513,6 +513,17 @@ class TokenInvalidCooldownTest(AlertCase):
         self.assertFalse(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 2 * 3600, dedup="day"))
         self.assertTrue(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 6 * 3600 + 1, dedup="day"))
 
+    def test_after_recovery_bypasses_six_hour_quiet(self):
+        # 设备令牌模式冷却期内的标记不会再自动恢复：调用方传 after_recovery=True，恢复后 6 小时内也照开告警
+        now = 2 * DAY + 23 * 3600
+        self.conn.execute("INSERT INTO alerts(type, target, created_at, sent, handled, handled_at) VALUES (?,?,?,?,?,?)",
+                          (alerts.TOKEN_INVALID, "ok0", now, 1, 1, now))
+        self.assertTrue(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 2 * 3600, dedup="hour",
+                                          after_recovery=True))
+        # 其余去重规则不变：同一小时内还有未处理的一条就不再开
+        self.assertFalse(alerts.open_alert(self.conn, alerts.TOKEN_INVALID, "ok0", now + 2 * 3600 + 60, dedup="hour",
+                                           after_recovery=True))
+
     def test_other_day_dedup_rules_are_unchanged(self):
         now = self.clock.now()
         self.assertTrue(alerts.open_alert(self.conn, alerts.POOL_LOW, "pool", now, dedup="open"))

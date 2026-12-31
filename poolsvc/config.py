@@ -44,6 +44,10 @@ class Config:
     idle_review_days: int = 30          # 多少天没人借进复核名单
     revoked_device_keep_days: int = 90  # 设备吊销满这么多天，每天一次的清理任务自动删记录（软删除，用量保留）
     quota_read_secs: int = 3600         # 号池自己读每个号额度的间隔（jobs_quota 读，启动时读一次）
+    # ---- 令牌模式（号池集中刷新 / 设备令牌模式，token_mode.py）----
+    token_mode: str = "central"         # 令牌模式全局默认：central 号池集中刷新 / device 设备令牌模式
+    device_fail_devices: int = 2        # 设备令牌模式：窗口内这么多台不同设备都报登录失效才标「需重新登录」
+    device_fail_window_secs: int = 3600  # 上面那个窗口（秒）
     # ---- Key 账号池（ksk_ API Key，默认全部关闭，与旧登录账号并存）----
     keypool_enabled: int = 0
     keypool_switch_pct: int = 85
@@ -87,6 +91,10 @@ class Config:
             raise ValueError("lease_ttl_secs 要大于 0，grace_secs 不能为负")
         if self.quota_read_secs < 60:
             raise ValueError("quota_read_secs 至少 60")
+        if self.token_mode not in ("central", "device"):
+            raise ValueError("token_mode 只能是 central 或 device")
+        if self.device_fail_devices < 1 or self.device_fail_window_secs < 60:
+            raise ValueError("device_fail_devices 至少为 1，device_fail_window_secs 至少 60")
         if not (0 <= self.port <= 65535):
             raise ValueError("port 超出范围")
         if self.keypool_enabled not in (0, 1) or self.keypool_resume_across_keys not in (0, 1) \
@@ -106,7 +114,7 @@ class Config:
 
 TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "pool_cross_region", "lease_ttl_secs", "grace_secs",
            "alert_pool_low_threshold", "alert_recon_ratio", "alert_offline_secs",
-           "idle_review_days", "revoked_device_keep_days",
+           "idle_review_days", "revoked_device_keep_days", "token_mode", "device_fail_devices", "device_fail_window_secs",
            "keypool_enabled", "keypool_switch_pct", "keypool_stop_pct", "keypool_lease_ttl", "keypool_renew_secs",
            "keypool_grace_secs", "keypool_spike_per_hour", "keypool_quota_fail_n", "keypool_cooldown_secs",
            "keypool_node_reserve", "keypool_resume_across_keys", "keypool_max_lease_secs", "keypool_low_threshold",

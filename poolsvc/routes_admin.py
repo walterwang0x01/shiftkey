@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from . import alerts, audit, auth, config, db, jobs_device_cleanup, relogin_guard, servers_db
+from . import alerts, audit, auth, config, db, device_tokens, jobs_device_cleanup, relogin_guard, servers_db, token_mode
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -23,7 +23,8 @@ RENEW_INTERVAL_SECS = 600   # shortcut: 与 routes_lease.DEFAULT_RENEW_INTERVAL_
 # 可改的配置项和各自的类型、下限（下限为开区间外：值必须大于 low，pool_max_users 例外按 >=1）
 # pool_max_users：一个号同时在用设备数上限（键名沿用，含义从人数改为设备数）
 WRITABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "pool_rebalance", "pool_cross_region", "alert_pool_low_threshold",
-            "alert_recon_ratio", "alert_offline_secs", "revoked_device_keep_days")
+            "alert_recon_ratio", "alert_offline_secs", "revoked_device_keep_days", "token_mode", "device_fail_devices",
+            "device_fail_window_secs")
 READONLY = ("lease_ttl_secs", "grace_secs", "idle_review_days")
 _ROLE_OUT = {"admin": "admin", "viewer": "viewer", "user": "member"}
 
@@ -186,6 +187,18 @@ def role_check(req):
 
 # ---------- 吊销 ----------
 
+FULL_TOKEN_NOTICE = ("在线设备 1 分钟内收回；关机的设备最晚 1 小时。%s拿过下面这些号的完整令牌（设备令牌模式，含长期令牌），"
+                     "号池收不回已经在那台机器上的长期令牌：%s。建议在别的机器上对这些号发起「在这台机器上登录」重新登录。")
+
+
+def _full_token_reply(out: dict, conn, device_ids, who_text: str) -> dict:
+    """被吊销的设备拿过 device 号的完整包：列出这些号、改提示。没拿过时 out 原样（和以前逐字相同）。"""
+    held = device_tokens.accounts_held_by(conn, device_ids)
+    if held:
+        out["full_token_accounts"] = held
+        out["notice"] = FULL_TOKEN_NOTICE % (who_text, "、".join(a["alias"] or a["account_id"] for a in held))
+    return out
+
 def revoke_device(req):
     conn, who, now = req.conn, req.identity, req.now
     device_id = req.params["device_id"]
@@ -205,9 +218,11 @@ def revoke_device(req):
             db.mark_device_revoked(conn, device_id, who.person_id, now=now)
             audit.write(conn, who.person_id, "device_revoke", device_id,
                         {"revoked": False}, {"revoked": True, "revoked_leases": revoked}, now=now)
-    # 设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录
-    return {"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
-            "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。"}
+    # central 号：设备手里只有短期令牌（长期令牌不出号池），号池不再续发，最晚 60 分钟失效，号不用重新登录。
+    # 设备拿过 device 号的完整包：长期令牌已在那台机器上，提示里列出这些号
+    return _full_token_reply({"device_id": device_id, "revoked_leases": revoked, "accounts_marked_relogin": [],
+                              "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。号不用重新登录。"},
+                             conn, [device_id], "这台设备")
 
 
 def unpause_device(req):
@@ -282,13 +297,15 @@ def revoke_person(req):
     if pid == servers_db.POOL_PERSON:       # 所有服务器设备挂在它名下，吊销了页面上没有办法恢复；单台服务器用「吊销」
         raise ApiError(409, "invalid_request", "这是服务器专用的人，不能整个吊销；要停某台服务器请吊销那台设备")
     ensure_min_admins(conn, pid)
+    devices = [r[0] for r in conn.execute("SELECT id FROM devices WHERE person_id=?", (pid,)).fetchall()]
     res = jobs_feishu_sync.revoke_person(conn, pid, now=now, by=who.person_id)
     audit.write(conn, who.person_id, "person_revoke", pid, before={"status": row[0]},
                 after={"status": "disabled", "devices_revoked": res["devices"], "leases_revoked": res["leases"],
                        "accounts_marked_relogin": res["accounts"]}, now=now)
-    return {"person_id": pid, "devices_revoked": res["devices"], "leases_revoked": res["leases"],
-            "accounts_marked_relogin": res["accounts"],
-            "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。他用过的号不用重新登录，同号的其他人不受影响。"}
+    return _full_token_reply({"person_id": pid, "devices_revoked": res["devices"], "leases_revoked": res["leases"],
+                              "accounts_marked_relogin": res["accounts"],
+                              "notice": "在线设备 1 分钟内收回；关机的设备最晚 1 小时。他用过的号不用重新登录，同号的其他人不受影响。"},
+                             conn, devices, "他的设备")
 
 
 # ---------- 配置 ----------
@@ -309,14 +326,26 @@ def _invalid(msg):
     return ApiError(422, "invalid_config", msg)
 
 
+def _bad_mode(value) -> bool:
+    return value not in ("central", "device")
+
+
 def _check_value(key, value):
+    if key == "token_mode":     # 字符串项，非法回 400（FR-0.1），不走下面的数字检查
+        if _bad_mode(value):
+            raise ApiError(400, "invalid_request", "token_mode 只能是 central 或 device")
+        return value
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _invalid("%s 必须是数字" % key)
     if key in ("pool_spread", "pool_rebalance", "pool_cross_region"):
         if value != int(value) or value not in (0, 1):
             raise _invalid("%s 必须是 0 或 1" % key)
         return int(value)
-    if key in ("pool_max_users", "revoked_device_keep_days"):
+    if key == "device_fail_window_secs":
+        if value != int(value) or value < 60:
+            raise _invalid("%s 必须是不小于 60 的整数" % key)
+        return int(value)
+    if key in ("pool_max_users", "revoked_device_keep_days", "device_fail_devices"):
         if value != int(value) or value < 1:
             raise _invalid("%s 必须是不小于 1 的整数" % key)
         return int(value)
@@ -336,6 +365,8 @@ def config_put(req):
     changes = body.get("changes")
     if not isinstance(changes, dict) or not changes:
         raise ApiError(400, "invalid_request", "changes 必须是非空对象")
+    if "token_mode" in changes and _bad_mode(changes["token_mode"]):   # 先查它：和别的非法项同时出现时也回 400
+        _check_value("token_mode", changes["token_mode"])
     new = {}
     for key, value in changes.items():
         if key not in WRITABLE:
@@ -357,4 +388,6 @@ def config_put(req):
             changed.append({"key": key, "before": before[key], "after": after})
             audit.write(conn, who.person_id, "config_update", key,
                         {"value": before[key]}, {"value": after}, now=now)
+            if key == "token_mode":
+                token_mode.on_global_change(conn, cfg, before[key], after, who.person_id, now)
     return {"changed": changed}
