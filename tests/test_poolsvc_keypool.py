@@ -126,6 +126,18 @@ class AdminAndAuthTests(KeyPoolCase):
         st, _, _ = self.call(utok, "PUT", "/api/v1/admin/keys/settings", {"changes": {"keypool_enabled": 1}})
         self.assertEqual(st, 403)
 
+    def test_turning_master_switch_off_returns_200_and_disables_endpoints(self):
+        tok = self.enable_keypool()
+        st, js, _ = self.call(tok, "PUT", "/api/v1/admin/keys/settings", {"changes": {"keypool_enabled": 0}})
+        self.assertEqual(st, 200, js)
+        self.assertEqual(js["items"]["keypool_enabled"], 0)
+        st, js, _ = self.call(None, "GET", "/api/v1/admin/keys/enabled", cookie=None)
+        # GET enabled requires VIEWER auth -> pass admin token
+        st, js, _ = self.call(tok, "GET", "/api/v1/admin/keys/enabled")
+        self.assertEqual((st, js), (200, {"enabled": False}))
+        st, _, _ = self.call(tok, "GET", "/api/v1/admin/keys")
+        self.assertEqual(st, 503)
+
     def test_add_requires_overage_off_and_valid_ksk_and_no_plaintext_anywhere(self):
         self.enable_keypool()
         st, _, _ = self.call(self.admin_token(), "POST", "/api/v1/admin/keys",

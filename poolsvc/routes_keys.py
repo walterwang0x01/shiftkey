@@ -309,7 +309,8 @@ def admin_settings_put(req):
         for k in changes:
             config.set_value(req.conn, k, merged[k])
         audit.write(req.conn, req.identity.person_id, "key_settings_set", "keypool", before, changes, now=now)
-    return admin_settings_get(req)
+    # 直接返回设置快照，不能再走 admin_settings_get（刚把开关关掉时会被当成未启用回 503）
+    return http_app.json_response({"items": {name: config.get(req.conn, cfg, name) for name in _SETTING_DEFAULTS}})
 
 
 def admin_devices_list(req):
