@@ -12,6 +12,7 @@ export const ACTION_ZH = {
   key_lease_expire: 'Key 租约过期',
   key_lease_release: '释放 Key 租约',
   key_models: '更新 Key 可用模型',
+  key_models_probe: '自动检测 Key 可用模型',
   key_pause: '暂停 Key 账号',
   key_resume: '恢复 Key 账号',
   key_revoke: '标记 Key 已撤销',

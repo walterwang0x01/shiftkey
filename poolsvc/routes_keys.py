@@ -54,6 +54,7 @@ def register(app):
     app.route("POST", "/api/v1/admin/keys/{key_id}/delete", admin_delete, auth.ADMIN)
     app.route("POST", "/api/v1/admin/keys/{key_id}/calibrate", admin_calibrate, auth.ADMIN)
     app.route("POST", "/api/v1/admin/keys/{key_id}/models", admin_models, auth.ADMIN)
+    app.route("POST", "/api/v1/admin/keys/{key_id}/probe-models", admin_probe_models, auth.ADMIN)
     app.route("GET", "/api/v1/admin/keys/settings", admin_settings_get, auth.ADMIN)
     app.route("PUT", "/api/v1/admin/keys/settings", admin_settings_put, auth.ADMIN)
     app.route("GET", "/api/v1/admin/key-devices", admin_devices_list, auth.VIEWER)
@@ -271,6 +272,24 @@ def admin_models(req):
     return {"ok": True, "count": len(models)}
 
 
+def admin_probe_models(req):
+    """现在就用本机 kiro-cli 探测这把 Key 能用的模型列表，写回 models_json。"""
+    off = _need_enabled(req)
+    if off is not None:
+        return off
+    kid = req.params["key_id"]
+    _existing_live_id(req.conn, kid)
+    from . import key_models_probe
+    res = key_models_probe.probe_one(req.app, req.conn, kid, req.now,
+                                     kiro_bin=key_models_probe._kiro_bin(config.get(req.conn, req.app.cfg, "keypool_kiro_cli") or None))
+    if not res["ok"]:
+        msg = {"kiro_cli_missing": "号池主机上没有 kiro-cli，无法自动检测模型（可手动填写）",
+               "probe_failed": "kiro-cli 检测模型失败（Kiro 暂时不可达或 Key 无效）",
+               "no_key": "这把 Key 没有可用的明文", "decrypt_failed": "Key 解密失败"}.get(res["reason"], "检测失败")
+        return {"ok": False, "count": 0, "models": [], "message": msg}
+    return {"ok": True, "count": len(res["models"]), "models": res["models"]}
+
+
 _SETTING_DEFAULTS = {
     "keypool_enabled": int, "keypool_switch_pct": int, "keypool_stop_pct": int,
     "keypool_lease_ttl": int, "keypool_renew_secs": int, "keypool_grace_secs": int,
@@ -281,6 +300,7 @@ _SETTING_DEFAULTS = {
     "keypool_model_preferences": str, "keypool_egress_max_ips": int,
     "keypool_egress_window_secs": int, "keypool_quiet_start_hour": int, "keypool_quiet_end_hour": int,
     "keypool_quiet_share_pct": int, "keypool_quiet_min_leases": int, "keypool_utc_offset_hours": int,
+    "keypool_models_probe_secs": int,
 }
 
 
@@ -324,7 +344,8 @@ def admin_settings_put(req):
     if merged["keypool_grace_secs"] < 0 or merged["keypool_cooldown_secs"] < 0 or merged["keypool_node_reserve"] < 0 or merged["keypool_spike_per_hour"] < 0:
         raise auth.ApiError(400, "invalid_config", "时间宽限/预留/小时阈值不能为负")
     for nonneg in ("keypool_min_interval_secs", "keypool_start_jitter_secs", "keypool_egress_max_ips",
-                   "keypool_egress_window_secs", "keypool_quiet_share_pct", "keypool_quiet_min_leases"):
+                   "keypool_egress_window_secs", "keypool_quiet_share_pct", "keypool_quiet_min_leases",
+                   "keypool_models_probe_secs"):
         if merged[nonneg] < 0:
             raise auth.ApiError(400, "invalid_config", nonneg + " 不能为负")
     for hour_key in ("keypool_quiet_start_hour", "keypool_quiet_end_hour"):

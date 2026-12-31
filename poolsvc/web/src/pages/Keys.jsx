@@ -96,6 +96,11 @@ export default function Keys() {
         <Space wrap size={4}>
           {actionBtn(t('暂停', 'Pause'), `/api/v1/admin/keys/${r.id}/pause`)}
           {actionBtn(t('恢复', 'Resume'), `/api/v1/admin/keys/${r.id}/resume`)}
+          <Button size="small" disabled={!isAdmin || busy} onClick={() => run(async () => {
+            const res = await api(`/api/v1/admin/keys/${r.id}/probe-models`, { method: 'POST', body: {} });
+            if (!res.ok) throw new Error(res.message || t('检测失败', 'Probe failed'));
+            message.info(t(`${r.alias}：检测到 ${res.count} 个模型`, `${r.alias}: ${res.count} models`));
+          })}>{t('自动检测模型', 'Detect models')}</Button>
           <Button size="small" disabled={!isAdmin} onClick={() => { setCalRow(r); setCalForm({ used: r.used, limit: r.quota_limit, resetDay: r.reset_day || '' }); }}>{t('校准', 'Calibrate')}</Button>
           <Button size="small" disabled={!isAdmin} onClick={() => { setModRow(r); setModText((r.models || []).join(', ')); }}>{t('模型', 'Models')}</Button>
           {actionBtn(t('标撤销', 'Revoke'), `/api/v1/admin/keys/${r.id}/revoked`, true)}
@@ -148,6 +153,7 @@ export default function Keys() {
             <span>{t('安静时段占比 %', 'Quiet share %')} <InputNumber min={0} max={100} value={cfgForm.keypool_quiet_share_pct} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_quiet_share_pct: v })} /></span>
             <span>{t('时段告警最少租约', 'Min leases for time alert')} <InputNumber min={1} value={cfgForm.keypool_quiet_min_leases} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_quiet_min_leases: v })} /></span>
             <span>{t('时区偏移（小时）', 'UTC offset hours')} <InputNumber min={-12} max={14} value={cfgForm.keypool_utc_offset_hours} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_utc_offset_hours: v })} /></span>
+            <span>{t('自动检测模型间隔秒（0=关闭）', 'Model probe interval secs (0 = off)')} <InputNumber min={0} step={3600} value={cfgForm.keypool_models_probe_secs} disabled={!isAdmin} onChange={(v) => setCfgForm({ ...cfgForm, keypool_models_probe_secs: v })} /></span>
             <Button type="primary" disabled={!isAdmin || busy} onClick={() => run(async () => {
               await api('/api/v1/admin/keys/settings', { method: 'PUT', body: { changes: {
                 keypool_switch_pct: cfgForm.keypool_switch_pct, keypool_stop_pct: cfgForm.keypool_stop_pct,
@@ -164,6 +170,7 @@ export default function Keys() {
                 keypool_quiet_share_pct: cfgForm.keypool_quiet_share_pct,
                 keypool_quiet_min_leases: cfgForm.keypool_quiet_min_leases,
                 keypool_utc_offset_hours: cfgForm.keypool_utc_offset_hours,
+                keypool_models_probe_secs: cfgForm.keypool_models_probe_secs,
               } } });
             }, t('设置已保存', 'Settings saved'))}>{t('保存设置', 'Save settings')}</Button>
             <div style={{ width: '100%' }}>

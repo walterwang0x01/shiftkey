@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS account_slots (  -- 额度按「账号 + 区域」记
   read_source TEXT,                         -- 读数来源：job = 号池定时读；空 = 设备上报或入池带的
   profile_arn TEXT,                         -- 这个区域的 Kiro 配置 ARN（号池读额度时记）；空 = 不知道
   profile_name TEXT,                        -- 配置名；空 = 不知道
+  models_json TEXT,                         -- 这个区域能用的模型 ID（JSON 数组，号池读额度时顺手探测）；空 = 还没探测到
+  models_at REAL,                           -- 模型列表的探测时刻
   PRIMARY KEY (account_id, region)
 );
 CREATE TABLE IF NOT EXISTS region_blocks (  -- 设备报「这个号在这个区域没有 Kiro 配置」：封这个（号, 区域）；该区域有读数时清除
@@ -382,6 +384,8 @@ def _migrate(conn, old: int) -> None:
     _add_col(conn, "account_slots", "read_source", "TEXT")
     _add_col(conn, "account_slots", "profile_arn", "TEXT")       # 按租约区域发令牌包时换进去的配置；空 = 不知道
     _add_col(conn, "account_slots", "profile_name", "TEXT")
+    _add_col(conn, "account_slots", "models_json", "TEXT")      # 区域可用模型 ID（JSON 数组）；空 = 还没探测到
+    _add_col(conn, "account_slots", "models_at", "REAL")        # 模型列表探测时刻
     _add_col(conn, "slot_daily", "first_used", "REAL")
     _add_col(conn, "accounts", "token_expires_at", "REAL")      # 访问令牌过期时刻（短期令牌，挑号时用）；未知为空
     _add_col(conn, "devices", "install_fail_count", "INTEGER NOT NULL DEFAULT 0")   # 连续装号失败次数（relogin_guard）
@@ -585,16 +589,39 @@ def _slot_row(r) -> dict | None:
     if r is None:
         return None
     return {"account_id": r[0], "region": r[1], "used": r[2], "limit": r[3], "overage": r[4],
-            "reset_day": r[5], "read_at": r[6]}
+            "reset_day": r[5], "read_at": r[6], "models_json": r[7] if len(r) > 7 else None,
+            "models_at": r[8] if len(r) > 8 else None}
 
 
-_SLOT_COLS = "account_id, region, used, quota_limit, overage, reset_day, read_at"
+_SLOT_COLS = "account_id, region, used, quota_limit, overage, reset_day, read_at"   # update_account_usage 的 INSERT 列（8 个占位符）
+_SLOT_READ = _SLOT_COLS + ", models_json, models_at"                                  # 读槽时多带模型列表
+
+
+def _clean_models_json(raw) -> list | None:
+    """槽里的模型列表（JSON 数组 of 字符串）；坏数据当没有。"""
+    if not raw:
+        return None
+    try:
+        val = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(val, list):
+        return None
+    out = [m for m in val if isinstance(m, str) and 0 < len(m) <= 80]
+    return out or None
+
+
+def set_slot_models(conn, account_id: str, region: str, models, now: float) -> None:
+    """记这个槽所在区域能用的模型 ID（槽要已存在；不存在就什么都不写）。"""
+    out = [m for m in (models or []) if isinstance(m, str) and 0 < len(m) <= 80]
+    conn.execute("UPDATE account_slots SET models_json=?, models_at=? WHERE account_id=? AND region=?",
+                 (json.dumps(out[:200], ensure_ascii=False) if out else None, now, account_id, region))
 
 
 def slots_of(conn, account_id: str) -> list:
     """某号的全部槽，有区域的在前（按区域名），「区域未读到」排最后。"""
     return [_slot_row(r) for r in conn.execute(
-        "SELECT %s FROM account_slots WHERE account_id=? ORDER BY region = '', region" % _SLOT_COLS,
+        "SELECT %s FROM account_slots WHERE account_id=? ORDER BY region = '', region" % _SLOT_READ,
         (account_id,))]
 
 
@@ -602,16 +629,16 @@ def slot_for(conn, account_id: str, region: str | None) -> dict | None:
     """规则用哪个槽的读数：有这个区域的槽用它；否则用「区域未读到」的槽（账号级老规则）；
     区域为空且号只有区域槽时，用已用最多的那个（保守）。都没有返回 None（读数缺失）。"""
     if region:
-        r = conn.execute("SELECT %s FROM account_slots WHERE account_id=? AND region=?" % _SLOT_COLS,
+        r = conn.execute("SELECT %s FROM account_slots WHERE account_id=? AND region=?" % _SLOT_READ,
                          (account_id, region)).fetchone()
         if r is not None:
             return _slot_row(r)
-    r = conn.execute("SELECT %s FROM account_slots WHERE account_id=? AND region=''" % _SLOT_COLS,
+    r = conn.execute("SELECT %s FROM account_slots WHERE account_id=? AND region=''" % _SLOT_READ,
                      (account_id,)).fetchone()
     if r is not None or region:
         return _slot_row(r)
     return _slot_row(conn.execute("SELECT %s FROM account_slots WHERE account_id=? ORDER BY used DESC LIMIT 1"
-                                  % _SLOT_COLS, (account_id,)).fetchone())
+                                  % _SLOT_READ, (account_id,)).fetchone())
 
 
 def update_account_usage(conn, account_id: str, *, used: float, quota_limit: float, overage: float,

@@ -64,6 +64,8 @@ class Config:
     keypool_low_threshold: int = 2
     keypool_quota_read: int = 0            # 用 Key 读控制面额度的开关，B00 T5 验证前默认 0
     keypool_require_models_known: int = 0  # 1=模型列表未知的 Key 不借给指定模型任务
+    keypool_models_probe_secs: int = 86400  # Key 模型列表自动检测间隔（秒，0=关闭）；用本机 kiro-cli --list-models
+    keypool_kiro_cli: str = ""            # kiro-cli 路径；空 = PATH 里找
     # ---- 二期：节奏控制与行为异常告警（默认关闭）----
     keypool_min_interval_secs: float = 0.0   # 同一 Key 两次非粘性租约最小间隔（0=关闭）
     keypool_start_jitter_secs: float = 0.0   # 租约下发后客户端启动前随机等待上限（0=关闭）
@@ -121,6 +123,8 @@ class Config:
         if min(self.keypool_grace_secs, self.keypool_cooldown_secs, self.keypool_node_reserve,
                self.keypool_spike_per_hour, self.keypool_min_interval_secs, self.keypool_start_jitter_secs) < 0:
             raise ValueError("keypool_* 宽限/冷却/预留/小时阈值/间隔/抖动不能为负")
+        if self.keypool_models_probe_secs < 0:
+            raise ValueError("keypool_models_probe_secs 不能为负")
         if min(self.keypool_egress_max_ips, self.keypool_egress_window_secs, self.keypool_quiet_start_hour,
                self.keypool_quiet_end_hour, self.keypool_quiet_share_pct, self.keypool_quiet_min_leases) < 0:
             raise ValueError("keypool_* 出口 IP 与时段告警参数不能为负")
@@ -138,6 +142,7 @@ TUNABLE = ("pool_switch_at", "pool_stop_at", "pool_max_users", "pool_spread", "p
            "keypool_node_reserve", "keypool_resume_across_keys", "keypool_max_lease_secs", "keypool_low_threshold",
            "keypool_quota_read", "keypool_require_models_known",
            "keypool_min_interval_secs", "keypool_start_jitter_secs", "keypool_model_preferences",
+           "keypool_models_probe_secs",
            "keypool_egress_max_ips", "keypool_egress_window_secs", "keypool_quiet_start_hour",
            "keypool_quiet_end_hour", "keypool_quiet_share_pct", "keypool_quiet_min_leases",
            "keypool_utc_offset_hours")

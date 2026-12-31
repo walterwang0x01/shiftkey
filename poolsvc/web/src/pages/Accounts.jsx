@@ -19,7 +19,7 @@ const DEV_LINES = 4;
 
 const BASE = '/api/v1/admin/accounts/';
 
-function SlotCell({ s, t, unread }) {
+function SlotCell({ s, t, unread, lang }) {
   if (!s) return unread ? <Typography.Text type="secondary">{t('还没读到', 'Not read yet')}</Typography.Text>
     : <Tooltip title={t('这个区没开通', 'Not enabled in this region')}><span style={{ color: FAINT }}>--</span></Tooltip>;
   const relogin = reloginReadingText(s);
@@ -27,6 +27,15 @@ function SlotCell({ s, t, unread }) {
   if (!s.reading_at) return <Typography.Text type="secondary">{t('读不到额度', 'No reading')}</Typography.Text>;
   const over = s.overage > 0;
   const p = pctOf(s);
+  const models = Array.isArray(s.models) ? s.models : [];
+  const modelTag = models.length ? (
+    <Tooltip title={<div style={{ maxWidth: 320 }}>{models.join(', ')}</div>}>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }} data-testid={'accounts-slot-models-' + (s.region || 'none')}>
+        {t('模型', 'Models')} {models.length}
+        {s.models_at ? ' · ' + ago(s.models_at, lang) : ''}
+      </Typography.Text>
+    </Tooltip>
+  ) : null;
   return (
     <div style={{ minWidth: 150 }} data-testid={'accounts-slot-' + (s.region || 'none')}>
       <Progress percent={over ? 100 : Math.min(100, p)} size="small" showInfo={false} status={over ? 'exception' : 'normal'} strokeColor={over ? undefined : p >= 90 ? '#faad14' : undefined} />
@@ -34,6 +43,7 @@ function SlotCell({ s, t, unread }) {
         {over ? <Typography.Text type="danger">{t('超', 'Over')} {overPct(s)}% · +{fmt(s.overage)}</Typography.Text> : <span>{p}% · {t('剩', 'left')} {fmt(Math.max(0, s.limit - s.used))}</span>}
         {s.reading_stale && <Tag color="warning" bordered={false} style={{ marginLeft: 6 }}>{t('读数过期', 'Stale')}</Tag>}
       </div>
+      {modelTag}
     </div>
   );
 }
@@ -150,7 +160,7 @@ export default function Accounts() {
           {why && <div style={{ fontSize: 12, color: 'rgba(0,0,0,.45)', marginTop: 2 }}>{t(why[0], why[1])}</div>}
         </div>); } },
     ...regions.map((r) => ({ title: regionName(r, lang), key: 'r-' + r, width: 200,
-      sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} /> })),
+      sorter: (a, b) => (slot(a, r) ? pctOf(slot(a, r)) : -1) - (slot(b, r) ? pctOf(slot(b, r)) : -1), render: (_, a) => <SlotCell s={slot(a, r)} t={t} unread={noReading(a)} lang={lang} /> })),
     { title: t('令牌模式', 'Token mode'), key: 'tm', width: 150, render: (_, a) => (a.removed ? null : (
       <span>
         <Tag color={modeTagColor(a.token_mode_effective)} bordered={false} data-testid={'accounts-mode-' + a.account_id}>{modeText(a.token_mode, a.token_mode_effective, lang)}</Tag>

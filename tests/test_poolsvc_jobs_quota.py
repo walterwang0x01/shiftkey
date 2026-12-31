@@ -15,6 +15,8 @@ class QuotaCase(S.PoolCase):
         self.app = http_app.App(config.load(overrides={"data_dir": self.tmp}), self.key, clock=self.clock.now)
         self.calls = []          # (主机里的区域, 目标)
         self.used = {"us-east-1": 100.0, "eu-central-1": 7.0}
+        self.models = {"us-east-1": ["claude-sonnet-5.5", "gpt-5.6"], "eu-central-1": ["claude-sonnet-5.5"]}
+        self.models_fail = set()     # 这些区域的 ListAvailableModels 返回 500
         self.fail = set()        # 这些区域的 Kiro 请求失败
         self.oidc = (200, {"accessToken": "ACCESS-NEW", "expiresIn": 3600})
         self.app.services["kiro_login_post"] = self.kiro
@@ -29,6 +31,10 @@ class QuotaCase(S.PoolCase):
             raise RuntimeError("boom")
         if target == "ListAvailableProfiles":
             return 200, json.dumps({"profiles": [{"arn": ARN % region, "profileName": "P"}]})
+        if target == "ListAvailableModels":
+            if region in self.models_fail:
+                return 500, json.dumps({"message": "boom"})
+            return 200, json.dumps({"models": [{"modelId": m} for m in self.models[region]]})
         return 200, json.dumps({"userInfo": {"email": "a@example.com"}, "nextDateReset": RESET,
                                 "usageBreakdownList": [{"resourceType": "CREDIT", "currentUsageWithPrecision": self.used[region],
                                                         "usageLimitWithPrecision": 10000}]})
@@ -128,6 +134,58 @@ class ReadTests(QuotaCase):
             self.assertNotIn(secret, text)
         self.assertEqual(self.run_job(advance=60)["failed"], [])        # 失败的号 5 分钟内不重试
         self.assertEqual(self.run_job(advance=300)["failed"], ["bad"])
+
+
+class ModelProbeTests(QuotaCase):
+    """号池读额度时顺手（同一个 kiro_login_post）探测这个区域能用的模型，写进槽里；页面账号页读它。"""
+
+    def models_of(self, aid, region):
+        s = self.slot(aid, region)
+        return db._clean_models_json(s.get("models_json")) if s else None
+
+    def test_models_are_detected_for_each_region_slot_on_the_quota_read(self):
+        self.account("a1")
+        self.assertEqual(self.run_job()["read"], ["a1"])
+        self.assertEqual(self.models_of("a1", "us-east-1"), ["claude-sonnet-5.5", "gpt-5.6"])
+        self.assertEqual(self.models_of("a1", "eu-central-1"), ["claude-sonnet-5.5"])
+        self.assertEqual(self.slot("a1", "us-east-1")["models_at"], self.clock.now())
+        calls = [(c[0], c[1]) for c in self.calls if c[1] == "ListAvailableModels"]
+        self.assertEqual(sorted(calls), [("eu-central-1", "ListAvailableModels"), ("us-east-1", "ListAvailableModels")])
+
+    def test_model_probe_failure_does_not_stop_quota_reading_or_keep_a_stale_list(self):
+        self.account("a1")
+        self.run_job()
+        self.clock.set(self.clock.now() + 4000)
+        self.models_fail = {"us-east-1"}
+        self.used["us-east-1"] = 150.0
+        self.models["us-east-1"] = ["claude-opus-5.5"]
+        out = self.run_job(advance=0)
+        self.assertEqual(out["read"], ["a1"])
+        self.assertEqual(self.models_of("a1", "us-east-1"), ["claude-sonnet-5.5", "gpt-5.6"])   # 这次没探测到：保留上次列表
+        self.assertEqual(self.models_of("a1", "eu-central-1"), ["claude-sonnet-5.5"])
+        self.models_fail = set()
+        self.run_job(advance=4000)
+        self.assertEqual(self.models_of("a1", "us-east-1"), ["claude-opus-5.5"])
+        self.assertEqual(self.slot("a1", "us-east-1")["used"], 150.0)
+
+    def test_model_probe_network_error_is_logged_without_secrets_and_quota_still_read(self):
+        self.account("a1")
+        orig = self.kiro
+
+        def pick(url, headers, raw):
+            if headers["X-Amz-Target"].endswith("ListAvailableModels"):
+                raise RuntimeError("boom ACCESS-a1 a@example.com")
+            return orig(url, headers, raw)
+        self.app.services["kiro_login_post"] = pick
+        with self.assertLogs("poolsvc", "WARNING") as cm:
+            out = self.run_job()
+        self.assertEqual(out["read"], ["a1"])
+        self.assertEqual(self.slot("a1", "us-east-1")["used"], 100.0)
+        self.assertIsNone(self.models_of("a1", "us-east-1"))
+        text = "\n".join(cm.output)
+        self.assertIn("account=a1", text)
+        for secret in ("ACCESS", "@example.com"):
+            self.assertNotIn(secret, text)
 
 
 class TokenTests(QuotaCase):

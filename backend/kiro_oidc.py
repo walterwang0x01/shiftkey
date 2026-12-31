@@ -25,11 +25,14 @@ DEFAULT_REGION = "us-east-1"
 REGIONS = ("us-east-1", "eu-central-1")                   # kiro-cli 也只在这两处找 Kiro 配置
 _HOSTS = {"us-east-1": "https://management.us-east-1.kiro.dev/", "eu-central-1": "https://management.eu-central-1.kiro.dev/"}
 _SVC = "com.amazon.aws.codewhisperer.runtime.AmazonCodeWhispererService"
+_MODELS_SVC = "KiroControlPlaneBearerService"           # ListAvailableModels 的 target 服务名和别的接口不一样
+MODELS_PAGES = 10
 POOL_UA = "ShiftKey-pool/1.0"
 CLIENT_UA = "ShiftKey-client/1.0"
 _REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$")
 _ARN_RE = re.compile(r"^arn:aws:codewhisperer:([a-z]{2}(?:-[a-z]+)+-\d{1,2}):\d{12}:profile/[A-Za-z0-9]{1,64}$")
 _URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/#?=&%-]*)?$")
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
 GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 MAX_EXPIRES = 900
 
@@ -129,10 +132,39 @@ def _num(v):
     return f if math.isfinite(f) and 0 <= f <= 1_000_000 else None
 
 
-def _kiro(access, target, body, region, post, *, ua=POOL_UA):
+def _kiro_raw(access, target, body, region, post, *, ua=POOL_UA):
+    """target 写全（服务名.动作）。返回 (状态码, JSON)。"""
     st, text = post(_HOSTS[region], {"Authorization": "Bearer " + access, "Content-Type": "application/x-amz-json-1.0",
-                                     "X-Amz-Target": _SVC + "." + target, "User-Agent": ua}, json.dumps(body).encode())
+                                     "X-Amz-Target": target, "User-Agent": ua}, json.dumps(body).encode())
     return st, _json(text)
+
+
+def _kiro(access, target, body, region, post, *, ua=POOL_UA):
+    return _kiro_raw(access, _SVC + "." + target, body, region, post, ua=ua)
+
+
+def list_models(access, arn, region, post=http_post, *, origin="AI_EDITOR", ua=POOL_UA):
+    """这个配置（ARN）在 region 下能用的模型 ID 列表（翻页，最多 MODELS_PAGES 页，去重）。
+    读不到（非 200、回包不认识、没给列表）返回 None，不猜。模型 ID 只收字母数字和 . _ -，最长 80。"""
+    if region not in _HOSTS or not isinstance(arn, str) or not _ARN_RE.match(arn):
+        return None
+    ids, nxt = [], None
+    for _ in range(MODELS_PAGES):
+        body = {"origin": origin, "profileArn": arn}
+        if nxt:
+            body["nextToken"] = nxt
+        st, data = _kiro_raw(access, _MODELS_SVC + ".ListAvailableModels", body, region, post, ua=ua)
+        models = data.get("models")
+        if st != 200 or not isinstance(models, list):
+            return None
+        for m in models:
+            mid = (m.get("modelId") or m.get("model_id")) if isinstance(m, dict) else None
+            if isinstance(mid, str) and 0 < len(mid) <= 80 and _MODEL_RE.fullmatch(mid) and mid not in ids:
+                ids.append(mid)
+        nxt = data.get("nextToken")
+        if not isinstance(nxt, str) or not nxt:
+            break
+    return ids
 
 
 _SECRET_RE = re.compile(r"[\w.+-]+@[\w.-]+|eyJ[\w.-]+|[A-Za-z0-9_+/=-]{24,}")
