@@ -4,6 +4,10 @@
     python3 -m poolsvc.main serve [--config 文件] [--data-dir 目录]
     python3 -m poolsvc.main clear-sensitive [--name 项名] [--config 文件] [--data-dir 目录]
     python3 -m poolsvc.main reset-admin-password [--config 文件] [--data-dir 目录]
+    python3 -m poolsvc.main backup [--data-dir 目录] [--backup-dir 备份目录]
+
+backup：立刻写一份数据库在线备份（0600，只含库不含密钥），用于手动备份和恢复演练。
+serve 后台任务：环境变量 POOL_JOBS=off（或 0/false/no）时本实例不启动定时任务（备用实例或演练用）。
 
 init：建数据目录（0700）、建库、生成密钥文件（已存在就不动，绝不覆盖）。
     第一次还会建本地管理员账号 admin，随机生成密码，打印一次并写进 <data_dir>/admin-initial-password（0600）。
@@ -87,7 +91,7 @@ def cmd_serve(cfg: config.Config) -> int:
         print("拒绝启动：敏感参数解不开（密钥文件不对？）。可运行 clear-sensitive 清掉后再启动。", file=sys.stderr)
         return 2
     srv = make_server(app, ssl_context=ctx)
-    runner.start()
+    start_jobs_if_enabled(runner)
     stopper = threading.Thread(target=srv.shutdown, daemon=True)
     signal.signal(signal.SIGTERM, lambda *_: stopper.start())
     logging.getLogger("poolsvc").info("serve %s:%d", cfg.host, cfg.port)
@@ -130,12 +134,41 @@ def cmd_reset_admin_password(cfg: config.Config) -> int:
     return 0
 
 
+def start_jobs_if_enabled(runner, env=None) -> bool:
+    """POOL_JOBS=off / 0 / false / no 时不启动定时任务线程。默认启动（行为不变）。"""
+    env = os.environ if env is None else env
+    val = str(env.get("POOL_JOBS", "on")).strip().lower()
+    if val in ("off", "0", "false", "no"):
+        logging.getLogger("poolsvc").info("POOL_JOBS=%s：本实例不启动定时任务", val)
+        return False
+    runner.start()
+    return True
+
+
+def cmd_backup(cfg, override_dir=None) -> int:
+    import time
+    from . import jobs_backup
+    if not os.path.exists(cfg.db_path):
+        print("库不存在，请先运行 init：" + cfg.db_path, file=sys.stderr)
+        return 2
+    bdir = jobs_backup.backup_dir(cfg, override_dir)
+    try:
+        final = jobs_backup.run_backup_now(cfg.db_path, bdir, time.time())
+    except Exception as e:  # noqa: BLE001
+        print("备份失败：%s" % type(e).__name__, file=sys.stderr)
+        return 1
+    print("已备份：%s" % final)
+    print("提醒：此备份不含加密密钥 pool.key，恢复时必须另配原密钥文件。")
+    return 0
+
+
 def run(argv=None) -> int:
     p = argparse.ArgumentParser(prog="poolsvc")
-    p.add_argument("command", choices=("init", "serve", "clear-sensitive", "reset-admin-password"))
+    p.add_argument("command", choices=("init", "serve", "clear-sensitive", "reset-admin-password", "backup"))
     p.add_argument("--config")
     p.add_argument("--data-dir")
     p.add_argument("--name", help="clear-sensitive 只清这一项")
+    p.add_argument("--backup-dir", help="backup 指定备份输出目录")
     args = p.parse_args(argv)
     try:
         cfg = config.load(args.config, overrides={"data_dir": args.data_dir} if args.data_dir else None)
@@ -147,6 +180,8 @@ def run(argv=None) -> int:
         return cmd_clear_sensitive(cfg, args.name)
     if args.command == "reset-admin-password":
         return cmd_reset_admin_password(cfg)
+    if args.command == "backup":
+        return cmd_backup(cfg, args.backup_dir)
     return cmd_init(cfg) if args.command == "init" else cmd_serve(cfg)
 
 
