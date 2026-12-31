@@ -18,11 +18,11 @@
 
 ```bash
 cd <ShiftKey 仓库目录>
-git archive --format=tar.gz --prefix=shiftkey/ -o /tmp/shiftkey-pool.tar.gz HEAD poolsvc deploy/pool
+git archive --format=tar.gz --prefix=shiftkey/ -o /tmp/shiftkey-pool.tar.gz HEAD poolsvc deploy/pool backend app.json
 scp /tmp/shiftkey-pool.tar.gz ubuntu@<池服务器>:/tmp/
 ```
 
-成功：`scp` 打印传输完成，没有报错。
+成功：`scp` 打印传输完成，没有报错。包内必须带 `backend/`（号池登录与设备令牌模式共用 `backend/kiro_oidc.py`，客户端升级包也用 `backend/pool_build.py`）；缺了 `backend/kiro_oidc.py` 号池服务起不来。
 
 ## 2. 装环境
 
@@ -269,7 +269,7 @@ rm -rf /tmp/restore-drill
 |---|---|
 | 批准服务器的人可以是它的负责人本人 | 现在只有一位管理员，若禁止「批准人 = 负责人」，他就批不了自己名下的服务器。管理员多于一位时再收紧 |
 | 登记接口的限速键取自请求头 `X-Forwarded-For` | 客户端可以每次换一个值，「同来源每分钟 10 次」就不起作用。猜码仍不可行（码约 130 位，全局失败 30 次每分钟锁 5 分钟）。代价是匿名请求每分钟发 30 个错码就能让真正的服务器登记被锁；放在受信的反向代理后面时，由代理覆盖这个头 |
-| 设备只拿短期令牌 | 设备拿到的访问令牌约 60 分钟有效，长期令牌只在号池，号池每 5 分钟检查、剩不到 35 分钟就刷新。刷新被 AWS 明确拒绝时号标「需重新登录」并告警；吊销设备或人，号池不再续发，设备手里的令牌最晚 60 分钟失效，号不用重新登录。不认识短期模式的旧客户端也只会拿到短期令牌，不会拿到长期令牌 |
+| 设备只拿短期令牌（central 模式） | 设备拿到的访问令牌约 60 分钟有效，长期令牌只在号池，号池每 5 分钟检查、剩不到 35 分钟就刷新。刷新被 AWS 明确拒绝时号标「需重新登录」并告警；吊销设备或人，号池不再续发，设备手里的令牌最晚 60 分钟失效，号不用重新登录。不认识短期模式的旧客户端也只会拿到短期令牌，不会拿到长期令牌。设备令牌模式的号不在此列：见第 13 节，吊销拿过完整包的设备时，响应会列出受影响的号 |
 | 吊销后令牌失效的时间 | 库里记的访问令牌有效期封顶 1 小时，但设备手里令牌真正什么时候失效以 AWS 为准：AWS 以后若返回更长的有效期，「最晚 60 分钟」就不成立。号池只能保证不再续发，不能缩短 AWS 已发出的令牌 |
 | 账号密码登录的 IP 限频取自 `X-Forwarded-For` 的最后一项 | 号池必须放在会追加 X-Forwarded-For 的反向代理后面，否则 IP 限频不可靠：直接对外时客户端能自己写这个头。同用户名 5 次的限制不受影响 |
 
@@ -314,11 +314,11 @@ rm -rf /tmp/restore-drill
 设 `POOL_JOBS=off`（或 `0`、`false`、`no`）启动 `serve` 时，本实例只提供 HTTPS 接口与网页，**不启动定时任务线程**（不做令牌刷新、不跑租约过期/告警任务、不写自动备份）。默认不设时正常启动全部任务，行为不变。备用实例上线时务必设置。
 
 ### 3. 恢复演练步骤（不碰生产库）
-1. 在池服务器上把最近一份备份和密钥复制到独立临时目录（**绝不覆盖生产 `pool.db`**）：
+1. 在池服务器上把最近一份备份和密钥复制到独立临时目录（**绝不覆盖生产 `pool.db`**；下面第二行里的 `/run/secrets/pool.key` 换成真实 `pool.key` 路径）：
    ```bash
    mkdir -p /tmp/pool-restore-drill
    cp -p <备份文件路径>.db /tmp/pool-restore-drill/pool.db
-   cp -p /run/secrets/pool.key /tmp/pool-restore-drill/pool.key   # 换成真实 pool.key 路径
+   cp -p /run/secrets/pool.key /tmp/pool-restore-drill/pool.key
    chmod 600 /tmp/pool-restore-drill/pool.key /tmp/pool-restore-drill/pool.db
    ```
 2. 用独立端口与配置起一台演练实例（`POOL_JOBS=off` 防后台刷新真实账号）：
@@ -338,3 +338,33 @@ python3 scripts/keypool_b00.py --key-file /path/to/test-ksk-file \
   --json-out /tmp/keypool-b00.json
 ```
 输出脱敏 JSON（绝不包含明文 Key），只有 `required_passed=true`（T1、T2、T3、T4、T8、T9 全过）才能打开 Loopool 侧 Key 开关；T5 读不到控制面额度则保持 `keypool_quota_read=0` 走账本+小时限流保守模式。T7（网页手动撤销一把测试 Key 后重跑）需人工做一次。
+
+## 13. 设备令牌模式
+
+号池服务从本版起会加载 `backend/kiro_oidc.py`（设备码登录代码，号池和客户端共用一份），部署必须是完整代码目录
+（systemd 的 `/opt/shiftkey`、Docker 镜像都满足）；缺这个文件服务起不来，启动日志里能看到。
+
+- 开关：全局 `token_mode`（`central` 默认 / `device`），经 `PUT /api/v1/admin/config` 或管理页账号页「令牌模式设置」；
+  按号覆盖在账号页。`device_fail_devices`（默认 2）、`device_fail_window_secs`（默认 3600）是多机失效阈值和窗口。
+  不开 `device` 时，借号、续租、换号、集中刷新和入池流程与以前完全一样。
+- 刷新发生在哪里：号池不刷新、不读额度、不验证设备令牌模式的号；目标机器上由 kiro-cli 在使用时刷新，
+  ShiftKey 客户端续租前读额度时本机访问令牌已过期也会刷新一次并写回本机，刷新后的令牌包在同一周期回传号池。
+- 客户端要自动升级到本版，并在 Linux 上运行 `sk watch`，才会出现在「在这台机器上登录」的可选列表里。
+- 风险：完整长期令牌会落到每台用过这个号的机器上，切回 central 后号池收不回已经下发的令牌。
+  完整包租约被收回、号被移出、设备被吊销时，客户端会删掉借来的备份，并把本机 kiro-cli 登录退回本机自己的号或未登录；
+  离线或不再运行 `sk watch` 的机器收不到，令牌会留在本机。`sk pool leave`（卸载、`--restore`）在通知号池前同样清理；
+  清理没能执行时 `--restore` 挪开的 `~/.shiftkey-pool-after-*` 和 `*.pool-after-*` 里可能还有长期令牌，脚本会提示删除。
+- 老客户端：只有带 `X-Client-Caps: device-login` 头的请求（新版 `sk watch`）才借得到 device 号、拿得到完整包；
+  老客户端只借 `central` 号，借着的号被切成 `device` 时下一次续租叫它换号。
+- 吊销：被吊销的设备（吊销人时是他的所有设备）拿到过完整包时，响应多一个 `full_token_accounts` 列出这些号，`notice`
+  说明长期令牌已在那台机器上、建议在别的机器上重新登录；号池作废不了 AWS 侧已发出的令牌。没拿过时响应和以前逐字相同。
+- 模式切换：客户端续租时报本机装着的包种类（`credential_kind`），号池在一致之前每次续租都重发转换包。
+  号重新登录换了 OIDC 注册后，号池拒收旧注册的回传（`registration_mismatch`），还拿旧包的设备下一次续租拿到新包。
+- 前提不成立（刷新会作废旧长期令牌）时，本机被拒的机器先装上备份里的新包再读，新包也被拒才报失效；仍有多台机器可能把号标成「需重新登录」；拿着新包的机器回传后号池自动恢复。
+  自动恢复在冷却期内只有一次：恢复后 24 小时（且不短于 `device_fail_window_secs`）内又凑满 N 台报失效时，号照样标「需重新登录」、
+  照样发 `token_invalid` 告警，但不再自动恢复，日志有 `device_mode: marked relogin during recovery cooldown` 警告；
+  管理员重新登录这个号（网页上在一台机器上登录、号池自己登录或重新入池）后解除，冷却期也随之作废。
+- 目标机器时钟要准：回传的包和本机登录结果的访问令牌过期时刻比号池时钟超前 2 小时以上会被拒（`bad_expiry`），
+  时钟偏差超过约 1 小时的机器回传和本机登录都会失败；偏快不到这个量的机器最多把库里版本钉住约 1 小时。
+- 登新号需要先把全局默认改成 `device`，这会让所有跟随全局的号一起变成设备令牌模式；先在账号页把要保持集中模式的号
+  单独设为 `central` 再改全局，登完可改回 `central`。

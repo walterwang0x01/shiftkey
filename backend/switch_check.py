@@ -174,3 +174,7 @@ def _verified(store, snap):
     except Exception:
         return False, i18n.t("switch_check.restore_failed")
     return True, ""
+
+
+# 退回「未登录」用的空留底（设备登录中断后恢复本机时用）：只有空值，不含任何令牌
+EMPTY_SNAP = {"token": None, "devreg": None, "kv": [], "state": [], "fingerprint": "", "last_switch": None}

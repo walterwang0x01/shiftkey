@@ -7,7 +7,8 @@ from __future__ import annotations
 import json
 import re
 
-from . import alerts, audit, auth, crypto, db, jobs_quota, relogin_guard, scheduler, short_token, skex
+from . import (alerts, audit, auth, crypto, db, device_login, device_tokens, jobs_quota, relogin_guard, scheduler,
+               short_token, skex, token_mode)
 from .auth import ApiError
 from .http_app import rfc3339
 
@@ -91,6 +92,8 @@ def _store(req, item) -> str:
     cred = dict(item["credential"], version=version)
     created = db.upsert_account(conn, req.app.key, aid, item["alias"], json.dumps(cred), now=now,
                                 tags=item["labels"])
+    device_tokens.clear_failures(conn, aid)     # 重新入池：设备令牌模式的失效报告作废
+    device_tokens.clear_recovery(conn, aid)     # 自动恢复的冷却期也作废
     q = item["quota"]
     if q:
         db.update_account_usage(conn, aid, used=q.get("used", 0), quota_limit=q.get("limit", 0),
@@ -163,6 +166,7 @@ def remove(req):
         scheduler.revoke_by_account(conn, aid, now=req.now, reason="revoked" if immediate else "account_removed")
         for lid in lease_ids:
             audit.write(conn, actor, "lease_revoke", str(lid), now=req.now)
+        device_login.cancel_for_account(conn, aid, req.now, actor)       # 这个号上进行中的设备登录作废
         before = _status(conn, aid)
         db.wipe_account_token(conn, aid, now=req.now)       # 移出即删令牌：库里不再留这个号的令牌
         alerts.close_account_alerts(conn, aid, req.now, actor)   # 它的未处理告警静默收尾，不发恢复卡
@@ -205,7 +209,10 @@ def resume(req):
     _must_exist(conn, aid)
     if not db.account_paused(conn, aid):
         raise ApiError(409, "not_paused", "这个号没有暂停")
-    verdict, why = relogin_guard.verify_account(req.app, conn, aid, req.now, require_refresh=True)
+    if token_mode.is_device(conn, req.app.cfg, aid):    # 设备令牌模式：号池不用它的长期令牌联网，直接恢复
+        verdict, why = "ok", "设备令牌模式，未联网验证"
+    else:
+        verdict, why = relogin_guard.verify_account(req.app, conn, aid, req.now, require_refresh=True)
     if verdict not in ("ok", "dead"):
         raise ApiError(503, "verify_unavailable", "现在验证不了这个号（%s），先保持暂停，稍后再试" % why)
     new = "available" if verdict == "ok" else "relogin"
@@ -228,6 +235,7 @@ def delete(req):
     with db.tx(conn):
         if not db.account_removed(conn, aid):
             raise ApiError(409, "not_removed", "只有已移出的号能彻底删除，先移出")
+        device_login.cancel_for_account(conn, aid, req.now, req.identity.person_id)
         db.delete_account(conn, aid)
         alerts.close_account_alerts(conn, aid, req.now, req.identity.person_id)
         audit.write(conn, req.identity.person_id, "account_delete", aid, before={"alias": alias}, now=req.now)

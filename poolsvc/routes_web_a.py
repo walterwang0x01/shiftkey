@@ -11,7 +11,8 @@ import os
 import secrets
 from datetime import datetime, timezone
 
-from . import alerts as alerts_mod, auth, config, db, jobs_reports, local_login, report_trend, routes_lease, scheduler
+from . import (alerts as alerts_mod, auth, config, db, device_login, jobs_reports, local_login, report_trend, routes_lease,
+               scheduler, token_mode)
 from .auth import ApiError
 from .http_app import bytes_response, json_response, rfc3339
 
@@ -258,6 +259,7 @@ def accounts(req):
         (cursor, limit + 1)).fetchall()
     more = len(rows) > limit
     items = []
+    modes_on = token_mode.in_use(conn, req.app.cfg)
     for row in rows[:limit]:
         acct = scheduler._acct_row(row)
         aid, alias, tags, status, last_lease = row[:5]
@@ -278,6 +280,10 @@ def accounts(req):
             "slots": slots,
             "in_review": aid in in_review,      # 规则只此一份，在 T11 的 review_list（含 T06 的「保留」）
         })
+        if modes_on:        # 用过令牌模式设置才带（全 central、没设过覆盖值时响应和以前一样）
+            item.update({"token_mode": token_mode.override(conn, aid),          # 覆盖值；null = 跟随全局
+                         "token_mode_effective": token_mode.effective(conn, req.app.cfg, aid),
+                         "login_busy": device_login.account_busy(conn, aid, now)})      # 有进行中的设备上登录
         item.update(_lend_json(conn, acct, "", cfg, now))
         items.append(item)
     return json_response({"items": items, "next_cursor": items[-1]["account_id"] if more else None})

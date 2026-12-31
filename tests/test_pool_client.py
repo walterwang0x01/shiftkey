@@ -441,5 +441,29 @@ class EndpointTests(PoolClientCase):
         self.assertEqual(json.loads(self.last()["body"].decode("utf-8")), {"labels": ["团队"]})
 
 
+class DeviceModeEndpointTests(PoolClientCase):
+    """设备令牌模式的四个接口和能力头。"""
+    check = EndpointTests.check
+
+    def test_device_mode_endpoints(self):
+        c = pool_client
+        lid = "dl_0123456789abcdef01234567"
+        self.check(c.lease_credential, ("L1", {"kind": "full", "data_b64": "eA=="}), {}, "POST",
+                   "/api/v1/leases/L1/credential", {"credential": {"kind": "full", "data_b64": "eA=="}})
+        self.check(c.device_login_get, (lid,), {}, "GET", "/api/v1/device/logins/" + lid)
+        self.check(c.device_login_progress, (lid, {"status": "failed"}), {}, "POST",
+                   "/api/v1/device/logins/%s/progress" % lid, {"status": "failed"})
+        self.check(c.device_login_result, (lid, {"alias": "a"}), {}, "POST",
+                   "/api/v1/device/logins/%s/result" % lid, {"alias": "a"})
+        with self.assertRaises(c.PoolClientError):
+            c.device_login_get("dl/../x")
+
+    def test_caps_header_only_when_given(self):
+        self.call(pool_client.device_status, None)
+        self.assertNotIn("X-Client-Caps", self.last()["headers"])
+        self.call(pool_client.device_status, None, caps=pool_client.CAP_DEVICE_LOGIN)
+        self.assertEqual(self.last()["headers"]["X-Client-Caps"], "device-login")
+
+
 if __name__ == "__main__":
     unittest.main()

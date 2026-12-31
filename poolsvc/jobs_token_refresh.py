@@ -5,7 +5,8 @@
   永久（AWS 说长期令牌不能用了、令牌包里没有长期令牌）：号标「需重新登录」，不再借出，写审计，记 token_invalid 告警（和设备报登录失效同一条告警线）。
   暂时（连不上、AWS 5xx、限流）：只写一行日志，下一轮再试；访问令牌过期前设备手里的还能用，过期后借号和换号报 503 token_refreshing。
 另有 relogin_recover：定时看「需重新登录」的号，号池自己能刷新、Kiro 接口也能调通就恢复成可借（被设备误报标掉的号），写审计 account_recovered；
-真的失效的号保持原样，隔 1 小时再验。恢复后「令牌失效」告警条件消失，由告警任务发恢复卡片。
+真的失效的号保持原样，隔 1 小时再验。
+设备令牌模式（token_mode）的号号池不刷新、不验证：选号时过滤掉，联网前再判一次（防选完号后模式被切）。恢复后「令牌失效」告警条件消失，由告警任务发恢复卡片。
 刷新在事务外联网：写回时比对读的时候的密文，期间被换过（管理员重新入池同一个号）就放弃这一轮，不盖掉新令牌。
 """
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 
-from . import account_lock, audit, db, kiro_login, relogin_guard, routes_lease, short_token
+from . import account_lock, audit, db, kiro_login, relogin_guard, routes_lease, short_token, token_mode
 
 log = logging.getLogger("poolsvc")
 ACTOR = "system:token-refresh"
@@ -29,7 +30,9 @@ def refresh_due(ctx) -> dict:
     conn, now = ctx.conn, ctx.now
     post = ctx.app.services.get("oidc_post") or kiro_login.http_post
     out = {"refreshed": [], "relogin": [], "retry": [], "conflict": []}
-    rows = conn.execute("SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL + " ORDER BY id").fetchall()   # 暂停的号也刷，恢复时马上能用
+    central, args = token_mode.central_sql(conn, ctx.app.cfg)
+    rows = conn.execute("SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL + " AND " + central + " ORDER BY id",
+                        args).fetchall()   # 暂停的号也刷，恢复时马上能用
     for (aid,) in rows:
         try:
             with account_lock.of(ctx.app.cfg.data_dir, aid):      # 同机多进程下也只允许一边刷新
@@ -40,6 +43,8 @@ def refresh_due(ctx) -> dict:
 
 
 def _refresh_one(ctx, conn, post, aid, now, out) -> None:
+    if token_mode.is_device(conn, ctx.app.cfg, aid):     # 已在账号锁里：选号之后被切成设备令牌模式，不刷新
+        return
     try:
         text, cipher = db.read_account_token_with_cipher(conn, ctx.app.key, aid)
         stored = json.loads(text)
@@ -98,14 +103,17 @@ def recover_relogin(ctx) -> dict:
     conn, now = ctx.conn, ctx.now
     nxt = ctx.app.services.setdefault("relogin_recover_next_at", {})
     out = {"recovered": [], "still_bad": [], "unknown": []}
+    central, args = token_mode.central_sql(conn, ctx.app.cfg)
     rows = conn.execute("SELECT id, recover_fail_n, recover_fail_at FROM accounts WHERE status='relogin' "
-                        "AND length(token_cipher)>0 ORDER BY id").fetchall()
+                        "AND length(token_cipher)>0 AND " + central + " ORDER BY id", args).fetchall()
     todo = []
     for aid, fail_n, fail_at in rows:
         persisted = (fail_at or 0) + _recover_retry_secs(fail_n or 0) if fail_n else 0
         if max(nxt.get(aid, 0), persisted) <= now:
             todo.append(aid)
     for aid in todo[:relogin_guard.RECOVER_MAX_PER_RUN]:
+        if token_mode.is_device(conn, ctx.app.cfg, aid):     # 设备令牌模式的「需重新登录」只经人工恢复
+            continue
         verdict, why = relogin_guard.verify_account(ctx.app, conn, aid, now, require_refresh=True)
         if verdict == "dead":
             with db.tx(conn):

@@ -50,6 +50,9 @@ KEEP_SEGMENTS = 50     # shortcut: 换号时间段只留最近这些，老于它
 
 
 keychain_token_row = "kirocli:odic:token"      # kiro-cli 登录表里令牌那一行的键（同 keychain.SERVICE_TOKEN）
+devreg_row = "kirocli:odic:device-registration"     # 设备注册（OIDC 客户端）那一行
+_UNSET = object()
+_PENDING_PHASES = ("installing", "reported")
 _FRAC = re.compile(r"(\.\d{6})\d+")
 
 
@@ -70,7 +73,19 @@ def _root(root):
 
 def _blank():
     return {"lease": None, "borrowed": [], "segments": [], "fps": [], "home_fps": {}, "login_failed": False, "install_failed": False,
-            "install_error": None}
+            "install_error": None, "login_pending": None, "login_poll": False}
+
+
+def _clean_pending(value):
+    """本机登录的恢复点（pool_login 第 7 步写下）：字段齐全才留，否则当没有。"""
+    if not isinstance(value, dict):
+        return None
+    ok = (isinstance(value.get("login_id"), str) and isinstance(value.get("name"), str)
+          and isinstance(value.get("fresh"), bool) and isinstance(value.get("prev_logged_out"), bool)
+          and isinstance(value.get("prev_name"), str) and value.get("phase") in _PENDING_PHASES
+          and isinstance(value.get("since"), (int, float)) and not isinstance(value.get("since"), bool))
+    return {k: value[k] for k in ("login_id", "name", "fresh", "prev_logged_out", "prev_name", "phase", "since")} \
+        if ok else None
 
 
 def _clean_install_error(value):
@@ -109,6 +124,8 @@ def load_state(root=None):
     if isinstance(data, dict):
         if isinstance(data.get("lease"), dict):
             out["lease"] = data["lease"]
+            if out["lease"].get("cred_kind") is not None and out["lease"]["cred_kind"] not in ("full", "short"):
+                out["lease"]["cred_kind"] = "short"
         if isinstance(data.get("borrowed"), list):
             out["borrowed"] = [n for n in data["borrowed"] if isinstance(n, str)]
         if isinstance(data.get("segments"), list):
@@ -119,6 +136,8 @@ def load_state(root=None):
         out["login_failed"] = bool(data.get("login_failed"))
         out["install_failed"] = bool(data.get("install_failed"))
         out["install_error"] = _clean_install_error(data.get("install_error"))
+        out["login_pending"] = _clean_pending(data.get("login_pending"))
+        out["login_poll"] = bool(data.get("login_poll"))
         if isinstance(data.get("settings_version"), str):      # 服务端下发的设置，本机写入的最后一版
             out["settings_version"] = data["settings_version"][:32]
     return out
@@ -291,30 +310,72 @@ def _note_fp(store, state, name, account_id):
 
 
 def _install(store, state, root, grant, now_ms):
-    """把服务给的号落地：写备份、切过去、核对、删旧副本。成功返回 (True, 空, 空)，失败返回 (False, 原因, 代号)；
-    代号见 _match_region，只有 NO_REGION_PROFILE 一种。"""
+    """把服务给的号落地：写备份、切过去、核对、删旧副本。成功返回 (True, 空, 空, 空)，失败返回 (False, 原因, 代号, stray)；
+    代号见 _match_region，只有 NO_REGION_PROFILE 一种。stray 见 _drop_stray_full：完整包没装好、本机清不掉时是备份名。"""
     lease, cred = grant.get("lease"), grant.get("credential")
     if not isinstance(lease, dict) or not isinstance(cred, dict) or not lease.get("lease_id"):
-        return False, i18n.t("pool.agent_bad_grant"), ""
+        return False, i18n.t("pool.agent_bad_grant"), "", ""
     files = _unpack(cred)
     if files is None:
-        return False, i18n.t("pool.agent_bad_grant"), ""
+        return False, i18n.t("pool.agent_bad_grant"), "", ""
+    full = cred.get("kind") == "full"
     name = _local_name(store, state, lease.get("alias"), lease.get("account_id"))
     fresh = not store.exists(name)
     snap = switch_check.take(store)
     if not export_import._write_account(store, name, files):
-        return False, i18n.t("pool.agent_write_failed"), ""
-    ok, msg, _reverted = manual_switch.use_account_checked(store, name)
+        return False, i18n.t("pool.agent_write_failed"), "", ""
+    ok, msg, reverted = manual_switch.use_account_checked(store, name)
     if not ok:
-        if fresh:
+        # 完整包：use_account_checked 没退回去（拿不到留底、退回失败）时再照留底退一次，还不行就当场清掉
+        left = full and not reverted and (snap is None or switch_check.changed(store, snap)) \
+            and not switch_check.restore(store, snap)[0]
+        stray = _drop_stray_full(store, state, name) if left else ""
+        if fresh and not stray:
             store.remove_account(name)
-        return False, str(msg), ""
+        return False, str(msg), "", stray
     ok, why, code = _match_region(store, name, lease.get("region"))
     if not ok:
-        switch_check.restore(store, snap)       # 本机登录退回借号前的样子，借来的备份删掉
-        if fresh:
+        left = not switch_check.restore(store, snap)[0]       # 本机登录退回借号前的样子，借来的备份删掉
+        stray = _drop_stray_full(store, state, name) if full and left else ""
+        if fresh and not stray:
             store.remove_account(name)
-        return False, why or i18n.t("pool.agent_region_not_changed", region=lease.get("region")), code
+        return False, why or i18n.t("pool.agent_region_not_changed", region=lease.get("region")), code, stray
+    _adopt(store, state, root, lease, cred, name, now_ms)
+    return True, "", "", ""
+
+
+def _full_name(lease):
+    """本机装着这个租约的完整包（含长期令牌）时的备份名：完整包租约的 local_name，或装号失败留下的 stray_full。"""
+    if not lease:
+        return ""
+    if lease.get("cred_kind") == "full" and lease.get("local_name"):
+        return lease["local_name"]
+    return lease.get("stray_full") or ""
+
+
+def _drop_stray_full(store, state, name):
+    """完整包装号失败、又退不回借号前的样子：kiro-cli 里留着这个号的长期令牌。按 drop_full_login 的规则当场清：
+    本机只有一个自己的号就切回它，否则退回未登录。清掉了返回空；还清不掉（或读不出）返回 name，
+    调用方留着备份、把它记进借号名单和临时租约的 stray_full，收回、移出、卸载时再清。"""
+    try:
+        own = [n for n in store.names() if n not in state["borrowed"] and n != name]
+        if not (len(own) == 1 and manual_switch.use_account_checked(store, own[0])[0]):
+            switch_check.restore(store, switch_check.EMPTY_SNAP)
+    except Exception:
+        pass
+    try:
+        rt = (_row_json(store.login_rows(name), keychain_token_row) or {}).get("refresh_token")
+        if not rt or (_row_json(store.login_rows(), keychain_token_row) or {}).get("refresh_token") != rt:
+            return ""
+    except Exception:
+        pass        # 读不出：当作还在
+    if name not in state["borrowed"]:
+        state["borrowed"].append(name)
+    return name
+
+
+def _adopt(store, state, root, lease, cred, name, now_ms):
+    """本机已装好备份 name：记下租约、借号名单、令牌指纹和换号时间段，删旧借号。_install 和设备上登录共用。"""
     if name not in state["borrowed"]:
         state["borrowed"].append(name)
     _drop_borrowed(store, state, root, keep=name)       # 换号后旧令牌副本被删
@@ -322,7 +383,8 @@ def _install(store, state, root, grant, now_ms):
                       "alias": lease.get("alias", ""), "local_name": name,
                       "expires_at": lease.get("expires_at"), "grace_until": lease.get("grace_until"),
                       "switch_at": lease.get("switch_at"), "stop_at": lease.get("stop_at"),
-                      "cred_version": cred.get("version")}
+                      "cred_version": cred.get("version"),
+                      "cred_kind": "full" if cred.get("kind") == "full" else "short"}
     if lease.get("region"):
         state["lease"]["region"] = lease["region"]
     state["login_failed"] = False
@@ -331,14 +393,123 @@ def _install(store, state, root, grant, now_ms):
     _note_fp(store, state, name, lease.get("account_id", ""))
     state["segments"].append([now_ms, lease.get("account_id", "")])
     state["segments"] = state["segments"][-KEEP_SEGMENTS:]
-    return True, "", ""
+
+
+# —— 设备令牌模式：本机登着的是不是这个号、本机刷新 ——
+
+def _row_json(rows, key):
+    try:
+        obj = json.loads(rows.get(key) or "")
+    except (TypeError, ValueError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _live_key(store):
+    """本机现在登着的号的身份（邮箱 + 登录地址）；读不出返回 None。whoami 结果按登录行缓存（current_for_display）。"""
+    try:
+        return account_store.login_key(store.current_for_display() or {})
+    except Exception:
+        return None
+
+
+def _same_login(store, name, live_key=_UNSET):
+    """本机现在登着的就是备份 name 这个号：设备注册的 client_id 相同，且身份相同；whoami 读不出身份时改比长期令牌。"""
+    try:
+        live, mine = store.login_rows(), store.login_rows(name)
+        a, b = _row_json(live, devreg_row), _row_json(mine, devreg_row)
+        if not a or not b or not a.get("client_id") or a.get("client_id") != b.get("client_id"):
+            return False
+        if live_key is _UNSET:
+            live_key = _live_key(store)
+        if live_key is not None:
+            return live_key == export_import._local_key(store, name)
+        ta, tb = _row_json(live, keychain_token_row), _row_json(mine, keychain_token_row)
+        return bool(ta and tb and ta.get("refresh_token")) and ta.get("refresh_token") == tb.get("refresh_token")
+    except Exception:
+        return False
+
+
+def _same_account(store, name):
+    """本机现在登着的是备份 name 这个号（按账号身份：whoami 的邮箱 + 登录地址），不管设备注册换没换。
+    whoami 读不出身份时退回 _same_login。"""
+    live_key = _live_key(store)
+    if live_key is None:
+        return _same_login(store, name, live_key=None)
+    try:
+        return live_key == export_import._local_key(store, name)
+    except Exception:
+        return False
+
+
+def _same_reg(store, name):
+    """本机登录和备份 name 用的是同一个设备注册（client_id 相同）。读不出就当相同。"""
+    try:
+        a, b = _row_json(store.login_rows(), devreg_row), _row_json(store.login_rows(name), devreg_row)
+    except Exception:
+        return True
+    if not a or not b or not a.get("client_id") or not b.get("client_id"):
+        return True
+    return a.get("client_id") == b.get("client_id")
+
+
+def _rt_same(store, name):
+    """本机令牌行和备份 name 的令牌行带着同一个长期令牌（_same_login 第 3 条）。"""
+    try:
+        a = _row_json(store.login_rows(), keychain_token_row)
+        b = _row_json(store.login_rows(name), keychain_token_row)
+        return bool(a and b and a.get("refresh_token")) and a.get("refresh_token") == b.get("refresh_token")
+    except Exception:
+        return False
+
+
+def _row_expiry(store, name=None):
+    """本机（name=None）或备份 name 的令牌行里访问令牌的过期时刻；读不出返回 None。"""
+    try:
+        return _expiry(_row_json(store.login_rows(name), keychain_token_row))
+    except Exception:
+        return None
+
+
+def _quota_probe(read_quota, clock):
+    """和 _quota 同样读一次，另外说明是不是 AWS 明确拒绝了本机长期令牌：(quota 或 None, auth_dead)。"""
+    try:
+        ok, why, reading = read_quota()
+    except Exception:
+        return None, False
+    if not ok or not isinstance(reading, dict):
+        return None, (not ok) and getattr(why, "kind", "") == "auth"
+    return _quota(lambda: (ok, why, reading), clock), False
+
+
+def _default_refresh_probe(source):
+    """用本机登录行（source=None）或备份 source 强制刷新一次访问令牌，定性：
+    返回 (ok / auth / network / other, 是否换发了长期令牌)。缺长期令牌或注册字段不联网，返回 other。"""
+    try:
+        import cli
+        import kiro_api
+        import pool_credits
+        pc = cli.credits_instance()
+        creds = pool_credits._Creds(pc.store.login_rows(source), source)
+        if not creds.token.get("refresh_token") or not creds.devreg.get("client_id") \
+                or not creds.devreg.get("client_secret"):
+            return "other", False
+        before = creds.token.get("refresh_token")
+        try:
+            pc._access(creds, force=True)
+        except kiro_api.ApiError as e:
+            return (e.kind if e.kind in ("auth", "network", "other") else "other"), False
+        return "ok", creds.token.get("refresh_token") != before
+    except Exception:
+        return "other", False
 
 
 # —— 一个周期 ——
 
 class _Tick:
-    def __init__(self, out, root, context, store, read_quota, clock):
+    def __init__(self, out, root, context, store, read_quota, clock, refresh_probe=None):
         self.out, self.root, self.context, self.clock = out, root, context, clock
+        self.refresh_probe = refresh_probe or _default_refresh_probe
         self.store = store or _default_store()
         self.read_quota = read_quota or _default_read_quota
         self.state = load_state(root)
@@ -350,10 +521,28 @@ class _Tick:
         self.out(i18n.t(key, time=time.strftime("%H:%M:%S", time.localtime(self.clock())), **params))
 
     def call(self, fn, *args, **kw):
-        return fn(*args, root=self.root, context=self.context, **kw)
+        return fn(*args, root=self.root, context=self.context, caps=pool_client.CAP_DEVICE_LOGIN, **kw)
+
+    def drop_full_login(self, lease):
+        """完整包租约（含长期令牌，kiro-cli 会一直刷新下去）被收回、号被移出：本机登着的就是这个借来的号时，
+        本机登录退回借号前：本机只有一个自己的号就切回它，否则退回未登录。短期包租约不走这里（和以前一样）。"""
+        name = _full_name(lease)
+        if not name:
+            return
+        lease = dict(lease, local_name=name)
+        try:
+            if not (_same_account(self.store, name) or self.live_is_borrowed(lease)):
+                return
+            own = [n for n in self.store.names() if n not in self.state["borrowed"]]
+            if len(own) == 1 and manual_switch.use_account_checked(self.store, own[0])[0]:
+                return
+            switch_check.restore(self.store, switch_check.EMPTY_SNAP)
+        except Exception:
+            pass
 
     def not_yours(self, res):
-        """服务明确说不是你的：删本机借来的号，下个周期重新借。"""
+        """服务明确说不是你的：删本机借来的号，下个周期重新借。完整包租约先把本机登录退回借号前。"""
+        self.drop_full_login(self.state["lease"])
         _drop_borrowed(self.store, self.state, self.root)
         self.state["lease"] = None
         self.state["login_failed"] = False
@@ -493,7 +682,8 @@ class _Tick:
             pool_usage.commit(self.cursor, self.report["report_id"])
 
     def grant(self, data, key):
-        ok, why, code = _install(self.store, self.state, self.root, data, int(self.clock() * 1000))
+        old = self.state["lease"] or {}
+        ok, why, code, stray = _install(self.store, self.state, self.root, data, int(self.clock() * 1000))
         save_state(self.state, self.root)
         if ok:
             self.say(key, alias=self.state["lease"]["alias"])
@@ -511,13 +701,23 @@ class _Tick:
             if new.get("lease_id"):
                 self.state["lease"] = {"lease_id": new["lease_id"], "account_id": new.get("account_id", ""),
                                        "alias": new.get("alias", ""), "local_name": "", "cred_version": None}
+                # 完整包没装好、本机又清不掉（_drop_stray_full）：记下备份名，收回、移出、卸载时照完整包租约清。
+                # 上一个临时租约留下的也接着记（它的备份还在借号名单里，本机可能退回的正是它）
+                stray = stray or (old.get("stray_full") if old.get("stray_full") in self.state["borrowed"] else "")
+                if stray:
+                    self.state["lease"]["stray_full"] = stray
             self.state["login_failed"] = login_dead
             self.state["install_failed"] = not login_dead
             save_state(self.state, self.root)
         return ok
 
     def _account_removed(self, cause=None):
-        """账号被移出或暂停借出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。"""
+        """账号被移出或暂停借出：保留旧备份直到新号安装成功；借不到时每分钟 quick_check 重试。
+        完整包租约例外：本机登录退回借号前、借来的备份当场删掉，不留长期令牌。"""
+        lease = self.state["lease"]
+        if lease and (lease.get("cred_kind") == "full" or lease.get("stray_full")):
+            self.drop_full_login(lease)
+            _drop_borrowed(self.store, self.state, self.root)
         self.state["lease"] = None
         self.state["login_failed"] = False
         self.state["install_failed"] = False
@@ -527,9 +727,17 @@ class _Tick:
         self.acquire()
 
     def quick_check(self):
-        """每分钟轻量检查。只有账号被移除才同轮重新借；其他收回仍按原样只清理本机借号。"""
+        """每分钟轻量检查。只有账号被移除才同轮重新借；其他收回仍按原样只清理本机借号。
+        号池下发了「在本机登录」的待办（login_task）就执行；没有租约时只在号池开了设备令牌模式（login_poll）才去查。"""
+        if not self._recover_login():
+            return
         lease = self.state["lease"]
         if not lease or not lease.get("lease_id") or not self.state["borrowed"]:
+            if not self.state.get("login_poll"):
+                return
+            res = self.call(pool_client.device_status, None)
+            if res.kind == pool_client.OK:
+                self.take_task((res.data or {}).get("login_task"))
             return
         res = self.call(pool_client.device_status, lease["lease_id"])
         if res.kind == pool_client.NOT_YOURS:
@@ -539,6 +747,85 @@ class _Tick:
                 self._account_removed((res.data or {}).get("cause"))
             else:
                 self.not_yours(pool_client.Result(pool_client.NOT_YOURS, code="lease_revoked"))
+        elif res.kind == pool_client.OK:
+            self.take_task((res.data or {}).get("login_task"))
+
+    # —— 设备令牌模式：号池下发的「在本机登录」 ——
+
+    def take_task(self, task):
+        """回包里带了 login_task：记下号池开着设备令牌模式（之后没租约也每分钟查），然后执行。"""
+        if not isinstance(task, dict):
+            return
+        if not self.state.get("login_poll"):
+            self.state["login_poll"] = True
+            save_state(self.state, self.root)
+        self.login(task)
+
+    def login(self, task):
+        import pool_login
+        st, lid = task.get("status"), task.get("login_id")
+        if st == "queued":
+            if pool_login.run(task, store=self.store, state=self.state, root=self.root, call=self.call, say=self.say,
+                              clock=self.clock, collect=self.collect, commit=self._commit_report) == "reconcile":
+                self._recover_login()
+        elif st in ("waiting", "authorized") and isinstance(lid, str):
+            # 本进程以前领过、已中断（客户端重启）：告诉号池失败，管理员重新发起
+            self.call(pool_client.device_login_progress, lid,
+                      {"status": "failed", "reason": i18n.t("pool.agent_login_interrupted")})
+
+    def _commit_report(self, report):
+        if report:
+            pool_usage.commit(self.cursor, report["report_id"])
+
+    def _recover_login(self):
+        """上次在本机登录没收尾：先和号池对账再决定收下还是恢复本机。返回 False 表示本周期别的都不做。"""
+        if not self.state.get("login_pending"):
+            return True
+        import pool_login
+        return pool_login.reconcile(self)
+
+    def _probe(self, source):
+        got = self.refresh_probe(source)
+        return got if isinstance(got, tuple) else (got, False)
+
+    def _push_backup(self, lease):
+        """把备份 local_name 里的完整包回传号池（R5）。备份的访问令牌过期时刻要比号池给过的版本新。"""
+        name = lease.get("local_name")
+        exp = _row_expiry(self.store, name)
+        if not name or exp is None or int(exp) <= int(lease.get("cred_version") or 0):
+            return
+        try:
+            data_b64 = pack_credential(self.store, name)
+        except Exception:
+            return
+        res = self.call(pool_client.lease_credential, lease["lease_id"], {"kind": "full", "data_b64": data_b64})
+        if res.kind == pool_client.OK and (res.data or {}).get("accepted") and isinstance((res.data or {}).get("version"), int):
+            lease["cred_version"] = res.data["version"]
+            save_state(self.state, self.root)
+
+    def push_refreshed(self, lease):
+        """完整包租约：本机令牌比号池给过的新（kiro-cli 或读额度时刷新过），先让备份等于本机，再回传。"""
+        name = lease.get("local_name")
+        exp = _row_expiry(self.store)
+        if lease.get("cred_kind") != "full" or not name or exp is None or int(exp) <= int(lease.get("cred_version") or 0) \
+                or not _same_login(self.store, name):
+            return
+        ok, _why = self.store.update_backup(name)
+        if not ok:
+            return
+        _note_fp(self.store, self.state, name, lease.get("account_id", ""))
+        save_state(self.state, self.root)
+        self._push_backup(lease)
+
+    def _sync_backup_from_live(self, lease):
+        """本机刷新成功（whoami 读不出、不能 update_backup）：令牌行比较后写进备份，让备份和本机一致（D1）。"""
+        name = lease.get("local_name")
+        try:
+            live = self.store.login_rows().get(keychain_token_row)
+            mine = self.store.login_rows(name).get(keychain_token_row)
+            return bool(live and mine) and (live == mine or self.store.replace_login_row(name, keychain_token_row, mine, live))
+        except Exception:
+            return False
 
     def acquire(self):
         kw = {"usage_report": self.report}
@@ -546,7 +833,16 @@ class _Tick:
         if region:
             kw["region"] = region
         res = self.call(pool_client.lease_acquire, **kw)
+        if res.code == "no_available_account":
+            details = (res.data or {}).get("details") if isinstance(res.data, dict) else None
+            details = details if isinstance(details, dict) else {}
+            poll = bool(details.get("login_poll")) or isinstance(details.get("login_task"), dict)
+            if poll != bool(self.state.get("login_poll")):
+                self.state["login_poll"] = poll
+                save_state(self.state, self.root)
         if not self.settle(res):
+            if res.code == "no_available_account":
+                self.take_task(((res.data or {}).get("details") or {}).get("login_task"))
             return
         self.committed()
         if not self.grant(res.data or {}, "pool.agent_borrowed") and not self.retry_install():
@@ -663,19 +959,95 @@ class _Tick:
             return live == mine
 
     def renew(self, quota=None):
+        self._task = None
+        self._renew(quota)
+        if self._task is not None:       # 先处理完换号、令牌包并存盘，最后才在本机登录（H6）
+            self.take_task(self._task)
+
+    def _auth_probe(self, lease, quota):
+        """续租前读额度（完整包租约另外定性本机登录是不是失效）。返回 quota；AWS 明确拒绝本机长期令牌、
+        且本机登着的就是这个借来的号时置 login_failed。短期包租约和基线一样只读额度。"""
+        if lease.get("cred_kind") != "full" or not lease.get("local_name"):
+            return _quota(self.read_quota, self.clock)
+        name = lease["local_name"]
+        quota, auth_dead = _quota_probe(self.read_quota, self.clock)
+        if quota is None and not auth_dead and _live_key(self.store) is None and not self._row_missing(lease) \
+                and _rt_same(self.store, name):
+            # whoami 读不出身份（可能只是连不上 AWS）：用本机长期令牌实际刷新一次，只有 AWS 明确拒绝才算失效（W2）
+            kind, rotated = self._probe(None)
+            auth_dead = kind == "auth"
+            if kind == "ok" and rotated and self._sync_backup_from_live(lease):
+                self._push_backup(lease)        # 换发了长期令牌：同一周期回传，号池里不留作废的那份（D1）
+        if auth_dead and _same_account(self.store, name) and not _rt_same(self.store, name):
+            # 备份里是号池后来发的另一份长期令牌（本机只换了备份），本机这份被拒：先装上备份再读一次，
+            # 只有最新的包也被拒才算失效（前提不成立时不拿本机的旧令牌去凑 N 台）
+            if self._write_live(lease, restore=True)[0]:
+                quota, auth_dead = _quota_probe(self.read_quota, self.clock)
+            else:
+                auth_dead = self._probe(name)[0] == "auth"
+                if not auth_dead:
+                    return None     # 备份没被拒、只是装不上：这一轮不报失效，下个周期再试
+        if auth_dead and _same_login(self.store, name):
+            self.state["login_failed"] = True
+            save_state(self.state, self.root)
+            return None
+        return quota
+
+    def _write_live(self, lease, restore=False):
+        """把备份 local_name 写回本机登录并换成租约区域。返回 (成功, 本机留着没装好的新令牌)。
+        restore 为真时，没装好就照写之前的留底退回；退不回去时第二项为真。"""
+        name = lease["local_name"]
+        snap = switch_check.take(self.store) if restore else None
+        ok = manual_switch.use_account_checked(self.store, name)[0]
+        if not ok:      # use_account_checked 没生效时自己会退回；它也没退回去时再照留底退一次
+            if restore and (snap is None or switch_check.changed(self.store, snap)):
+                return False, not switch_check.restore(self.store, snap)[0]
+            return False, False
+        ok = _match_region(self.store, name, lease.get("region"))[0]
+        if ok or not restore:
+            return ok, False
+        return False, not switch_check.restore(self.store, snap)[0]
+
+    def _row_missing(self, lease):
+        """完整包租约：本机 kiro-cli 登录表里没有令牌行（用户 logout、kiro-cli 删了失效的登录）。读不出返回 False。"""
+        if not lease.get("local_name"):
+            return False
+        try:
+            return self.store.login_rows().get(keychain_token_row) is None
+        except Exception:
+            return False
+
+    def _live_stale(self, cred):
+        """本机令牌行（这一刻重新读）的访问令牌已过期，且新包的没过期。"""
+        exp = _row_expiry(self.store)
+        ver = cred.get("version")
+        return (exp is None or exp <= self.clock()) and isinstance(ver, int) and ver > self.clock()
+
+    def _renew(self, quota=None):
         lease = self.state["lease"]
+        full = lease.get("cred_kind") == "full"
         lost = self.login_row_lost(lease)
+        row_missing = full and self._row_missing(lease)
         if quota is None:
-            quota = None if self.state["login_failed"] else _quota(self.read_quota, self.clock)
+            quota = None if self.state["login_failed"] else self._auth_probe(lease, quota)
+        if full and not self.state["login_failed"]:
+            self.push_refreshed(lease)
         login_error = {"kind": "login_failed"} if self.state["login_failed"] else None
+        if full:
+            live_exp = _row_expiry(self.store)
+            version = 0 if (lost or row_missing) else max(int(lease.get("cred_version") or 0), int(live_exp or 0))
+        else:
+            version = 0 if lost else lease.get("cred_version")
         res = self.call(pool_client.lease_renew, lease["lease_id"], quota, usage_report=self.report,
                         usage_probe=self.probe, login_error=login_error,
-                        credential_version=0 if lost else lease.get("cred_version"),
+                        credential_version=version, credential_kind=lease.get("cred_kind"),
                         device_settings=self.my_settings(), settings_version=self.state.get("settings_version"))
         if not self.settle(res):
             return
         self.committed()
         data = res.data or {}
+        if isinstance(data.get("login_task"), dict):
+            self._task = data["login_task"]
         if isinstance(data.get("lease"), dict):
             for key in ("expires_at", "grace_until", "switch_at", "stop_at"):
                 if key in data["lease"]:
@@ -694,11 +1066,12 @@ class _Tick:
             # 这个号一直没装上（装的时候读不到登录），服务端也没让换：本机自己申请换一个，不能停在没登录上还报续租成功
             self.switch("manual", quota, install_error=self.install_error())
             return
-        written = False
-        if isinstance(data.get("credential"), dict):
-            # 服务端令牌更新了：覆盖本机这一份；该写回登录的时候再切过去
-            lease["cred_version"] = data["credential"].get("version", lease.get("cred_version"))
-            files = _unpack(data["credential"])
+        written, attempted = False, False
+        cred = data.get("credential")
+        if isinstance(cred, dict) and not full and cred.get("kind") != "full":
+            # 短期包租约收到短期包：基线规则
+            lease["cred_version"] = cred.get("version", lease.get("cred_version"))
+            files = _unpack(cred)
             on_borrowed = self.live_is_borrowed(lease)       # 要在覆盖备份之前问
             if files and export_import._write_account(self.store, lease["local_name"], files):
                 _note_fp(self.store, self.state, lease["local_name"], lease.get("account_id", ""))
@@ -708,9 +1081,43 @@ class _Tick:
                     written = manual_switch.use_account_checked(self.store, lease["local_name"])[0]
                     if written:     # 新令牌包里的 profile 是入池时的区域，写回后再换成租约区域的
                         written = _match_region(self.store, lease["local_name"], lease.get("region"))[0]
-        if lost and not written:
+        elif isinstance(cred, dict):
+            # 完整包（设备令牌模式），或号切回 central 后的降级短期包
+            new_full = cred.get("kind") == "full"
+            on_this = lost or row_missing or _same_account(self.store, lease["local_name"]) \
+                or self.live_is_borrowed(lease)
+            files = _unpack(cred)
+            if files and export_import._write_account(self.store, lease["local_name"], files):
+                _note_fp(self.store, self.state, lease["local_name"], lease.get("account_id", ""))
+                if new_full:
+                    # 新包换了设备注册（号重新登录过）：本机还是旧注册时也要写回
+                    need = on_this and (lost or row_missing or self.state["login_failed"] or not full
+                                        or self._live_stale(cred) or not _same_reg(self.store, lease["local_name"]))
+                else:
+                    need = on_this
+                left = False
+                if need:
+                    attempted = True
+                    # 短期包换成完整包没装好：本机退回写之前的样子，不留没记账的长期令牌（下次续租仍报 short，号池重发）
+                    written, left = self._write_live(lease, restore=new_full and not full)
+                lease["cred_version"] = cred.get("version", lease.get("cred_version"))
+                if written or not need or left:     # 本机登录确实换上了（或本机登的不是这个号、只改了备份）才算装着新包；
+                    lease["cred_kind"] = "full" if new_full else "short"      # 退不回去时也记 full，收回时照样清
+            if attempted and not written and full and new_full:
+                # 最新的完整包也写不回本机：用这份包实际刷新一次定性（W1）
+                q, _rotated = self._probe(lease["local_name"])
+                if q == "ok":
+                    self._push_backup(lease)        # 先回传刷新后的包，再换号删备份（D1）
+                if q == "auth":
+                    self.state["login_failed"] = True
+                    self.state["install_failed"] = False
+                    save_state(self.state, self.root)
+                    self.say("pool.agent_install_failed", why=i18n.t("switch_check.why_no_whoami"))
+                    return
+        if (lost or row_missing) and not written:
             # 登录行没了又没写回去：kiro-cli 现在是未登录。不报续租成功，下个周期申请换号
             self.state["install_failed"] = True
+            self.state["login_failed"] = False
             save_state(self.state, self.root)
             self.say("pool.agent_install_failed", why=i18n.t("switch_check.why_no_whoami"))
             return
@@ -719,6 +1126,8 @@ class _Tick:
         self.say("pool.agent_keep", alias=lease.get("alias", ""))
 
     def run(self):
+        if not self._recover_login():     # 上次在本机登录没收尾，又连不上号池：这一轮什么都不做
+            return
         # 上次崩在换号半路留下的、已不是当前租约的借来的号，先清掉（只清记在册的）。
         # 没有租约、或导入失败等换号时不清：不在服务没答话时凭空删号，等下次借到号落地时一起清。
         cur = (self.state["lease"] or {}).get("local_name")
@@ -741,17 +1150,35 @@ class _Tick:
         self.acquire()
 
 
-def quick_check(out, root=None, context=None, store=None, clock=time.time):
+def drop_full_for_leave(root=None, store=None):
+    """sk pool leave（卸载前）：借着的是完整包租约（设备令牌模式，含长期令牌）就像收回时一样清掉：
+    本机登录退回借号前、删借来的备份、清租约。不管号池收没收到「我走了」都要清。短期包租约不动（和以前一样）。
+    返回清了没有；出错不抛。"""
+    try:
+        lease = load_state(root).get("lease")
+        if not lease or (lease.get("cred_kind") != "full" and not lease.get("stray_full")):
+            return False
+        t = _Tick(lambda _m: None, root, None, store, None, time.time)
+        t.drop_full_login(t.state["lease"])
+        _drop_borrowed(t.store, t.state, t.root)
+        t.state["lease"] = None
+        save_state(t.state, t.root)
+        return True
+    except Exception:
+        return False
+
+
+def quick_check(out, root=None, context=None, store=None, clock=time.time, refresh_probe=None):
     """sk watch 在两次完整续租之间每分钟调一次。出错一律静默。"""
     try:
-        _Tick(out, root, context, store, None, clock).quick_check()
+        _Tick(out, root, context, store, None, clock, refresh_probe=refresh_probe).quick_check()
     except Exception:
         pass
 
 
-def tick(out, root=None, context=None, store=None, read_quota=None, clock=time.time):
-    """sk watch 每轮在 pool_sync 开着时调一次。root、context、store、read_quota、clock 给测试用。"""
+def tick(out, root=None, context=None, store=None, read_quota=None, clock=time.time, refresh_probe=None):
+    """sk watch 每轮在 pool_sync 开着时调一次。root、context、store、read_quota、clock、refresh_probe 给测试用。"""
     try:
-        _Tick(out, root, context, store, read_quota, clock).run()
+        _Tick(out, root, context, store, read_quota, clock, refresh_probe=refresh_probe).run()
     except pool_client.PoolClientError as exc:
         out(i18n.t("pool.agent_not_ready", why=str(exc)))
