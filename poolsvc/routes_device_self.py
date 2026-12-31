@@ -15,7 +15,10 @@ from .auth import ApiError
 HOST_HEADER = "X-Device-Hostname"
 BUILD_HEADER = "X-Client-Build"
 PENDING_HEADER = "X-Client-Pending-Build"      # 新程序已换到磁盘上、这个进程还没重启时才带
+CAPS_HEADER = "X-Client-Caps"                  # 客户端能力（逗号分隔）；只有 Linux 上的 sk watch 带 device-login
 _BUILD_RE = re.compile(r"^[0-9A-Za-z.-]{1,20}\+[0-9a-f]{12}$")
+_CAPS_RE = re.compile(r"^[a-z0-9-]+(,[a-z0-9-]+)*$")
+SEEN_EVERY_SECS = 60
 MAX_NAME = 64
 SELF_ACTOR_NOTE = "device_self_uninstall"
 
@@ -45,6 +48,10 @@ def sync_build(req) -> None:
         pending = pending if _BUILD_RE.match(pending) else ""
         req.conn.execute("UPDATE devices SET client_build=?, client_pending_build=? WHERE id=? "
                          "AND (client_build<>? OR client_pending_build<>?)", (raw, pending, who.device_id, raw, pending))
+    caps = req.header(CAPS_HEADER)
+    if caps and who.device_id and len(caps) <= 64 and _CAPS_RE.match(caps):     # 不带或不合格：什么都不写
+        req.conn.execute("UPDATE devices SET client_caps=?, seen_at=CASE WHEN seen_at IS NULL OR ? - seen_at > ? "
+                         "THEN ? ELSE seen_at END WHERE id=?", (caps, req.now, SEEN_EVERY_SECS, req.now, who.device_id))
 
 
 def sync_hostname(req) -> None:

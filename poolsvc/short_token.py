@@ -134,6 +134,17 @@ def access_expiry(stored: dict):
     return expires_epoch(row) or expires_epoch(tok)
 
 
+def client_id_of(stored: dict):
+    """令牌包里设备注册（OIDC 客户端）的 client_id；认不出返回 None。"""
+    try:
+        _d, _n, files, _tok, _row = _parse(stored)
+        reg = json.loads(bytes.fromhex(_unb64(files["devreg.hex"]).decode()))
+        cid = reg.get("client_id")
+        return cid if isinstance(cid, str) and cid else None
+    except (Unsupported, KeyError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def has_refresh_token(stored: dict) -> bool:
     try:
         _d, _n, _f, tok, row = _parse(stored)
@@ -226,6 +237,36 @@ def short_of(stored: dict, region_arn=None) -> dict:
         out = dict(stored, kind="short")        # 没有长期令牌可去：令牌行原样不动（不改写格式）
     if exp is not None:
         out["version"] = int(exp)
+        out["expires_at"] = datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return out
+
+
+def package_version(stored: dict) -> int:
+    """库里这个号当前包的版本：访问令牌过期时刻（整数秒）；读不出用包里原有的 version（整数），再没有就是 1。
+    和 short_of 在读不出过期时刻时保留原 version 同口径。设备令牌模式里比新旧都用它。"""
+    exp = access_expiry(stored)
+    if exp is not None:
+        return int(exp)
+    v = stored.get("version") if isinstance(stored, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) else 1
+
+
+def full_of(stored: dict, region_arn=None) -> dict:
+    """设备令牌模式发给设备的完整令牌包：和 short_of 一样补 state.tsv、按租约区域换配置，但保留长期令牌。
+    kind="full"，version=package_version。认不出来抛 Unsupported。"""
+    data, name, files, tok, row = _parse(stored)
+    fixed = _state_fixed(files, tok)
+    if fixed is not None:
+        files = dict(files, **{"state.tsv": fixed})
+    swapped = _with_profile(files, *region_arn) if region_arn else None
+    if swapped is not None:
+        files = swapped
+    out = dict(stored, kind="full", version=package_version(stored))
+    if fixed is not None or swapped is not None:
+        data = dict(data, accounts={name: files})
+        out["data_b64"] = base64.b64encode(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).decode("ascii")
+    exp = expires_epoch(row) or expires_epoch(tok)
+    if exp is not None:
         out["expires_at"] = datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return out
 

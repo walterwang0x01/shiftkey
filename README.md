@@ -365,6 +365,86 @@ same `kiro-cli` login.
 
 Settings from the command line: `python3 backend/cli.py settings` prints the auto switch, threshold, manual switch gate and hidden accounts. `set auto-switch on|off`, `set threshold <10-99>` and `set manual-gate on|off` change them. A bad value exits with 1, wrong usage with 2.
 
+## Pool: device token mode
+
+By default (`central`) the pool keeps each account's long-lived refresh token, refreshes it every 5 minutes
+from the pool server and hands devices only a short-lived access token. In **device token mode** (`device`)
+the account signs in and refreshes on the target machines instead; the pool only stores, lends and manages it.
+
+- **Switch**: global default `token_mode` (`central` or `device`) via `PUT /api/v1/admin/config` or
+  "Token mode settings" on the Accounts page; per-account override in the account's "Token mode…" menu
+  (follow global / central / device). `device_fail_devices` (N, default 2) and `device_fail_window_secs`
+  (W, default 3600) control when an account is marked "needs re-login".
+- **Sign in on a machine**: on People & devices or Servers, pick an online machine, choose "Sign in on this
+  machine" and an account (or "new account"). The machine runs a Kiro device-code sign-in locally and the
+  page shows the link, the code (only to the browser session that started it), the time left and the status;
+  it can be cancelled. On success the full token bundle is uploaded once, stored encrypted with `pool.key`,
+  and other machines that borrow the account get the bundle directly without signing in again.
+- **Where refresh happens**: the pool never refreshes or uses the token of a device-mode account. On the
+  target machine kiro-cli refreshes it when used; the ShiftKey client also refreshes it once with the local
+  long-lived token and the local OIDC registration when the access token is expired while reading quota
+  before a renewal (same as for your own accounts). Both happen on the target machine, and the newer bundle
+  is pushed back to the pool in the same cycle; the pool keeps it only if its access token expires later.
+- **Failures**: the pool cannot check a device-mode account itself. It is marked "needs re-login" only when
+  N different machines report a failed sign-in within W seconds; a single failing machine is only paused.
+  Recover it with "Sign in on a machine" from the Accounts page.
+- **Risk**: the full long-lived token lands on every machine that ever used the account. A compromised
+  machine leaks the account, and switching back to `central` cannot take back tokens already on machines.
+  The Accounts page lists the machines that received the full bundle.
+- **Clean-up on the machine**: when a full-bundle lease is taken back (lease revoked or mismatched, person
+  or machine revoked) or the account is removed from the pool, the client deletes the borrowed backup and, if
+  kiro-cli is signed in to that account, switches kiro-cli back to the machine's own account (when it has
+  exactly one) or signs it out, so the long-lived token no longer stays in the local kiro-cli login. Limits:
+  a machine that is offline, or never runs `sk watch` again, never hears about it and keeps the token; on
+  macOS an older copy in the system keychain is not removed.
+  `sk pool leave` (run by the install script's uninstall and `--restore`) does the same clean-up before it
+  tells the pool, whether or not the pool is reachable. If that clean-up could not run (machine was offline
+  and then uninstalled by hand, state lost), the `~/.shiftkey-pool-after-*` folder and the
+  `*.pool-after-*` kiro-cli files left by `--restore` may still hold a borrowed long-lived token; delete them.
+  If the account was signed in again elsewhere with a new OIDC registration, the client installs the new
+  bundle into kiro-cli at its next renewal, and the pool rejects pushes made with the old registration.
+- **Revoking**: when a revoked machine (or any machine of a revoked person) ever received a full bundle, the
+  revoke reply lists those accounts (`full_token_accounts`) and its notice says their long-lived tokens are
+  already on that machine; sign those accounts in again on another machine. Otherwise the reply is unchanged.
+- **Mode switch confirmation**: the client reports in each renewal which bundle kiro-cli actually holds
+  (`credential_kind`). The pool keeps resending the bundle for the new mode until the report matches, so a lost
+  reply or a failed install does not leave a full bundle behind or a short one on a device-mode account.
+  After switching an account to `device`, every machine currently holding it gets the full bundle within about
+  one renewal period.
+- **If refresh does invalidate the old long-lived token** (the assumption this mode relies on fails):
+  a machine whose kiro-cli is rejected first installs the newer bundle it already holds as a backup and reads
+  again; it only reports a failure when that bundle is rejected too. Machines that have nothing newer report
+  failures, and once N of them do, the account is marked "needs
+  re-login". As soon as a machine with the newer bundle pushes it back, the pool restores the account to
+  available (audited as `account_recovered`, version only). Automatic recovery happens at most once per
+  cooldown: if N machines report failures again within 24 hours of a recovery (and never sooner than
+  `device_fail_window_secs`), the account is still marked "needs re-login" and the `token_invalid` alert is
+  still raised, but it is no longer restored automatically, and the pool logs a warning that the assumption may
+  not hold. An admin clears it by signing the account in again (on a machine from the web UI, through the
+  pool's own login, or by re-importing it); that also ends the cooldown. Two machines sharing the account may also keep
+  handing it back and forth, each losing it for up to one renewal period (about 10 minutes).
+- **Target machine clocks must be accurate.** Bundle versions are the access-token expiry written by the
+  target machine's own clock. The pool rejects a pushed bundle or a local sign-in result whose expiry is more
+  than 2 hours ahead of the pool's clock (`bad_expiry`; the sign-in shows "the target machine's clock may be
+  wrong"), so a machine whose clock is off by more than about 1 hour cannot push back or sign in. A machine
+  whose clock runs fast by less than that can hold the stored version for at most about 1 hour.
+- Re-signing in an account that followed the global default pins it to `device`.
+- A local sign-in runs inside the `sk watch` cycle and can block it for up to 15 minutes (the code's
+  lifetime); lease revocations and upgrade checks are handled after it ends.
+- **New accounts need the global default set to `device`**, which also turns every account that follows the
+  global default into device mode. To limit that, first set the accounts that must stay central to `central`
+  on the Accounts page, then change the global default; after signing in the new account you can set the
+  global default back to `central` (the new account keeps its own `device` setting).
+- Switching an account back to `central` restores central refresh, and machines holding the full bundle
+  get a short-lived bundle at their next renewal.
+- Only a new client running `sk watch` on Linux can sign in locally. Only requests carrying the
+  `X-Client-Caps: device-login` header (new `sk watch`) are lent device-mode accounts or get full bundles;
+  older clients, which cannot clean up a full bundle, are lent only `central` accounts (if a device-mode account
+  is all that is left they get "client too old, please upgrade"), and one already holding an account that is
+  switched to `device` is told to switch at its next renewal. A machine without a lease checks for sign-in tasks
+  every minute only after the pool has device mode turned on somewhere.
+- Not to be confused with the "pool device token" (the token a device uses to call the pool API).
+
 ## Development
 
 The tests need the `cryptography` package, which encrypts export files. The
@@ -657,6 +737,60 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
 `python3 backend/cli.py watch` 在前台跑自动切换，不要网页，也不要 Kiro Crew。只有设置里打开了自动切换才会切，没打开就打印一行提示，继续看着。Ctrl+C 或 SIGTERM 退出。不要和网页后台同时开自动切换，只开一个。想当服务跑：把 `deploy/shiftkey-watch.service` 复制到 `~/.config/systemd/user/`，改好 `ExecStart` 里的路径，再运行 `systemctl --user daemon-reload && systemctl --user enable --now shiftkey-watch`。看日志：`journalctl --user -u shiftkey-watch -f`。
 
 命令行改设置：`python3 backend/cli.py settings` 打印自动切换、阈值、手动切换门禁和隐藏的账号。`set auto-switch on|off`、`set threshold <10-99>`、`set manual-gate on|off` 修改它们。值不对退出码 1，用法不对退出码 2。
+
+## 号池：设备令牌模式
+
+默认（`central`）号池保存每个号的长期令牌、每 5 分钟在号池服务器上集中刷新，设备只拿短期访问令牌。
+**设备令牌模式**（`device`）下，号的登录和刷新都在目标机器上，号池只做分配、保存和统一管理。
+
+- **开关**：全局默认 `token_mode`（`central` / `device`），经 `PUT /api/v1/admin/config` 或账号页「令牌模式设置」改；
+  按号覆盖在账号页行菜单「令牌模式…」（跟随全局 / 集中刷新 / 设备令牌）。`device_fail_devices`（N，默认 2）和
+  `device_fail_window_secs`（W，默认 3600 秒）决定什么时候标「需重新登录」。
+- **在机器上登录**：在「人员和设备」或「服务器」页选一台在线机器，点「在这台机器上登录」并选号（或「新号」）。
+  机器在本机走一次 Kiro 设备码登录，页面显示登录网址、码（只有发起的那个网页会话看得到）、剩余时间和状态，可以取消。
+  成功后完整令牌包上报一次、用 `pool.key` 加密入库，之后别的机器借到这个号直接拿到令牌包，不再登录。
+- **刷新发生在哪里**：号池不刷新、不使用设备令牌模式的号的令牌。目标机器上由 kiro-cli 在使用时刷新；
+  ShiftKey 客户端续租前读额度时，如果本机访问令牌已过期，也会用本机登录里的长期令牌和本机那份 OIDC 注册刷新一次
+  并写回本机 kiro-cli 登录库（和用户自己的号一样）。两者都从目标机器发出，刷新结果在同一周期回传号池，
+  号池只在新包的访问令牌过期时刻更晚时才覆盖。
+- **失效**：号池不能自己验证设备令牌模式的号。同一个号在 W 秒内有 N 台不同机器都报登录失效，才标「需重新登录」并告警；
+  单台机器反复失败只暂停这台机器借号。在账号页对它点「在一台机器上登录」即可恢复。
+- **风险**：完整长期令牌会落到每台用过这个号的机器上。机器被攻破即泄露该号；切回 `central` 后，已经落到机器上的
+  旧长期令牌号池无法收回。账号页「持有完整令牌的设备」列出拿到过完整包的机器。
+- **机器上的清理**：完整包租约被收回（租约收回或对不上、人员或设备被吊销）或号被移出号池时，客户端删掉借来的备份；
+  如果本机 kiro-cli 当前登着的就是这个号，就切回本机自己的号（本机只有一个自己的号时），否则退回未登录，
+  本机 kiro-cli 登录里不再留着这个号的长期令牌。边界：机器离线、或之后再也不运行 `sk watch`，就收不到通知，
+  令牌会一直留在本机；macOS 系统钥匙串里的旧副本不删。
+  `sk pool leave`（安装脚本卸载和 `--restore` 会调用它）在通知号池之前做同样的清理，号池连不上也清。
+  清理没能执行时（机器离线后被手工卸载、状态文件丢了），`--restore` 挪开的 `~/.shiftkey-pool-after-*`
+  和 kiro-cli 登录文件旁的 `*.pool-after-*` 里可能还有借来的长期令牌，请删除。
+  号在别处重新登录换了 OIDC 注册时，客户端下一次续租会把新包装进本机 kiro-cli，号池拒收旧注册的回传。
+- **吊销**：被吊销的设备（吊销人时是他的所有设备）拿到过完整包时，吊销接口的响应里列出这些号（`full_token_accounts`），
+  提示说明这些号的长期令牌已在那台机器上，建议在别的机器上对它们重新登录；没拿过时响应和以前一样。
+- **模式切换的确认**：客户端每次续租报本机 kiro-cli 实际装着的包（`credential_kind`），号池在设备报的和号的模式一致前
+  每次续租都重发，响应丢失或装号失败都不会把完整包留在本机、也不会让 device 号的机器停在短期包上。
+  号切到 `device` 后，当前所有持有它的机器在约一个续租周期内都会拿到完整包。
+- **如果刷新确实会作废旧长期令牌**（本模式依赖的前提不成立）：本机 kiro-cli 被拒的机器先把备份里号池后来发的新包装上再读一次，
+  新包也被拒才报失效；没有更新的包可装的机器会报失效，凑够 N 台时号被标「需重新登录」；
+  一旦有拿着新包的机器回传，号池就把号恢复成可借（审计 `account_recovered`，只记版本）。自动恢复在冷却期内只有一次：
+  恢复后 24 小时内（且不短于 `device_fail_window_secs`）又凑满 N 台报失效时，号照样标「需重新登录」、照样发 `token_invalid` 告警，
+  但不再自动恢复，号池日志里会警告前提可能不成立；管理员重新登录这个号（网页上在一台机器上登录、号池自己登录或重新入池）后解除，
+  冷却期也随之作废。两台机器共用一个号时
+  还可能来回互相顶掉，每次最多掉一个续租周期（约 10 分钟）。
+- **目标机器的时钟要准**：令牌包的版本是目标机器按本机时钟写的访问令牌过期时刻。回传的包或本机登录结果的过期时刻
+  比号池时钟超前 2 小时以上时号池拒收（`bad_expiry`；本机登录显示「目标机器的时钟可能不准」），所以时钟偏差超过约 1 小时的
+  机器回传和本机登录都会被拒；偏快不到这个量的机器最多把库里的版本钉住约 1 小时。
+- 对跟随全局的号发起重新登录后，它会被单独标成 `device`。
+- 本机登录在 `sk watch` 的周期里同步进行，最长会占用 15 分钟（登录码的有效期）；这期间的收回租约、升级检查等到登录结束后才处理。
+- **登新号只能先把全局默认改成 `device`**：这会让所有跟随全局的号一起变成设备令牌模式，风险从一个号扩大到全池。
+  规避办法：先在账号页把要保持集中模式的号逐个设为 `central`，再改全局；登完新号后可以把全局改回 `central`
+  （新号入池时已单独标为 `device`，不受影响）。
+- 把号切回 `central`：号池恢复集中刷新，持有完整包的机器在下一次续租时换成短期令牌包。
+- 只有在 Linux 上运行 `sk watch` 的新版客户端能在本机登录。只有带 `X-Client-Caps: device-login` 头的请求（新版 `sk watch`）
+  才借得到设备令牌模式的号、拿得到完整包；老客户端收回时清不掉完整包，号池只借给它 `central` 号（只剩 device 号时提示
+  「客户端版本太旧，请升级」），它借着的号被切成 `device` 时下一次续租叫它换号。
+  没有租约的机器只在号池开了设备令牌模式后才每分钟查一次登录待办。
+- 「设备令牌模式」和「号池设备令牌」（设备调号池接口用的认证令牌）是两回事。
 
 ## 开发
 

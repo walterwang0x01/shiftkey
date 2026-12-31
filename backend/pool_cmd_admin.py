@@ -345,6 +345,8 @@ def _leave(args, out):
     if not pool_client.has_token():
         out(i18n.t("pool.leave_not_joined"))
         return 0
+    import pool_agent
+    pool_agent.drop_full_for_leave()        # 设备令牌模式借来的长期令牌先从本机清掉，通知送没送到都清
     res = _call(out, pool_client.device_leave, timeout=8)
     if res is None:
         return 1

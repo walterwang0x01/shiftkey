@@ -10,7 +10,7 @@ import os
 import re
 import secrets
 
-from . import audit, auth, crypto, db, device_settings, servers_db
+from . import audit, auth, crypto, db, device_login, device_settings, servers_db, token_mode
 from .auth import ApiError
 from .http_app import bytes_response, rfc3339
 
@@ -236,13 +236,15 @@ def reject(req):
 
 def servers(req):
     conn = _conn(req)
+    modes_on = token_mode.in_use(conn, req.app.cfg)       # 全 central 时不多带「在这台机器上登录」三项（和以前一样）
     rows = conn.execute("SELECT d.id, d.name, d.os, d.revoked, m.status, m.owner, p.name, d.last_renew_at "
                         "FROM server_meta m JOIN devices d ON d.id = m.device_id "
                         "LEFT JOIN people p ON p.id = m.owner ORDER BY d.id").fetchall()
     return {"items": [{"device_id": r[0], "name": r[1], "os": r[2], "revoked": bool(r[3]), "status": r[4],
                        "owner_person_id": r[5], "owner_name": r[6],
                        "last_renew_at": rfc3339(r[7]) if r[7] else None,
-                       **device_settings.device_view(conn, r[0], req.now)} for r in rows]}
+                       **device_settings.device_view(conn, r[0], req.now),
+                       **(device_login.device_fields(conn, r[0], req.now) if modes_on else {})} for r in rows]}
 
 
 def transfer(req):

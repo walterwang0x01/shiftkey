@@ -18,7 +18,7 @@ import json
 import logging
 import threading
 
-from . import auto_alias, db, kiro_login, scheduler, short_token
+from . import auto_alias, db, kiro_login, scheduler, short_token, token_mode
 from .jobs_runner import JobContext
 
 log = logging.getLogger("poolsvc")
@@ -41,7 +41,8 @@ def read_due(ctx) -> dict:
     every = ctx.app.cfg.quota_read_secs
     nxt = ctx.app.services.setdefault("quota_next_at", {})      # 号 -> 最早下次尝试时刻（内存）
     due = []
-    for (aid,) in conn.execute("SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL):     # 暂停的号也读，页面一直有新额度
+    central, args = token_mode.central_sql(conn, ctx.app.cfg)       # 设备令牌模式的号只用设备上报的读数
+    for (aid,) in conn.execute("SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL + " AND " + central, args):     # 暂停的号也读，页面一直有新额度
         reads = [s["read_at"] for s in db.slots_of(conn, aid) if s["read_at"] is not None]
         last = max(reads) if reads else None
         if nxt.get(aid, 0) <= now and (last is None or now - last >= every):
@@ -100,8 +101,10 @@ def read_now(app, now: float, only: str | None = None) -> dict:
     shortcut: 冷却用内存里的尝试时刻，进程重启后清零；号很多时一次只读前 MAX_PARALLEL*N 个靠 20 秒截止。"""
     conn = app.open_conn()
     try:
-        sql = "SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL
-        ids = [r[0] for r in conn.execute(sql + (" AND id=?" if only else "") + " ORDER BY id", (only,) if only else ())]
+        central, args = token_mode.central_sql(conn, app.cfg)
+        sql = "SELECT id FROM accounts WHERE " + db.LIVE_TOKEN_SQL + " AND " + central
+        ids = [r[0] for r in conn.execute(sql + (" AND id=?" if only else "") + " ORDER BY id",
+                                          args + ((only,) if only else ()))]
         last = {aid: max([s["read_at"] for s in db.slots_of(conn, aid) if s["read_at"] is not None] or [0]) for aid in ids}
     finally:
         conn.close()
@@ -155,6 +158,8 @@ def _access_token(ctx, aid: str):
 def _read_one(ctx, aid: str, discover: bool = False) -> bool:
     """读一个号。discover=True：两个区域都问，有读数的配置照常建格子；成功且两个区域的列表接口都答了 200 才记发现时刻。"""
     conn, now = ctx.conn, ctx.now
+    if token_mode.is_device(conn, ctx.app.cfg, aid):     # 选号之后被切成设备令牌模式：号池不用它的令牌联网
+        return False
     regions = list(kiro_login.REGIONS) if discover else \
         [s["region"] for s in db.slots_of(conn, aid) if s["region"]] or list(kiro_login.REGIONS)
     access = _access_token(ctx, aid)
@@ -177,7 +182,7 @@ def _read_one(ctx, aid: str, discover: bool = False) -> bool:
     return True
 
 
-def _write_slot(conn, aid: str, p: dict, now: float) -> None:
+def _write_slot(conn, aid: str, p: dict, now: float, *, source: str = SOURCE) -> None:
     """同 routes_lease._apply_quota：读数变小只在重置日已过且旧读数早于重置日时才收。"""
     region, used = p["region"], p["used"]
     row = conn.execute("SELECT used, read_at, reset_day FROM account_slots WHERE account_id=? AND region=?",
@@ -194,7 +199,7 @@ def _write_slot(conn, aid: str, p: dict, now: float) -> None:
                 db.set_slot_profile(conn, aid, region, p["arn"], p.get("name") or "")
             return
     db.update_account_usage(conn, aid, used=used, quota_limit=p["limit"], overage=p["overage"] or 0,
-                            reset_day=p["resets"] or prev_reset, read_at=now, region=region, source=SOURCE)
+                            reset_day=p["resets"] or prev_reset, read_at=now, region=region, source=source)
     if p.get("arn"):        # 出借时按租约区域换令牌包里的配置（short_token.short_of）
         db.set_slot_profile(conn, aid, region, p["arn"], p.get("name") or "")
     db.record_slot_daily(conn, aid, region, used, now)      # 报告页的全池用量、每日曲线、月底预测读这份
