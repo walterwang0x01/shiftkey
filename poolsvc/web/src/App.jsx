@@ -50,21 +50,21 @@ function Shell({ dark, setDark, lang, setLang, session }) {
     return () => window.removeEventListener('hashchange', f);
   }, []);
   const go = (k) => { location.hash = '#/' + k; setDrawer(false); };
+  // 先声明再用：const 在声明前读会抛错，整个页面登录后变空白（tests/test_poolsvc_shell_order.py）
+  const person = session.person;
+  const isAdmin = person.role === 'admin';
+  // 总览数据：总览页和顶栏的告警数共用一份
+  const ov = useLoad(() => api('/api/v1/web/overview'), []);
+  const kp = useLoad(() => api('/api/v1/admin/keys/enabled'), []);
+  const kpEnabled = isAdmin && !!(kp.data && kp.data.enabled);
   // 还在用系统生成的初始密码：先去改密码
   const forced = session.must_change_password;
   const cur0 = (forced ? ROUTES.find((r) => r.key === 'password') : ROUTES.find((r) => r.key === route)) || ROUTES[0];
   const cur = cur0.adminOnly && !kpEnabled ? ROUTES[0] : cur0;
   const Page = cur.C;
-
-  // 总览数据：总览页和顶栏的告警数共用一份
-  const ov = useLoad(() => api('/api/v1/web/overview'), []);
-  const kp = useLoad(() => api('/api/v1/admin/keys/enabled'), []);
-  const kpEnabled = isAdmin && !!(kp.data && kp.data.enabled);
   useEffect(() => {
     if (kp.data && !kpEnabled && route === 'keys') go('overview');
   }, [kp.data, kpEnabled, route]);
-  const person = session.person;
-  const isAdmin = person.role === 'admin';
   const ctx = useMemo(() => ({ lang, dark, t, go, mobile, isAdmin, session, person, overview: ov }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lang, dark, mobile, session, ov.data, ov.loading, ov.error]);
