@@ -294,3 +294,47 @@ rm -rf /tmp/restore-drill
 撤回：`sh <程序目录>/poolsvc/install_client.sh --restore <备份目录>`。卸掉号池服务，把现在的 `~/.shiftkey` 和 kiro-cli 登录挪到带 `pool-after` 的名字下（不删），放回备份，原程序切回备份时的版本，旧服务开回来。已经放进号池的号不会自动删，要在页面上自己移除。
 
 放进号池的服务端入口：`POST /api/v1/device/accounts/contribute`，只认设备令牌，任何有效设备都能调，但只新建（号池里已有的不覆盖，已移出的回 `removed_in_pool`），令牌包必须带长期令牌（号池要能自己刷新），不收标签和用量，每台设备累计最多 50 个。号的负责人记成接入的人（服务器取登记时选的负责人，个人电脑取设备所属的人），存在 config 的 `account_owner:<号>` 和审计里。
+
+## 容器内自动备份、`POOL_JOBS` 开关与恢复演练（补充）
+
+### 1. 容器内自动备份
+容器里通常没有 cron，上面的 `backup.sh` 不会自动跑。内置任务 `pool_backup` 每小时检查一次：距上次成功备份超过 20 小时就用 SQLite 在线备份写一份本地文件。
+
+- 位置：默认 `<POOL_DATA_DIR>/backup`（容器里是 `/data/backup`）。**建议设 `POOL_BACKUP_DIR` 指到独立挂载卷或备份机目录**，不要和库放在同一块云盘上。
+- 保留与权限：只保留最近 7 份（只删 `pool-backup-*.db`），备份文件和 `backup_status.json` 权限 `0600`。
+- 过期提醒：超过 36 小时没有新的成功备份时，通过现有飞书 Webhook 发文本提醒（每个 UTC 天最多一条）。
+- 备份**只含数据库，不含 `pool.key`**。Docker 默认 `POOL_KEY_PATH` 为空时密钥在 `/data/pool.key`（与库同卷）：生产建议显式设 `POOL_KEY_PATH` 指向独立挂载的 0600 密钥文件（例如 `/run/secrets/pool.key`），并离线保管两份。
+- 手动立即备份（不停服也可跑）：
+  ```bash
+  python3 -m poolsvc.main backup --data-dir /data --backup-dir /backup
+  ```
+  成功打印 `已备份：...` 和「此备份不含 pool.key」提醒；没有 `pool.db` 时返回 2，绝不静默建空库。
+
+### 2. `POOL_JOBS` 备用实例 / 演练开关
+设 `POOL_JOBS=off`（或 `0`、`false`、`no`）启动 `serve` 时，本实例只提供 HTTPS 接口与网页，**不启动定时任务线程**（不做令牌刷新、不跑租约过期/告警任务、不写自动备份）。默认不设时正常启动全部任务，行为不变。备用实例上线时务必设置。
+
+### 3. 恢复演练步骤（不碰生产库）
+1. 在池服务器上把最近一份备份和密钥复制到独立临时目录（**绝不覆盖生产 `pool.db`**）：
+   ```bash
+   mkdir -p /tmp/pool-restore-drill
+   cp -p <备份文件路径>.db /tmp/pool-restore-drill/pool.db
+   cp -p /run/secrets/pool.key /tmp/pool-restore-drill/pool.key   # 换成真实 pool.key 路径
+   chmod 600 /tmp/pool-restore-drill/pool.key /tmp/pool-restore-drill/pool.db
+   ```
+2. 用独立端口与配置起一台演练实例（`POOL_JOBS=off` 防后台刷新真实账号）：
+   ```bash
+   POOL_DATA_DIR=/tmp/pool-restore-drill POOL_KEY_PATH=/tmp/pool-restore-drill/pool.key \
+   POOL_JOBS=off POOL_PORT=18443 python3 -m poolsvc.main serve --config /etc/shiftkey-pool/pool.env
+   ```
+   （注意 `pool.env` 若指定了 `POOL_DATA_DIR` 或 `POOL_KEY_PATH` 会覆盖环境变量：请另写一份演练专用 env 文件，确保 `data_dir` 指向演练目录。）
+3. 验证：HTTPS `/health` 返回 `status: ok`；用管理员登录演练网页确认账号列表可解密、有正常用量数据。演练**不做真实借号**（避免把生产账号借给演练）。
+4. 演练结束后停掉演练进程并清理临时目录，确认生产实例与生产库未被改动。
+
+### 4. Key 模式上线前 B00 实测
+仓库新增 `scripts/keypool_b00.py`（只碰临时 HOME，绝不碰真 `kiro-cli` 登录库）。把测试 `ksk_` Key 写进 0600 文件后运行：
+```bash
+python3 scripts/keypool_b00.py --key-file /path/to/test-ksk-file \
+  --profile-arn <测试账号 profile ARN> --region us-east-1 \
+  --json-out /tmp/keypool-b00.json
+```
+输出脱敏 JSON（绝不包含明文 Key），只有 `required_passed=true`（T1、T2、T3、T4、T8、T9 全过）才能打开 Loopool 侧 Key 开关；T5 读不到控制面额度则保持 `keypool_quota_read=0` 走账本+小时限流保守模式。T7（网页手动撤销一把测试 Key 后重跑）需人工做一次。
