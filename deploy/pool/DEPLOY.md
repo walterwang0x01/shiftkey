@@ -18,11 +18,11 @@
 
 ```bash
 cd <ShiftKey 仓库目录>
-git archive --format=tar.gz --prefix=shiftkey/ -o /tmp/shiftkey-pool.tar.gz HEAD poolsvc deploy/pool
+git archive --format=tar.gz --prefix=shiftkey/ -o /tmp/shiftkey-pool.tar.gz HEAD poolsvc deploy/pool backend app.json
 scp /tmp/shiftkey-pool.tar.gz ubuntu@<池服务器>:/tmp/
 ```
 
-成功：`scp` 打印传输完成，没有报错。
+成功：`scp` 打印传输完成，没有报错。包内必须带 `backend/`（号池登录与设备令牌模式共用 `backend/kiro_oidc.py`，客户端升级包也用 `backend/pool_build.py`）；缺了 `backend/kiro_oidc.py` 号池服务起不来。
 
 ## 2. 装环境
 
