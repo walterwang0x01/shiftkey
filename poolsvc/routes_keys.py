@@ -69,10 +69,23 @@ def lease_acquire(req, device):
     model = body.get("model") or ""
     if not isinstance(model, str) or len(model) > 80:
         raise auth.ApiError(400, "invalid_request", "model 不合法")
+    models = body.get("models")
+    if models is not None:
+        if not isinstance(models, list) or len(models) > 20:
+            raise auth.ApiError(400, "invalid_request", "models 必须是最多 20 项的模型列表")
+        cleaned = []
+        for m in models:
+            if not isinstance(m, str) or len(m) > 80:
+                raise auth.ApiError(400, "invalid_request", "models 里只能是模型 ID 字符串")
+            s = m.strip()
+            if s and s not in cleaned:
+                cleaned.append(s)
+        models = cleaned or None
     out = key_lease.acquire_for_app(
         req.app, req.conn, req.app.cfg, req.now, device=device,
         holder=body.get("holder") or "", session_id=body.get("session_id") or "",
-        run_id=body.get("run_id") or "", node_id=body.get("node_id") or "", model=model)
+        run_id=body.get("run_id") or "", node_id=body.get("node_id") or "", model=model,
+        models=models, client_ip=req.client_ip())
     return http_app.json_response(out)
 
 
@@ -264,6 +277,10 @@ _SETTING_DEFAULTS = {
     "keypool_spike_per_hour": float, "keypool_quota_fail_n": int, "keypool_cooldown_secs": int,
     "keypool_node_reserve": float, "keypool_resume_across_keys": int, "keypool_max_lease_secs": int,
     "keypool_low_threshold": int, "keypool_require_models_known": int,
+    "keypool_min_interval_secs": float, "keypool_start_jitter_secs": float,
+    "keypool_model_preferences": str, "keypool_egress_max_ips": int,
+    "keypool_egress_window_secs": int, "keypool_quiet_start_hour": int, "keypool_quiet_end_hour": int,
+    "keypool_quiet_share_pct": int, "keypool_quiet_min_leases": int, "keypool_utc_offset_hours": int,
 }
 
 
@@ -284,9 +301,14 @@ def admin_settings_put(req):
     for k, v in changes.items():
         if k not in _SETTING_DEFAULTS:
             raise auth.ApiError(400, "invalid_config", "未知设置项：" + str(k))
+        kind = _SETTING_DEFAULTS[k]
+        if kind is str:
+            if not isinstance(v, str):
+                raise auth.ApiError(400, "invalid_config", str(k) + " 必须是字符串")
+            merged[k] = v
+            continue
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             raise auth.ApiError(400, "invalid_config", str(k) + " 必须是数字")
-        kind = _SETTING_DEFAULTS[k]
         if kind is int and v != int(v):
             raise auth.ApiError(400, "invalid_config", str(k) + " 必须是整数")
         merged[k] = int(v) if kind is int else float(v)
@@ -301,6 +323,21 @@ def admin_settings_put(req):
             raise auth.ApiError(400, "invalid_config", positive + " 必须 >= 1")
     if merged["keypool_grace_secs"] < 0 or merged["keypool_cooldown_secs"] < 0 or merged["keypool_node_reserve"] < 0 or merged["keypool_spike_per_hour"] < 0:
         raise auth.ApiError(400, "invalid_config", "时间宽限/预留/小时阈值不能为负")
+    for nonneg in ("keypool_min_interval_secs", "keypool_start_jitter_secs", "keypool_egress_max_ips",
+                   "keypool_egress_window_secs", "keypool_quiet_share_pct", "keypool_quiet_min_leases"):
+        if merged[nonneg] < 0:
+            raise auth.ApiError(400, "invalid_config", nonneg + " 不能为负")
+    for hour_key in ("keypool_quiet_start_hour", "keypool_quiet_end_hour"):
+        if not (0 <= merged[hour_key] <= 23):
+            raise auth.ApiError(400, "invalid_config", hour_key + " 必须在 0~23")
+    if not (-12 <= merged["keypool_utc_offset_hours"] <= 14):
+        raise auth.ApiError(400, "invalid_config", "keypool_utc_offset_hours 必须在 -12~14")
+    if merged["keypool_quiet_share_pct"] > 100:
+        raise auth.ApiError(400, "invalid_config", "keypool_quiet_share_pct 不能超过 100")
+    try:
+        key_lease.parse_model_preferences(merged["keypool_model_preferences"])
+    except ValueError as e:
+        raise auth.ApiError(400, "invalid_config", str(e))
     if merged["keypool_renew_secs"] >= merged["keypool_lease_ttl"]:
         raise auth.ApiError(400, "invalid_config", "renew_secs 必须小于 lease_ttl，避免续租间隔大于租期")
     now = req.now

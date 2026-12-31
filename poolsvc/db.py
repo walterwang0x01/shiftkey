@@ -244,6 +244,15 @@ CREATE TABLE IF NOT EXISTS key_usage (
   at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_key_usage_key_at ON key_usage(key_id, at);
+CREATE TABLE IF NOT EXISTS key_egress_ips (   -- 每把 Key 见过的出口 IP（租约请求来源），用于 IP 异常告警
+  key_id TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  first_at REAL NOT NULL,
+  last_at REAL NOT NULL,
+  leases INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (key_id, ip)
+);
+CREATE INDEX IF NOT EXISTS idx_key_egress_last ON key_egress_ips(key_id, last_at);
 -- 以下三张是设备令牌模式用的（poolsvc/device_login.py、device_tokens.py）
 CREATE TABLE IF NOT EXISTS device_logins (   -- 管理员让某台设备在本机登录一个号的待办
   id TEXT PRIMARY KEY,                  -- "dl_" + 24 位十六进制

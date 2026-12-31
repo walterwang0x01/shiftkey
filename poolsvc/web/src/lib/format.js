@@ -43,6 +43,8 @@ export const ALERTS = {
   key_spike: ['Key 小时用量突增', 'Key usage spike', 'warning', '到「Key 账号」页检查限流冷却', 'Open Keys page', 'keys'],
   key_stale: ['Key 额度待校准', 'Key quota needs calibration', 'warning', '到「Key 账号」页校准', 'Calibrate on Keys page', 'keys'],
   key_overage: ['Key 疑似超额', 'Key overage suspected', 'error', '到「Key 账号」页检查并暂停', 'Pause on Keys page', 'keys'],
+  key_ip_anomaly: ['Key 出口 IP 异常', 'Key egress IP anomaly', 'warning', '到「Key 账号」页检查是否多机共用', 'Check multi-host use on Keys page', 'keys'],
+  key_time_anomaly: ['Key 调用时段异常', 'Key usage time anomaly', 'warning', '到「Key 账号」页检查异常时段任务', 'Check quiet-hour tasks on Keys page', 'keys'],
 };
 export const alertMeta = (type) => ALERTS[type] || [type, type, 'default', '', '', 'overview'];
 

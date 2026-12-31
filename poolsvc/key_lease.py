@@ -12,7 +12,9 @@
 """
 from __future__ import annotations
 
+import json
 import math
+import random
 import sqlite3
 from datetime import datetime, timezone
 
@@ -57,22 +59,103 @@ def stop_line_cfg(conn, cfg, row) -> float | None:
     return max(0.0, line)
 
 
+def parse_model_preferences(raw) -> dict:
+    """解析模型偏好：JSON 对象 {请求模型: [备选模型...] 或 单个模型}；空串/None -> {}。"""
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise ValueError("keypool_model_preferences 必须是合法 JSON 对象")
+    else:
+        data = raw
+    if not isinstance(data, dict) or len(data) > 100:
+        raise ValueError("keypool_model_preferences 必须是最多 100 项的 JSON 对象")
+    out = {}
+    for k, v in data.items():
+        if not isinstance(k, str) or not k.strip() or len(k.strip()) > 80:
+            raise ValueError("keypool_model_preferences 的键必须是 1~80 字符的模型 ID")
+        vals = v if isinstance(v, list) else [v]
+        cleaned = []
+        for item in vals:
+            if not isinstance(item, str) or not item.strip() or len(item.strip()) > 80:
+                raise ValueError("keypool_model_preferences 的值必须是模型 ID 字符串列表")
+            s = item.strip()
+            if s not in cleaned:
+                cleaned.append(s)
+        if not cleaned or len(cleaned) > 20:
+            raise ValueError("keypool_model_preferences 每个键需 1~20 个备选模型")
+        out[k.strip()] = cleaned
+    return out
+
+
+def model_candidates(conn, cfg, model: str = "", models=None) -> list:
+    """按请求的 model / models 展开模型偏好，得到有序候选模型列表（稳定、不随机）。"""
+    base = []
+    if isinstance(models, (list, tuple)):
+        for m in models:
+            m = str(m or "").strip()[:80]
+            if m and m not in base:
+                base.append(m)
+    if not base and model:
+        base = [model[:80]]
+    if not base:
+        return []
+    try:
+        prefs = parse_model_preferences(_s(conn, cfg, "keypool_model_preferences"))
+    except ValueError:
+        prefs = {}
+    out = []
+    for m in base:
+        for cand in [m] + prefs.get(m, []):
+            c = cand[:80]
+            if c not in out:
+                out.append(c)
+    return out[:50]
+
+
+def pick_model(conn, cfg, row, candidates: list) -> tuple:
+    """返回 (该 Key 是否可借, 实际使用的模型)。候选为空表示不按模型过滤。"""
+    if not candidates:
+        return True, ""
+    models = key_store.load_models(row["models_json"])
+    if models is None:
+        if int(_s(conn, cfg, "keypool_require_models_known")):
+            return False, ""
+        return True, candidates[0]
+    for c in candidates:
+        if c in models:
+            return True, c
+    return False, ""
+
+
 def model_allowed(conn, cfg, row, model: str) -> bool:
     model = (model or "").strip()
     if not model:
         return True
-    models = key_store.load_models(row["models_json"])
-    if models is None:
-        return not int(_s(conn, cfg, "keypool_require_models_known"))
-    return model in models
+    ok, _chosen = pick_model(conn, cfg, row, [model])
+    return ok
 
 
-def lendable_row(conn, cfg, now: float, row, model: str = "", for_switch: bool = False) -> tuple[bool, float | None]:
-    """返回 (是否可借, 剩余估算额度)。for_switch=True 时按换号线（比停借线早）过滤。"""
+def lendable_row(conn, cfg, now: float, row, model: str = "", for_switch: bool = False,
+                 candidates=None, last_lease_at: float | None = None, sticky: bool = False) -> tuple[bool, float | None]:
+    """返回 (是否可借, 剩余估算额度)。for_switch=True 时按换号线（比停借线早）过滤。
+
+    candidates 不为 None 时按候选模型列表过滤；last_lease_at 给出时，非粘性租约需满足
+    keypool_min_interval_secs 的最小间隔（粘性续用同一会话不受限）。
+    """
     if row["status"] != "available" or (row["cooldown_until"] or 0) > now:
         return False, None
-    if not model_allowed(conn, cfg, row, model):
+    if candidates is None:
+        candidates = [model.strip()] if (model or "").strip() else []
+    ok_model, _chosen = pick_model(conn, cfg, row, candidates)
+    if not ok_model:
         return False, None
+    if not sticky and last_lease_at is not None:
+        min_iv = float(_s(conn, cfg, "keypool_min_interval_secs"))
+        if min_iv > 0 and now - last_lease_at < min_iv:
+            return False, None
     limit = row["quota_limit"] or 0
     used = row["used"] or 0
     line = switch_line_cfg(conn, cfg, row) if for_switch else stop_line_cfg(conn, cfg, row)
@@ -95,17 +178,23 @@ def acquire_for_app(app, conn, cfg, now: float, **kw) -> dict:
     grace = float(_s(conn, cfg, "keypool_grace_secs"))
     ttl = float(_s(conn, cfg, "keypool_lease_ttl"))
     model = (kw.get("model") or "").strip()
+    models_req = kw.get("models")
     session_id = (kw.get("session_id") or "")[:200]
     device = kw["device"]
     holder = (kw.get("holder") or "")[:200]
     run_id = (kw.get("run_id") or "")[:200]
     node_id = (kw.get("node_id") or "")[:200]
+    client_ip = str(kw.get("client_ip") or "").strip()[:64]
     with db.tx(conn):
         sweep_expired(conn, now, grace)
         in_use = conn.execute(
             "SELECT COUNT(*) FROM key_leases WHERE device_id=? AND released_at IS NULL", (device["id"],)).fetchone()[0]
         if in_use >= int(device["max_leases"]):
             raise DeviceBusy("这台设备已达同时持有 Key 租约上限（%d）" % int(device["max_leases"]))
+
+        candidates = model_candidates(conn, cfg, model, models_req)
+        last_lease = {r[0]: r[1] for r in conn.execute(
+            "SELECT key_id, MAX(created_at) FROM key_leases GROUP BY key_id").fetchall()}
 
         last_key = None
         if session_id:
@@ -120,42 +209,55 @@ def acquire_for_app(app, conn, cfg, now: float, **kw) -> dict:
         others = []
         for tup in rows:
             row = dict(zip(cols, tup))
-            ok_stop, rem_stop = lendable_row(conn, cfg, now, row, model, for_switch=False)
+            if session_id and row["id"] == last_key:
+                ok_sw, _ = lendable_row(conn, cfg, now, row, for_switch=True, candidates=candidates,
+                                        last_lease_at=last_lease.get(row["id"]), sticky=True)
+                if ok_sw:
+                    _ok_m, chosen = pick_model(conn, cfg, row, candidates)
+                    sticky = (row, chosen)
+                    continue
+            ok_stop, rem_stop = lendable_row(conn, cfg, now, row, for_switch=False, candidates=candidates,
+                                             last_lease_at=last_lease.get(row["id"]))
             if not ok_stop:
                 continue
-            if session_id and row["id"] == last_key:
-                ok_sw, _ = lendable_row(conn, cfg, now, row, model, for_switch=True)
-                if ok_sw:
-                    sticky = row
-                    continue
-            others.append((rem_stop if rem_stop is not None else float("inf"), row))
-        others.sort(key=lambda item: -item[0])
-        ordered = ([(sticky, True)] if sticky else []) + [(row, False) for _r, row in others]
+            _ok_m, chosen = pick_model(conn, cfg, row, candidates)
+            rank = candidates.index(chosen) if chosen in candidates else 0
+            others.append((rank, -(rem_stop if rem_stop is not None else float("inf")), row, chosen))
+        others.sort(key=lambda item: (item[0], item[1]))
+        ordered = ([(sticky[0], True, sticky[1])] if sticky else []) + [(row, False, chosen) for _rk, _rem, row, chosen in others]
         if not ordered:
-            raise NoKeyAvailable("暂无可用 Key（可能全部到线、冷却中或模型不匹配）")
+            raise NoKeyAvailable("暂无可用 Key（可能全部到线、冷却中、最小间隔未到或模型不匹配）")
 
-        for row, same_key in ordered:
+        jitter = float(_s(conn, cfg, "keypool_start_jitter_secs"))
+        start_delay = round(random.uniform(0.0, jitter), 2) if jitter > 0 else 0.0
+
+        for row, same_key, chosen_model in ordered:
             lease_id = key_store.new_id()
             try:
                 cur = conn.execute(
                     "INSERT INTO key_leases(id, key_id, device_id, holder, session_id, run_id, node_id, model, "
                     "created_at, expires_at) SELECT ?,?,?,?,?,?,?,?,?,? "
                     "WHERE EXISTS (SELECT 1 FROM key_accounts WHERE id=? AND status='available' AND cooldown_until<=?)",
-                    (lease_id, row["id"], device["id"], holder, session_id, run_id, node_id, model[:80], now, now + ttl,
+                    (lease_id, row["id"], device["id"], holder, session_id, run_id, node_id, chosen_model[:80], now, now + ttl,
                      row["id"], now))
             except sqlite3.IntegrityError:
                 continue
             if cur.rowcount != 1:
                 continue
+            if client_ip:
+                conn.execute(
+                    "INSERT INTO key_egress_ips(key_id, ip, first_at, last_at, leases) VALUES(?,?,?,?,1) "
+                    "ON CONFLICT(key_id, ip) DO UPDATE SET last_at=excluded.last_at, leases=leases+1",
+                    (row["id"], client_ip, now, now))
             resume_ok = bool(same_key or int(_s(conn, cfg, "keypool_resume_across_keys")))
             token = crypto.decrypt(app.key, row["key_cipher"], key_store.aad(row["id"])).decode("utf-8")
             audit.write(conn, device["id"], "key_lease_acquire", row["id"],
                         {"key_id": row["id"], "alias": row["alias"], "holder": holder, "model": model},
-                        {"lease_id": lease_id, "sticky": same_key, "resume_ok": resume_ok}, now=now)
+                        {"lease_id": lease_id, "sticky": same_key, "resume_ok": resume_ok, "model": chosen_model}, now=now)
             return {
                 "lease_id": lease_id, "key_id": row["id"], "key": token, "expires_in_secs": int(ttl),
                 "renew_secs": int(_s(conn, cfg, "keypool_renew_secs")), "resume_ok": resume_ok,
-                "status": row["status"],
+                "status": row["status"], "model": chosen_model, "start_delay_secs": start_delay,
             }
     raise NoKeyAvailable("Key 已被并发租走，请重试")
 
@@ -290,6 +392,15 @@ def spike_once(conn, cfg, now: float) -> dict:
     return {"cooled": cooled}
 
 
+def _in_quiet_hour(ts: float, start: int, end: int, offset_hours: int) -> bool:
+    if start == end:
+        return False
+    hour = int(((ts + offset_hours * 3600) % 86400) // 3600)
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end
+
+
 def alert_conditions(conn, cfg, now: float) -> dict:
     """给 alerts._conditions 合并：{(类型, key_id): 文本}。开关关着时为空（旧告警自动恢复）。"""
     if not enabled(conn, cfg):
@@ -301,6 +412,32 @@ def alert_conditions(conn, cfg, now: float) -> dict:
     hour_usage = recent_hour_usage(conn, now)
     spike_threshold = float(_s(conn, cfg, "keypool_spike_per_hour"))
     stale_max = 24 * 3600.0  # 保守模式（自报账本）超过 24 小时未人工校准告警
+
+    # 出口 IP 异常：窗口内同一 Key 出现过的不同来源 IP 数超过上限
+    egress_max = int(_s(conn, cfg, "keypool_egress_max_ips"))
+    egress_win = float(_s(conn, cfg, "keypool_egress_window_secs"))
+    ip_counts = {}
+    if egress_max > 0 and egress_win > 0:
+        ip_counts = {r[0]: int(r[1]) for r in conn.execute(
+            "SELECT key_id, COUNT(*) FROM key_egress_ips WHERE last_at>=? GROUP BY key_id",
+            (now - egress_win,)).fetchall()}
+
+    # 时段分布异常：最近 24 小时租约里落在安静时段的比例过高
+    q_start = int(_s(conn, cfg, "keypool_quiet_start_hour"))
+    q_end = int(_s(conn, cfg, "keypool_quiet_end_hour"))
+    q_pct = int(_s(conn, cfg, "keypool_quiet_share_pct"))
+    q_min = int(_s(conn, cfg, "keypool_quiet_min_leases"))
+    q_off = int(_s(conn, cfg, "keypool_utc_offset_hours"))
+    quiet_on = q_pct > 0 and q_min > 0 and q_start != q_end
+    quiet_stats = {}
+    if quiet_on:
+        for kid_q, created_at in conn.execute(
+                "SELECT key_id, created_at FROM key_leases WHERE created_at>=?", (now - 86400,)).fetchall():
+            st = quiet_stats.setdefault(kid_q, [0, 0])
+            st[0] += 1
+            if _in_quiet_hour(created_at, q_start, q_end, q_off):
+                st[1] += 1
+
     for kid, alias, status, used, limit, cd, source, read_at, cal_at in live_rows:
         row = {"status": status, "cooldown_until": cd or 0, "quota_limit": limit or 0, "used": used or 0,
                "models_json": None}
@@ -316,6 +453,14 @@ def alert_conditions(conn, cfg, now: float) -> dict:
             out[("key_spike", kid)] = "Key %s 最近 1 小时用量 %g 超过阈值 %g，已冷却" % (alias, hour_usage[kid], spike_threshold)
         if source != "job" and (cal_at is None or now - cal_at > stale_max):
             out[("key_stale", kid)] = "Key %s 已超过 24 小时未人工校准额度，当前为自报估算值" % alias
+        if egress_max > 0 and ip_counts.get(kid, 0) > egress_max:
+            out[("key_ip_anomaly", kid)] = "Key %s 最近 %d 小时内从 %d 个不同出口 IP 租用（上限 %d）" % (
+                alias, int(egress_win // 3600), ip_counts[kid], egress_max)
+        if quiet_on and kid in quiet_stats:
+            total_q, quiet_q = quiet_stats[kid]
+            if total_q >= q_min and quiet_q * 100 >= q_pct * total_q:
+                out[("key_time_anomaly", kid)] = "Key %s 最近 24 小时 %d/%d 次租约落在 %02d:00-%02d:00 安静时段（%d%%）" % (
+                    alias, quiet_q, total_q, q_start, q_end, int(quiet_q * 100 / total_q))
     low_n = int(_s(conn, cfg, "keypool_low_threshold"))
     if lendable < low_n:
         out[("key_low", "keypool")] = "可借 Key 只剩 %d 个（阈值 %d），LOOP 节点可能排队或失败" % (lendable, low_n)
