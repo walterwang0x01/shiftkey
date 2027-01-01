@@ -26,4 +26,11 @@ jobs:
       - name: Install sqlite3 CLI
         run: sudo apt-get update && sudo apt-get install -y sqlite3
       - name: Run the POSIX test suite
-        run: python tests/run_posix_suite.py --timeout 300 --workers 4
+        run: python tests/run_posix_suite.py --timeout 300 --workers 4 --log-dir posix-logs
+      - name: Upload module logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: posix-module-logs
+          path: posix-logs/
+          if-no-files-found: ignore

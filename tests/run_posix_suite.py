@@ -36,6 +36,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--log-dir", default=None,
+                        help="把每个模块的完整日志拷到这里（CI 上传 artifact 用）")
     parser.add_argument("modules", nargs="*")
     args = parser.parse_args()
 
@@ -44,6 +46,11 @@ def main():
         modules = sorted(m.replace(".py", "").split(".")[-1] for m in args.modules)
     else:
         modules = default_modules(tests_dir)
+
+    log_dir = None
+    if args.log_dir:
+        log_dir = os.path.abspath(args.log_dir)
+        os.makedirs(log_dir, exist_ok=True)
 
     def run_one(pair):
         mod, base_tmp = pair
@@ -71,7 +78,19 @@ def main():
                     pass
                 rc = "TIMEOUT"
         text = open(log_path, encoding="utf-8", errors="replace").read()
+        if log_dir is not None:
+            try:
+                import shutil as _sh
+                _sh.copyfile(log_path, os.path.join(log_dir, mod + ".log"))
+            except OSError:
+                pass
         return mod, rc, round(time.time() - t0, 1), text
+
+    def brief(text):
+        """从模块日志里抠出几行 FAIL/ERROR，塞进 GitHub 注解。"""
+        lines = [l.strip()[:160] for l in text.splitlines()
+                 if l.startswith(("FAIL:", "ERROR:"))]
+        return "; ".join(lines[:8]) or text[-300:]
 
     results = []
     with tempfile.TemporaryDirectory(prefix="shiftkey-posix-ci-") as base_tmp:
@@ -85,6 +104,9 @@ def main():
                 else:
                     results.append((mod, rc, dt, text))
                     print(f"[FAIL] {mod} rc={rc} ({dt:.1f}s)\n{text[-2000:]}", flush=True)
+                    # GitHub 注解：不拉日志也能从 check-run API 看到哪个模块、挂在哪
+                    print(f"::error title=posix-test:{mod}::exit={rc} {brief(text)[:600]}",
+                          flush=True)
 
     failures = [m for m, _, _, _ in results]
 
