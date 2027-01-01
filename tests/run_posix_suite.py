@@ -92,7 +92,9 @@ def main():
         """最后一个 FAIL/ERROR 的 traceback 段 + 日志结尾，都塞进注解。"""
         i = max(text.rfind("\nFAIL: "), text.rfind("\nERROR: "))
         seg = text[i + 1:i + 700] if i != -1 else "(no FAIL/ERROR header)"
-        return f"module={mod} rc={rc}\n{seg}\nTAIL:\n{text[-350:]}"
+        # GitHub 注解会把真实换行截掉，换成 %0A 才能在 check-run API 里读全
+        body = "module=%s rc=%s || SEG: %s || TAIL: %s" % (mod, rc, seg, text[-350:])
+        return body.replace("\r", "").replace("\n", " %0A ")
 
     results = []
     with tempfile.TemporaryDirectory(prefix="shiftkey-posix-ci-") as base_tmp:
