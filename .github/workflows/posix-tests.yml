@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # test_running_check_scope 要 git show 基线版本的 app.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

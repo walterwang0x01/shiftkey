@@ -56,9 +56,11 @@ def main():
         mod, base_tmp = pair
         home = os.path.join(base_tmp, mod)
         os.makedirs(home, exist_ok=True)
+        repo_root = os.path.dirname(tests_dir)          # poolsvc / loopprobe 在仓库根
         env = dict(os.environ)
         env["HOME"] = home
-        env["PYTHONPATH"] = tests_dir + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = os.pathsep.join(
+            [tests_dir, repo_root] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
         env["PYTHONDONTWRITEBYTECODE"] = "1"
 
         log_path = os.path.join(base_tmp, mod + ".log")
@@ -87,10 +89,18 @@ def main():
         return mod, rc, round(time.time() - t0, 1), text
 
     def brief(text):
-        """从模块日志里抠出几行 FAIL/ERROR，塞进 GitHub 注解。"""
-        lines = [l.strip()[:160] for l in text.splitlines()
-                 if l.startswith(("FAIL:", "ERROR:"))]
-        return "; ".join(lines[:8]) or text[-300:]
+        """从模块日志里抠出 FAIL/ERROR 和断言信息，塞进 GitHub 注解。"""
+        picks = []
+        for line in text.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if s.startswith(("FAIL:", "ERROR:")) or "AssertionError" in s \
+                    or s.startswith("Traceback") or s.startswith("subprocess."):
+                picks.append(s[:200])
+            if len(picks) >= 8:
+                break
+        return " | ".join(picks) or text[-300:]
 
     results = []
     with tempfile.TemporaryDirectory(prefix="shiftkey-posix-ci-") as base_tmp:
