@@ -7,6 +7,8 @@ import stat
 import unittest
 
 import _poolsvc_support as S
+
+import _support  # noqa: F401  整进程防护
 from poolsvc import config, jobs_backup, main
 
 
