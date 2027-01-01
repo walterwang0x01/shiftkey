@@ -88,14 +88,11 @@ def main():
                 pass
         return mod, rc, round(time.time() - t0, 1), text
 
-    def brief(text):
-        """把最后一个 FAIL/ERROR 的 traceback 段塞进 GitHub 注解。"""
-        i = text.rfind("\nFAIL: ")
-        j = text.rfind("\nERROR: ")
-        i = max(i, j)
-        if i == -1:
-            return text[-700:]
-        return text[i + 1:i + 900]
+    def brief(mod, rc, text):
+        """最后一个 FAIL/ERROR 的 traceback 段 + 日志结尾，都塞进注解。"""
+        i = max(text.rfind("\nFAIL: "), text.rfind("\nERROR: "))
+        seg = text[i + 1:i + 700] if i != -1 else "(no FAIL/ERROR header)"
+        return f"module={mod} rc={rc}\n{seg}\nTAIL:\n{text[-350:]}"
 
     results = []
     with tempfile.TemporaryDirectory(prefix="shiftkey-posix-ci-") as base_tmp:
@@ -110,7 +107,7 @@ def main():
                     results.append((mod, rc, dt, text))
                     print(f"[FAIL] {mod} rc={rc} ({dt:.1f}s)\n{text[-2000:]}", flush=True)
                     # GitHub 注解：不拉日志也能从 check-run API 看到哪个模块、挂在哪
-                    print(f"::error title=posix-test:{mod}::exit={rc} {brief(text)[:600]}",
+                    print(f"::error title=posix-test:{mod}::{brief(mod, rc, text)[:1300]}",
                           flush=True)
 
     failures = [m for m, _, _, _ in results]
