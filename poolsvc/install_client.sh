@@ -236,6 +236,8 @@ install_linux() {
     unit_dir=${SHIFTKEY_UNIT_DIR:-/etc/systemd/system}
     get_priv
     if [ "$priv" != none ]; then
+        # 真机 /etc/systemd/system 恒存在，但测试/容器里可能是自定义目录，先建好
+        $priv mkdir -p "$unit_dir"
         TMP_UNIT=$(mktemp)
         write_unit "$TMP_UNIT" "User=$(id -un)
 " multi-user.target

@@ -85,7 +85,8 @@ class E2ETests(unittest.TestCase):
              "SHIFTKEY_PYTHON": sys.executable, "SHIFTKEY_WAIT": "0", "SSL_CERT_FILE": self.crt,
              "SHIFTKEY_UNIT_DIR": os.path.join(self.tmp, "units"),
              "SHIFTKEY_USER_UNIT_DIR": os.path.join(self.tmp, "uunits"),
-             "SHIFTKEY_LAUNCH_DIR": os.path.join(self.tmp, "agents")}
+             "SHIFTKEY_LAUNCH_DIR": os.path.join(self.tmp, "agents"),
+             "PYTHONUTF8": "1"}
         e.update(env)
         return subprocess.run(["sh", SCRIPT, "--url", self.url, *args], capture_output=True, text=True, env=e,
                               timeout=120)
