@@ -15,10 +15,10 @@ import datetime
 import json
 import math
 import os
-import tempfile
 import threading
 import time
 
+import atomic
 import full_use
 import notify_push
 import os_select
@@ -78,20 +78,12 @@ def load(root=None):
 
 def save(data, root=None):
     path = _path(root)
-    OS = os_select.current()
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     data["log"] = data.get("log", [])[-LOG_KEEP:]
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".pool-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        OS.chmod_private(tmp, 0o600)
-        OS.replace_file(tmp, path)
+        atomic.write_text(path, json.dumps(data, ensure_ascii=False))
     except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        pass
 
 
 def slot_key(email, arn):

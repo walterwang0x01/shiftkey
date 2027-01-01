@@ -6,11 +6,10 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unicodedata
 
+import atomic
 import i18n
-import os_select
 
 FILE = "note.txt"
 MAX_LEN = 30
@@ -61,16 +60,8 @@ def write(store, name, text):
 
 def _replace(path, text):
     """同目录临时文件写好再改名，权限 0600；写到一半断了也不会留下半个文件。"""
-    OS = os_select.current()
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".kf-note-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        OS.chmod_private(tmp, 0o600)
-        OS.replace_file(tmp, path)
+        atomic.write_text(path, text, 0o600)
     except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        pass
         raise

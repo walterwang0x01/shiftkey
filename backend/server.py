@@ -6,6 +6,10 @@
 Kiro Crew 会把 /apps/shiftkey/api/* 的请求代理到本进程（前缀已剥掉），
 所以这里看到的路径是从根开始的：/health, /api/list, /api/save ...
 仅监听本机回环地址。
+
+路由：GET_ROUTES / POST_ROUTES 把「路径 → 处理函数」钉在一张表里；处理函数
+收 Handler 实例（读 body/query 用），返回 (http 状态码, 回给页面的内容)。
+验签（_guard）和 /health 探活留在 Handler 里，别的分支逻辑都在处理函数里。
 """
 from __future__ import annotations
 
@@ -88,7 +92,7 @@ def region_notice(label):
     """只换区域（不动账号）后的说明，按后台语言出。"""
     return i18n.t("server.region_notice_1", label=label) + i18n.t("server.region_notice_2")
 
-# 测试会替换成假的检查函数
+# 测试会把换成假的检查函数
 RUNNING_CHECK = running_check.check_running
 
 # 在伪终端里列出、切换 Kiro 区域（测试会换成假的）
@@ -428,6 +432,495 @@ def switch_region(arn):
                  "notice": region_notice(label)}
 
 
+# ---------- 路由处理函数：收 Handler，返回 (状态码, 内容) ----------
+
+def _get_list(h):
+    if not os.path.isfile(store().db_path):
+        return 200, {"current_email": "", "accounts": [],
+                     "error": i18n.t("server.kiro_db_missing")}
+    data = pool_state.load(pool_state_instance().root)
+    expired = pool_state.expired_login_emails(data.get("errors", {}))
+    payload = store().list_accounts()
+    for account in payload.get("accounts", []):
+        account["login_expired"] = (account.get("email") or "").lower() in expired
+    payload["confirm_notice"] = running_check.confirm_notice()
+    payload["last_switch"] = store().last_switch()
+    payload["switch_state"] = store().switch_state()
+    return 200, payload
+
+
+def _get_profiles(h):
+    who = store().current_for_display()
+    if not who.get("email"):
+        return 200, {"ok": False, "msg": i18n.t("profile_picker.not_logged_in"), "profiles": []}
+    ok, msg, items = PROFILE_PICKER.list_profiles(KIRO_CLI)
+    current = store().current_profile()["arn"]
+    readings = pool_state.load(pool_state_instance().root)["readings"]
+    for item in items:
+        item["active"] = bool(item.get("active")) or item.get("arn") == current
+        # 每个区域的额度：账号池里这个账号这一格的读数
+        item["credits"] = readings.get(pool_state.slot_key(who["email"], item.get("arn")))
+    return 200, {"ok": ok, "msg": msg, "profiles": items, "current_arn": current}
+
+
+def _get_credits(h):
+    return 200, current_credits()
+
+
+def _get_crew_account(h):
+    return 200, crew_account_state()
+
+
+def _get_pool(h):
+    return 200, pool_view()
+
+
+def _get_regions(h):
+    current = store().current_for_display()
+    return 200, {"regions": list(regions.REGIONS),
+                 "current": current.get("region", "")}
+
+
+def _get_diagnose(h):
+    return 200, diagnose_state()
+
+
+def _get_settings(h):
+    return 200, settings_view()
+
+
+def _get_update(h):
+    return 200, update_check.view(pool_state.ROOT)
+
+
+def _get_login_company_link(h):
+    return 200, dict(login_settings.load(), ok=True)
+
+
+def _get_login_status(h):
+    sid = ""
+    if "?" in h.path:
+        query = h.path.split("?", 1)[1]
+        for part in query.split("&"):
+            if part.startswith("id="):
+                sid = part[3:]
+    session = login_flow_instance().poll(sid)
+    if session is None:
+        return 404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")}
+    return 200, {"ok": True, "session": session}
+
+
+def _get_usage_curve(h):
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query)
+    names = query.get("name") or []
+    wanted = query.get("days") or []
+    if len(names) != 1 or len(wanted) != 1:
+        return 400, {"ok": False, "msg": i18n.t("usage_curve.bad")}
+    name, days = names[0], wanted[0]
+    if not account_store.NAME_RE.match(name) or days not in ("7", "30"):
+        return 400, {"ok": False, "msg": i18n.t("usage_curve.bad")}
+    if not store().exists(name):
+        return 404, {"ok": False, "msg": i18n.t("login_flow.no_backup", name=name)}
+    try:
+        # 和 /api/usage-export 一样把 root 传进去：读的是同一份 daily.json
+        found = usage_curve.curve(store(), name, int(days), root=pool_state.ROOT)
+        reply = {"ok": True, "name": name, "days": found["days"],
+                 "series": found["series"]}
+    except Exception:
+        return 500, {"ok": False, "msg": i18n.t("usage_curve.failed")}
+    return 200, reply
+
+
+def _post_save(h):
+    data = h._read_json()
+    name = str(data.get("name", "")).strip()
+    # 不给名字是「备份当前」：这个账号存过就更新那一份，没存过才新建
+    if not name:
+        ok, msg, saved = store().save_current()
+        return 200, {"ok": ok, "msg": msg, "name": saved}
+    if not account_store.NAME_RE.match(name):
+        return 400, {"ok": False, "msg": i18n.t("route.bad_account_name")}
+    # 给了名字是「更新备份」：只能用同一个账号的当前登录去更新
+    ok, msg = store().update_backup(name)
+    return 200, {"ok": ok, "msg": msg, "name": name if ok else ""}
+
+
+def _post_profile(h):
+    data = h._read_json()
+    arn = str(data.get("arn", "") or "").strip()
+    if not profile_picker.ARN_RE.match(arn):
+        return 400, {"ok": False, "msg": i18n.t("route.unknown_region")}
+    state = running_state()
+    force = data.get("force") is True
+    if state.get("busy") and not force:
+        return 409, busy_reply(state)
+    before = store().current_profile()["arn"]
+    code, reply = switch_region(arn)
+    if force and reply.get("ok") and before != arn:
+        log_manual_force(forced_manual_note(state))
+    return code, reply
+
+
+def _post_login_start(h):
+    data = h._read_json()
+    name = str(data.get("name", "")).strip()
+    mode = str(data.get("mode", "") or "add").strip() or "add"
+    if mode not in login_flow.MODES:
+        return 400, {"ok": False, "msg": i18n.t("route.unknown_mode")}
+    raw_region = str(data.get("region", "") or "").strip()
+    region = regions.normalize(raw_region)
+    if raw_region and not region:
+        return 400, {"ok": False, "msg": i18n.t("region.bad_shape")}
+    # 登录新账号在单独的 HOME 里做，不影响正在跑的任务，所以不做运行检查
+    typed = ""
+    if mode == "add":
+        typed = data.get("start_url", "")
+        typed = typed.strip() if isinstance(typed, str) else typed
+    if typed:
+        # 填了公司登录链接：先校验，不合格不启动、不记住
+        start_url, bad = login_settings.normalize(typed)
+        if bad:
+            return 400, {"ok": False, "msg": bad}
+    else:
+        current = store().current_for_display()
+        start_url = current.get("startUrl", "")
+    ok, msg, session = login_flow_instance().start(
+        region=region, start_url=start_url, mode=mode, name=name)
+    if ok and typed:
+        try:
+            login_settings.save(start_url, region)
+        except OSError:
+            pass
+    return 200 if ok else 400, {"ok": ok, "msg": msg, "session": session}
+
+
+def _post_login_forget(h):
+    try:
+        login_settings.forget()
+    except OSError:
+        return 500, {"ok": False, "msg": i18n.t("route.clear_failed")}
+    return 200, {"ok": True}
+
+
+def _post_login_open_private(h):
+    data = h._read_json()
+    # 只打开这个登录流程自己的验证链接，不接受页面传来的网址
+    sid = str(data.get("id", "")).strip()
+    url = login_flow_instance().waiting_url(sid)
+    if url is None:
+        return 404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")}
+    if not url:
+        return 400, {"ok": False, "msg": i18n.t("route.no_login_link_yet")}
+    if not login_flow_instance().can_open_private(sid):
+        return 400, {"ok": False, "msg": i18n.t("route.incognito_only_when_waiting")}
+    ok, msg, window = private_browser.open_private(url)
+    if ok:
+        login_flow_instance().remember_private_window(sid, window)
+    return 200 if ok else 400, {"ok": ok, "msg": msg}
+
+
+def _post_login_cancel(h):
+    data = h._read_json()
+    sid = str(data.get("id", "")).strip()
+    session = login_flow_instance().cancel(sid)
+    if session is None:
+        return 404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")}
+    return 200, {"ok": True, "session": session}
+
+
+def _post_use(h):
+    data = h._read_json()
+    name = str(data.get("name", "")).strip()
+    if not account_store.NAME_RE.match(name):
+        return 400, {"ok": False, "msg": i18n.t("route.account_name_invalid")}
+    state = running_state()
+    force = data.get("force") is True
+    if state.get("busy") and not force:
+        return 409, busy_reply(state)
+    blocked = manual_gate_reply()
+    if blocked:
+        return 200, {"ok": False, "busy": False, "msg": blocked,
+                     "notice": ""}
+    unchanged = switch_changes_nothing(name)
+    ok, msg, reverted = manual_switch.use_account_checked(store(), name)
+    if ok:
+        if not unchanged:
+            log_manual_force(forced_manual_note(state))
+        pool_instance().refresh_in_background()
+        pool_state_instance().write_state()
+        crew_vault.request_sync(force_account=True)
+    elif reverted or getattr(msg, "kind", ""):
+        # 没生效、已经换回：这一笔也记进最近记录（手动切换不推提醒）
+        log_pool_note(msg)
+    return 200, {"ok": ok, "busy": False, "msg": msg,
+                 "notice": restart_notice() if ok else ""}
+
+
+def _post_use_slot(h):
+    data = h._read_json()
+    name = str(data.get("name", "")).strip()
+    arn = str(data.get("arn", "") or "").strip()
+    if not account_store.NAME_RE.match(name):
+        return 400, {"ok": False, "msg": i18n.t("route.account_name_invalid")}
+    if not profile_picker.ARN_RE.match(arn):
+        return 400, {"ok": False, "msg": i18n.t("route.unknown_region")}
+    source = pool_state_instance()
+    slot = next((s for s in source.pool()
+                 if s["name"] == name and s["arn"] == arn), None)
+    if slot is None:
+        return 400, {"ok": False, "msg": i18n.t("route.slot_not_in_pool")}
+    if slot["email"].lower() in expired_login_emails():
+        return 400, {"ok": False, "msg": i18n.t("route.login_expired")}
+    state = running_state()
+    force = data.get("force") is True
+    if state.get("busy") and not force:
+        return 409, busy_reply(state)
+    blocked = manual_gate_reply()
+    if blocked:
+        return 200, {"ok": False, "busy": False, "msg": blocked,
+                     "notice": ""}
+    ok, msg = source.use_slot(name, arn)
+    # 「已是这一格」认的是键，不是翻译后的文字
+    already = ok and msg == pool_state.ALREADY_THIS_SLOT
+    if ok and not already:
+        log_manual_force(forced_manual_note(state))
+    if not ok and msg == pool_state.SWITCH_BUSY:
+        text = i18n.t(msg)
+        return 409, {"ok": False, "busy": True, "msg": text,
+                     "reason": text, "sessions": []}
+    if ok:
+        pool_instance().refresh_in_background()
+        if not already:
+            crew_vault.request_sync(force_account=True)
+    notice = restart_notice() if ok and not already else ""
+    if already:
+        msg = i18n.t(msg)   # 回包里的字和原来一样
+    return 200, {"ok": ok, "busy": False, "msg": msg, "notice": notice}
+
+
+def _post_pool_refresh(h):
+    if not pool_instance().refresh_in_background():
+        return 200, {"ok": True, "msg": i18n.t("route.pool_refreshing")}
+    return 200, {"ok": True, "msg": i18n.t("route.pool_refresh_started")}
+
+
+def _post_auto_switch(h):
+    data = h._read_json()
+    on = data.get("enabled")
+    if not isinstance(on, bool):
+        return 400, {"ok": False, "msg": i18n.t("route.enabled_not_bool")}
+    auto_instance().set_enabled(on)
+    pool_state_instance().write_state()
+    if on:
+        _check_in_background()          # 打开就先查一次，不用等 10 分钟
+    return 200, {"ok": True, "msg": i18n.t("route.auto_switch_on") if on else i18n.t("route.auto_switch_off"),
+                 "state": pool_view()}
+
+
+def _post_auto_switch_check(h):
+    if auto_instance().lock.locked():
+        return 200, {"ok": True, "msg": auto_switch.check_in_progress_msg()}
+    _check_in_background(force=True)
+    return 200, {"ok": True, "msg": i18n.t("route.check_started")}
+
+
+def _post_settings(h):
+    data = h._read_json()
+    # 只接受这几项；任何一项不合格就整份不保存
+    accepted, bad = settings.validate(data)
+    if bad:
+        return 400, {"ok": False, "msg": bad}
+    if accepted:
+        settings.save(accepted, pool_state_instance().root)
+        pool_state_instance().write_state()
+        if "ui_lang" in accepted:
+            i18n.set_ui_lang(accepted["ui_lang"])
+    return 200, {"ok": True, "msg": i18n.t("route.settings_saved"),
+                 "settings": settings_view()}
+
+
+def _post_feishu(h):
+    data = h._read_json()
+    webhook = str(data.get("webhook", "") or "").strip()
+    secret = data.get("secret")
+    secret = secret if isinstance(secret, str) else ""
+    bad = feishu.validate_webhook(webhook)
+    if bad:
+        return 400, {"ok": False, "msg": bad}
+    bad = feishu.validate_secret(secret)
+    if bad:
+        return 400, {"ok": False, "msg": bad}
+    settings.save({"feishu": {"webhook": webhook, "secret": secret}},
+                  pool_state_instance().root)
+    return 200, {"ok": True, "msg": i18n.t("route.feishu_saved"),
+                 "settings": settings_view()}
+
+
+def _post_feishu_test(h):
+    feishu_cfg = settings.load(pool_state_instance().root).get("feishu") or {}
+    webhook = feishu_cfg.get("webhook") or ""
+    if not webhook:
+        return 400, {"ok": False, "msg": i18n.t("route.feishu_not_set")}
+    ok, why = feishu.send(i18n.t("server.feishu_test_text"), webhook,
+                          feishu_cfg.get("secret") or None)
+    return 200, {"ok": ok,
+                 "msg": i18n.t("route.feishu_test_sent") if ok
+                 else i18n.t("pool_state.feishu_failed_log", why=why)}
+
+
+def _post_feishu_clear(h):
+    settings.save({"feishu": {}}, pool_state_instance().root)
+    return 200, {"ok": True, "msg": i18n.t("route.feishu_cleared"),
+                 "settings": settings_view()}
+
+
+def _post_usage_export(h):
+    data = h._read_json()
+    range_name = str(data.get("range", "") or "")
+    try:
+        path, rows = usage_export.export_usage(store(), range_name,
+                                               root=pool_state.ROOT)
+    except export_import.ExportError as e:
+        return 400, {"ok": False, "msg": str(e)}
+    except Exception:
+        return 500, {"ok": False,
+                     "msg": i18n.t("usage_export.failed")}
+    return 200, {"ok": True, "path": path, "rows": rows}
+
+
+def _post_update_check(h):
+    result = update_check.check(pool_state.ROOT)
+    return 200, {"ok": True, "update": result}
+
+
+def _post_rename(h):
+    data = h._read_json()
+    name = str(data.get("name", "")).strip()
+    new_name = str(data.get("new_name", "")).strip()
+    if not account_store.NAME_RE.match(name):
+        return 400, {"ok": False, "msg": i18n.t("route.account_name_invalid")}
+    ok, msg = store().rename_account(name, new_name)
+    if ok:
+        settings.follow_account(name, new_name, pool_state_instance().root)
+    return 200 if ok else 400, {"ok": ok, "msg": msg}
+
+
+def _post_remove(h):
+    data = h._read_json()
+    name = str(data.get("name", "")).strip()
+    if not account_store.NAME_RE.match(name):
+        return 400, {"ok": False, "msg": i18n.t("route.account_name_invalid")}
+    ok, msg = store().remove_account(name)
+    if ok:
+        settings.follow_account(name, None, pool_state_instance().root)
+    return 200, {"ok": ok, "msg": msg}
+
+
+def _post_note(h):
+    data = h._read_json()
+    name = str(data.get("name", "")).strip()
+    if not account_store.NAME_RE.match(name):
+        return 400, {"ok": False, "msg": i18n.t("route.account_name_invalid")}
+    if not store().exists(name):
+        return 400, {"ok": False, "msg": i18n.t("login_flow.no_backup", name=name)}
+    text = data.get("note")
+    ok, msg = notes.write(store(), name, text if isinstance(text, str) else "")
+    return 200 if ok else 400, {"ok": ok, "msg": msg, "note": notes.read(store(), name)}
+
+
+def _post_export(h):
+    data = h._read_json()
+    password = str(data.get("password", "") or "")
+    if not password:
+        return 400, {"ok": False, "msg": i18n.t("route.password_required")}
+    try:
+        path, size = export_import.ExportImport(store()).export_to_file(password)
+    except export_import.ExportError as e:
+        return 400, {"ok": False, "msg": str(e)}
+    except Exception:
+        return 500, {"ok": False, "msg": i18n.t("usage_export.failed")}
+    return 200, {"ok": True, "path": path, "size": size,
+                 "msg": i18n.t("server.exported_to", path=path)}
+
+
+def _post_import(h):
+    data = h._read_json()
+    password = str(data.get("password", "") or "")
+    path = str(data.get("path", "") or "").strip()
+    file_b64 = str(data.get("file_b64", "") or "")
+    file_name = str(data.get("file_name", "") or "")
+    if not password:
+        return 400, {"ok": False, "msg": i18n.t("route.password_required")}
+    if file_b64:
+        try:
+            blob = base64.b64decode(file_b64, validate=True)
+        except Exception:
+            return 400, {"ok": False, "msg": i18n.t("server.bad_file_content")}
+        if len(blob) > MAX_IMPORT_BYTES:
+            return 400, {"ok": False, "msg": i18n.t("server.file_too_big")}
+    elif path:
+        try:
+            with open(os.path.expanduser(path), "rb") as f:
+                blob = f.read()
+        except Exception:
+            return 400, {"ok": False, "msg": i18n.t("server.file_unreadable")}
+    else:
+        return 400, {"ok": False, "msg": i18n.t("server.no_file_or_path")}
+    try:
+        result = export_import.ExportImport(store()).import_bytes(blob, password)
+    except export_import.ExportError as e:
+        return 400, {"ok": False, "msg": str(e)}
+    except Exception:
+        return 500, {"ok": False, "msg": i18n.t("server.import_failed")}
+    msg = export_import.import_message(result)
+    if file_name:
+        msg = i18n.t("server.imported_from", name=file_name, msg=msg)
+    return 200, {"ok": True, "msg": msg, **result}
+
+
+GET_ROUTES = {
+    "/api/list": _get_list,
+    "/api/profiles": _get_profiles,
+    "/api/running": lambda h: (200, running_view()),
+    "/api/usage": lambda h: (200, {"today": usage.today_usage()}),
+    "/api/credits": _get_credits,
+    "/api/crew-account": _get_crew_account,
+    "/api/pool": _get_pool,
+    "/api/regions": _get_regions,
+    "/api/diagnose": _get_diagnose,
+    "/api/settings": _get_settings,
+    "/api/update": _get_update,
+    "/api/login/company-link": _get_login_company_link,
+    "/api/login/status": _get_login_status,
+    "/api/usage-curve": _get_usage_curve,
+}
+
+POST_ROUTES = {
+    "/api/save": _post_save,
+    "/api/profile": _post_profile,
+    "/api/login/start": _post_login_start,
+    "/api/login/company-link/forget": _post_login_forget,
+    "/api/login/open-private": _post_login_open_private,
+    "/api/login/cancel": _post_login_cancel,
+    "/api/use": _post_use,
+    "/api/use-slot": _post_use_slot,
+    "/api/pool/refresh": _post_pool_refresh,
+    "/api/auto-switch": _post_auto_switch,
+    "/api/auto-switch/check": _post_auto_switch_check,
+    "/api/settings": _post_settings,
+    "/api/settings/feishu": _post_feishu,
+    "/api/settings/feishu/test": _post_feishu_test,
+    "/api/settings/feishu/clear": _post_feishu_clear,
+    "/api/usage-export": _post_usage_export,
+    "/api/update/check": _post_update_check,
+    "/api/rename": _post_rename,
+    "/api/remove": _post_remove,
+    "/api/note": _post_note,
+    "/api/export": _post_export,
+    "/api/import": _post_import,
+}
+
+
 # ---------- HTTP ----------
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -478,395 +971,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.split("?", 1)[0] == "/health":
             return self._json(200, {"status": "ok", "app": APP_NAME})
-        if self._route() == "/api/list":
-            if not os.path.isfile(store().db_path):
-                return self._json(200, {"current_email": "", "accounts": [],
-                                        "error": i18n.t("server.kiro_db_missing")})
-            payload = store().list_accounts()
-            expired = expired_login_emails()
-            for account in payload.get("accounts", []):
-                account["login_expired"] = (account.get("email") or "").lower() in expired
-            payload["confirm_notice"] = running_check.confirm_notice()
-            payload["last_switch"] = store().last_switch()
-            payload["switch_state"] = store().switch_state()
-            return self._json(200, payload)
-        if self._route() == "/api/profiles":
-            who = store().current_for_display()
-            if not who.get("email"):
-                return self._json(200, {"ok": False, "msg": i18n.t("profile_picker.not_logged_in"), "profiles": []})
-            ok, msg, items = PROFILE_PICKER.list_profiles(KIRO_CLI)
-            current = store().current_profile()["arn"]
-            readings = pool_state.load(pool_state_instance().root)["readings"]
-            for item in items:
-                item["active"] = bool(item.get("active")) or item.get("arn") == current
-                # 每个区域的额度：账号池里这个账号这一格的读数
-                item["credits"] = readings.get(pool_state.slot_key(who["email"], item.get("arn")))
-            return self._json(200, {"ok": ok, "msg": msg, "profiles": items, "current_arn": current})
-        if self._route() == "/api/running":
-            return self._json(200, running_view())
-        if self._route() == "/api/usage":
-            return self._json(200, {"today": usage.today_usage()})
-        if self._route() == "/api/credits":
-            return self._json(200, current_credits())
-        if self._route() == "/api/crew-account":
-            return self._json(200, crew_account_state())
-        if self._route() == "/api/pool":
-            return self._json(200, pool_view())
-        if self._route() == "/api/regions":
-            current = store().current_for_display()
-            return self._json(200, {"regions": list(regions.REGIONS),
-                                    "current": current.get("region", "")})
-        if self._route() == "/api/diagnose":
-            return self._json(200, diagnose_state())
-        if self._route() == "/api/settings":
-            return self._json(200, settings_view())
-        if self._route() == "/api/update":
-            return self._json(200, update_check.view(pool_state.ROOT))
-        if self._route() == "/api/login/company-link":
-            return self._json(200, dict(login_settings.load(), ok=True))
-        if self._route() == "/api/login/status":
-            sid = ""
-            if "?" in self.path:
-                query = self.path.split("?", 1)[1]
-                for part in query.split("&"):
-                    if part.startswith("id="):
-                        sid = part[3:]
-            session = login_flow_instance().poll(sid)
-            if session is None:
-                return self._json(404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")})
-            return self._json(200, {"ok": True, "session": session})
-        if self._route() == "/api/usage-curve":
-            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            names = query.get("name") or []
-            wanted = query.get("days") or []
-            if len(names) != 1 or len(wanted) != 1:
-                return self._json(400, {"ok": False, "msg": i18n.t("usage_curve.bad")})
-            name, days = names[0], wanted[0]
-            if not account_store.NAME_RE.match(name) or days not in ("7", "30"):
-                return self._json(400, {"ok": False, "msg": i18n.t("usage_curve.bad")})
-            if not store().exists(name):
-                return self._json(404, {"ok": False, "msg": i18n.t("login_flow.no_backup", name=name)})
-            try:
-                # 和 /api/usage-export 一样把 root 传进去：读的是同一份 daily.json
-                found = usage_curve.curve(store(), name, int(days), root=pool_state.ROOT)
-                reply = {"ok": True, "name": name, "days": found["days"],
-                         "series": found["series"]}
-            except Exception:
-                return self._json(500, {"ok": False, "msg": i18n.t("usage_curve.failed")})
-            return self._json(200, reply)
-        return self._json(404, {"error": "not found"})
+        handler = GET_ROUTES.get(self._route())
+        if handler is None:
+            return self._json(404, {"error": "not found"})
+        code, obj = handler(self)
+        self._json(code, obj)
 
     def do_POST(self):
         if not self._guard():
             return
-        data = self._read_json()
-        name = str(data.get("name", "")).strip()
-
-        if self._route() == "/api/save":
-            # 不给名字是「备份当前」：这个账号存过就更新那一份，没存过才新建
-            if not name:
-                ok, msg, saved = store().save_current()
-                return self._json(200, {"ok": ok, "msg": msg, "name": saved})
-            if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.bad_account_name")})
-            # 给了名字是「更新备份」：只能用同一个账号的当前登录去更新
-            ok, msg = store().update_backup(name)
-            return self._json(200, {"ok": ok, "msg": msg, "name": name if ok else ""})
-
-        if self._route() == "/api/profile":
-            arn = str(data.get("arn", "") or "").strip()
-            if not profile_picker.ARN_RE.match(arn):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.unknown_region")})
-            state = running_state()
-            force = data.get("force") is True
-            if state.get("busy") and not force:
-                return self._json(409, busy_reply(state))
-            before = store().current_profile()["arn"]
-            code, reply = switch_region(arn)
-            if force and reply.get("ok") and before != arn:
-                log_manual_force(forced_manual_note(state))
-            return self._json(code, reply)
-
-        if self._route() == "/api/login/start":
-            mode = str(data.get("mode", "") or "add").strip() or "add"
-            if mode not in login_flow.MODES:
-                return self._json(400, {"ok": False, "msg": i18n.t("route.unknown_mode")})
-            raw_region = str(data.get("region", "") or "").strip()
-            region = regions.normalize(raw_region)
-            if raw_region and not region:
-                return self._json(400, {"ok": False, "msg": i18n.t("region.bad_shape")})
-            # 登录新账号在单独的 HOME 里做，不影响正在跑的任务，所以不做运行检查
-            typed = ""
-            if mode == "add":
-                typed = data.get("start_url", "")
-                typed = typed.strip() if isinstance(typed, str) else typed
-            if typed:
-                # 填了公司登录链接：先校验，不合格不启动、不记住
-                start_url, bad = login_settings.normalize(typed)
-                if bad:
-                    return self._json(400, {"ok": False, "msg": bad})
-            else:
-                current = store().current_for_display()
-                start_url = current.get("startUrl", "")
-            ok, msg, session = login_flow_instance().start(
-                region=region, start_url=start_url, mode=mode, name=name)
-            if ok and typed:
-                try:
-                    login_settings.save(start_url, region)
-                except OSError:
-                    pass
-            return self._json(200 if ok else 400,
-                              {"ok": ok, "msg": msg, "session": session})
-
-        if self._route() == "/api/login/company-link/forget":
-            try:
-                login_settings.forget()
-            except OSError:
-                return self._json(500, {"ok": False, "msg": i18n.t("route.clear_failed")})
-            return self._json(200, {"ok": True})
-
-        if self._route() == "/api/login/open-private":
-            # 只打开这个登录流程自己的验证链接，不接受页面传来的网址
-            sid = str(data.get("id", "")).strip()
-            url = login_flow_instance().waiting_url(sid)
-            if url is None:
-                return self._json(404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")})
-            if not url:
-                return self._json(400, {"ok": False, "msg": i18n.t("route.no_login_link_yet")})
-            if not login_flow_instance().can_open_private(sid):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.incognito_only_when_waiting")})
-            ok, msg, window = private_browser.open_private(url)
-            if ok:
-                login_flow_instance().remember_private_window(sid, window)
-            return self._json(200 if ok else 400, {"ok": ok, "msg": msg})
-
-        if self._route() == "/api/login/cancel":
-            sid = str(data.get("id", "")).strip()
-            session = login_flow_instance().cancel(sid)
-            if session is None:
-                return self._json(404, {"ok": False, "msg": i18n.t("route.no_such_login_flow")})
-            return self._json(200, {"ok": True, "session": session})
-
-        if self._route() == "/api/use":
-            if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
-            state = running_state()
-            force = data.get("force") is True
-            if state.get("busy") and not force:
-                return self._json(409, busy_reply(state))
-            blocked = manual_gate_reply()
-            if blocked:
-                return self._json(200, {"ok": False, "busy": False, "msg": blocked,
-                                        "notice": ""})
-            unchanged = switch_changes_nothing(name)
-            ok, msg, reverted = manual_switch.use_account_checked(store(), name)
-            if ok:
-                if not unchanged:
-                    log_manual_force(forced_manual_note(state))
-                pool_instance().refresh_in_background()
-                pool_state_instance().write_state()
-                crew_vault.request_sync(force_account=True)
-            elif reverted or getattr(msg, "kind", ""):
-                # 没生效、已经换回：这一笔也记进最近记录（手动切换不推提醒）
-                log_pool_note(msg)
-            return self._json(200, {"ok": ok, "busy": False, "msg": msg,
-                                    "notice": restart_notice() if ok else ""})
-
-        if self._route() == "/api/use-slot":
-            arn = str(data.get("arn", "") or "").strip()
-            if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
-            if not profile_picker.ARN_RE.match(arn):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.unknown_region")})
-            source = pool_state_instance()
-            slot = next((s for s in source.pool()
-                         if s["name"] == name and s["arn"] == arn), None)
-            if slot is None:
-                return self._json(400, {"ok": False, "msg": i18n.t("route.slot_not_in_pool")})
-            if slot["email"].lower() in expired_login_emails():
-                return self._json(400, {"ok": False, "msg": i18n.t("route.login_expired")})
-            state = running_state()
-            force = data.get("force") is True
-            if state.get("busy") and not force:
-                return self._json(409, busy_reply(state))
-            blocked = manual_gate_reply()
-            if blocked:
-                return self._json(200, {"ok": False, "busy": False, "msg": blocked,
-                                        "notice": ""})
-            ok, msg = source.use_slot(name, arn)
-            # 「已是这一格」认的是键，不是翻译后的文字
-            already = ok and msg == pool_state.ALREADY_THIS_SLOT
-            if ok and not already:
-                log_manual_force(forced_manual_note(state))
-            if not ok and msg == pool_state.SWITCH_BUSY:
-                text = i18n.t(msg)
-                return self._json(409, {"ok": False, "busy": True, "msg": text,
-                                        "reason": text, "sessions": []})
-            if ok:
-                pool_instance().refresh_in_background()
-                if not already:
-                    crew_vault.request_sync(force_account=True)
-            notice = restart_notice() if ok and not already else ""
-            if already:
-                msg = i18n.t(msg)   # 回包里的字和原来一样
-            return self._json(200, {"ok": ok, "busy": False, "msg": msg, "notice": notice})
-
-        if self._route() == "/api/pool/refresh":
-            if not pool_instance().refresh_in_background():
-                return self._json(200, {"ok": True, "msg": i18n.t("route.pool_refreshing")})
-            return self._json(200, {"ok": True, "msg": i18n.t("route.pool_refresh_started")})
-
-        if self._route() == "/api/auto-switch":
-            on = data.get("enabled")
-            if not isinstance(on, bool):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.enabled_not_bool")})
-            auto_instance().set_enabled(on)
-            pool_state_instance().write_state()
-            if on:
-                _check_in_background()          # 打开就先查一次，不用等 10 分钟
-            return self._json(200, {"ok": True, "msg": i18n.t("route.auto_switch_on") if on else i18n.t("route.auto_switch_off"),
-                                    "state": pool_view()})
-
-        if self._route() == "/api/auto-switch/check":
-            if auto_instance().lock.locked():
-                return self._json(200, {"ok": True, "msg": auto_switch.check_in_progress_msg()})
-            _check_in_background(force=True)
-            return self._json(200, {"ok": True, "msg": i18n.t("route.check_started")})
-
-        if self._route() == "/api/settings":
-            # 只接受这几项；任何一项不合格就整份不保存
-            accepted, bad = settings.validate(data)
-            if bad:
-                return self._json(400, {"ok": False, "msg": bad})
-            if accepted:
-                settings.save(accepted, pool_state_instance().root)
-                pool_state_instance().write_state()
-                if "ui_lang" in accepted:
-                    i18n.set_ui_lang(accepted["ui_lang"])
-            return self._json(200, {"ok": True, "msg": i18n.t("route.settings_saved"),
-                                    "settings": settings_view()})
-
-        if self._route() == "/api/settings/feishu":
-            webhook = str(data.get("webhook", "") or "").strip()
-            secret = data.get("secret")
-            secret = secret if isinstance(secret, str) else ""
-            bad = feishu.validate_webhook(webhook)
-            if bad:
-                return self._json(400, {"ok": False, "msg": bad})
-            bad = feishu.validate_secret(secret)
-            if bad:
-                return self._json(400, {"ok": False, "msg": bad})
-            settings.save({"feishu": {"webhook": webhook, "secret": secret}},
-                          pool_state_instance().root)
-            return self._json(200, {"ok": True, "msg": i18n.t("route.feishu_saved"),
-                                    "settings": settings_view()})
-
-        if self._route() == "/api/settings/feishu/test":
-            feishu_cfg = settings.load(pool_state_instance().root).get("feishu") or {}
-            webhook = feishu_cfg.get("webhook") or ""
-            if not webhook:
-                return self._json(400, {"ok": False, "msg": i18n.t("route.feishu_not_set")})
-            ok, why = feishu.send(i18n.t("server.feishu_test_text"), webhook,
-                                  feishu_cfg.get("secret") or None)
-            return self._json(200, {"ok": ok,
-                                    "msg": i18n.t("route.feishu_test_sent") if ok
-                                    else i18n.t("pool_state.feishu_failed_log", why=why)})
-
-        if self._route() == "/api/settings/feishu/clear":
-            settings.save({"feishu": {}}, pool_state_instance().root)
-            return self._json(200, {"ok": True, "msg": i18n.t("route.feishu_cleared"),
-                                    "settings": settings_view()})
-
-        if self._route() == "/api/usage-export":
-            range_name = str(data.get("range", "") or "")
-            try:
-                path, rows = usage_export.export_usage(store(), range_name,
-                                                       root=pool_state.ROOT)
-            except export_import.ExportError as e:
-                return self._json(400, {"ok": False, "msg": str(e)})
-            except Exception:
-                return self._json(500, {"ok": False,
-                                        "msg": i18n.t("usage_export.failed")})
-            return self._json(200, {"ok": True, "path": path, "rows": rows})
-
-        if self._route() == "/api/update/check":
-            result = update_check.check(pool_state.ROOT)
-            return self._json(200, {"ok": True, "update": result})
-
-        if self._route() == "/api/rename":
-            new_name = str(data.get("new_name", "")).strip()
-            if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
-            ok, msg = store().rename_account(name, new_name)
-            if ok:
-                settings.follow_account(name, new_name, pool_state_instance().root)
-            return self._json(200 if ok else 400, {"ok": ok, "msg": msg})
-
-        if self._route() == "/api/remove":
-            if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
-            ok, msg = store().remove_account(name)
-            if ok:
-                settings.follow_account(name, None, pool_state_instance().root)
-            return self._json(200, {"ok": ok, "msg": msg})
-
-        if self._route() == "/api/note":
-            if not account_store.NAME_RE.match(name):
-                return self._json(400, {"ok": False, "msg": i18n.t("route.account_name_invalid")})
-            if not store().exists(name):
-                return self._json(400, {"ok": False, "msg": i18n.t("login_flow.no_backup", name=name)})
-            text = data.get("note")
-            ok, msg = notes.write(store(), name, text if isinstance(text, str) else "")
-            return self._json(200 if ok else 400,
-                              {"ok": ok, "msg": msg, "note": notes.read(store(), name)})
-
-        if self._route() == "/api/export":
-            password = str(data.get("password", "") or "")
-            if not password:
-                return self._json(400, {"ok": False, "msg": i18n.t("route.password_required")})
-            try:
-                path, size = export_import.ExportImport(store()).export_to_file(password)
-            except export_import.ExportError as e:
-                return self._json(400, {"ok": False, "msg": str(e)})
-            except Exception:
-                return self._json(500, {"ok": False, "msg": i18n.t("usage_export.failed")})
-            return self._json(200, {"ok": True, "path": path, "size": size,
-                                    "msg": i18n.t("server.exported_to", path=path)})
-
-        if self._route() == "/api/import":
-            password = str(data.get("password", "") or "")
-            path = str(data.get("path", "") or "").strip()
-            file_b64 = str(data.get("file_b64", "") or "")
-            file_name = str(data.get("file_name", "") or "")
-            if not password:
-                return self._json(400, {"ok": False, "msg": i18n.t("route.password_required")})
-            if file_b64:
-                try:
-                    blob = base64.b64decode(file_b64, validate=True)
-                except Exception:
-                    return self._json(400, {"ok": False, "msg": i18n.t("server.bad_file_content")})
-                if len(blob) > MAX_IMPORT_BYTES:
-                    return self._json(400, {"ok": False, "msg": i18n.t("server.file_too_big")})
-            elif path:
-                try:
-                    with open(os.path.expanduser(path), "rb") as f:
-                        blob = f.read()
-                except Exception:
-                    return self._json(400, {"ok": False, "msg": i18n.t("server.file_unreadable")})
-            else:
-                return self._json(400, {"ok": False, "msg": i18n.t("server.no_file_or_path")})
-            try:
-                result = export_import.ExportImport(store()).import_bytes(blob, password)
-            except export_import.ExportError as e:
-                return self._json(400, {"ok": False, "msg": str(e)})
-            except Exception:
-                return self._json(500, {"ok": False, "msg": i18n.t("server.import_failed")})
-            msg = export_import.import_message(result)
-            if file_name:
-                msg = i18n.t("server.imported_from", name=file_name, msg=msg)
-            return self._json(200, {"ok": True, "msg": msg, **result})
-
-        return self._json(404, {"ok": False, "msg": i18n.t("server.no_such_route")})
+        handler = POST_ROUTES.get(self._route())
+        if handler is None:
+            return self._json(404, {"ok": False, "msg": i18n.t("server.no_such_route")})
+        code, obj = handler(self)
+        self._json(code, obj)
 
 
 class Server(ThreadingHTTPServer):

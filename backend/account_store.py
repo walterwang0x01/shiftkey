@@ -27,6 +27,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+import atomic
 import backup_crypto   # use_account 里的钥匙状态判断还要用
 import backup_files
 import i18n
@@ -178,19 +179,7 @@ _sql_quote = kiro_db.sql_quote
 
 def _replace_file(path, text):
     """整个文件换成 text：先写临时文件再改名，写到一半断了也不会留下半个文件。权限 0600。"""
-    OS = os_select.current()
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".kf-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        OS.chmod_private(tmp, 0o600)
-        OS.replace_file(tmp, path)
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    atomic.write_text(path, text, 0o600)
 
 
 def ensure_private_dir(path):
@@ -214,6 +203,11 @@ class AccountStore:
         self._who_seen = ("", "")
         self._who_lock = threading.Lock()
         self._display_lock = threading.Lock()
+        # whoami 网络失败时的后台重试：同一时间只起一个
+        self._refresh_lock = threading.Lock()
+        self._refreshing = False
+        # whoami.json 的解析缓存：{(路径, mtime, 大小): 解析结果}，文件没变就不重读
+        self._whoami_cache = {}
 
     # ---------- 进程 ----------
     def _run(self, args, inp=None, runner=None):
@@ -345,7 +339,9 @@ class AccountStore:
 
         whoami 每次都要联网，慢的时候要 20 秒；登录没变，它的结果也不会变。
         换号、登录、刷新令牌后那几行会变，这时才重新跑。几个请求同时来，只跑一次。
-        切换、登录这些要改东西的地方仍然用 current()，每次都现跑 whoami。
+        whoami 这一步网络失败时，回上一次的结果（stale-while-revalidate）并起后台
+        线程重试，不让页面列表干等网络。切换、登录这些要改东西的地方仍然用
+        current()，每次都现跑 whoami。
         """
         with self._display_lock:
             fingerprint = self.login_fingerprint()
@@ -353,7 +349,33 @@ class AccountStore:
                 seen_fingerprint, seen_text = self._who_seen
             if fingerprint and fingerprint == seen_fingerprint:
                 return parse_whoami(seen_text)
-            return self.current()
+            try:
+                who = self.current()
+            except Exception:
+                who = {}
+            if who.get("email"):
+                return who
+            stale = parse_whoami(seen_text)
+            if stale.get("email"):
+                self._refresh_seen_async()
+                return stale
+            return who
+
+    def _refresh_seen_async(self):
+        """后台重跑一次 whoami，把 _who_seen 追上新登录；同一时间只跑一个。"""
+        with self._refresh_lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+
+        def _work():
+            try:
+                self.current()
+            finally:
+                with self._refresh_lock:
+                    self._refreshing = False
+
+        threading.Thread(target=_work, daemon=True).start()
 
     def _read_text(self, path):
         try:
@@ -525,11 +547,31 @@ class AccountStore:
         return prof
 
     # ---------- 同一个账号的几份备份 ----------
+    def _whoami_cached(self, path):
+        """读并解析 whoami.json，按（路径, mtime, 大小）缓存；读不到返回空解析。"""
+        try:
+            st = os.stat(path)
+            key = (path, st.st_mtime, st.st_size)
+        except OSError:
+            key = None
+        if key is not None:
+            with self._who_lock:
+                hit = self._whoami_cache.get(key)
+            if hit is not None:
+                return hit
+        who = parse_whoami(self._read_text(path))
+        if key is not None:
+            with self._who_lock:
+                self._whoami_cache[key] = who
+                if len(self._whoami_cache) > 256:
+                    self._whoami_cache.clear()
+        return who
+
     def _backup_infos(self):
         infos = []
         for name in self.names():
             path = os.path.join(self.acct_dir(name), "whoami.json")
-            who = parse_whoami(self._read_text(path))
+            who = self._whoami_cached(path)
             try:
                 mtime = os.path.getmtime(path)
             except OSError:

@@ -1,0 +1,29 @@
+name: posix-tests
+
+# macOS/Linux 侧的后端用例（含 poolsvc 服务端）。Windows 专属模块在 windows-test。
+# 每个模块独立进程、独立 HOME；sqlite3 命令由 apt 安装（部分用例两条路径都要跑）。
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+      - 'fix/**'
+      - 'chore/**'
+
+jobs:
+  posix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install cryptography
+        run: "python -m pip install --only-binary=:all: cryptography==48.0.1"
+      - name: Install sqlite3 CLI
+        run: sudo apt-get update && sudo apt-get install -y sqlite3
+      - name: Run the POSIX test suite
+        run: python tests/run_posix_suite.py --timeout 300 --workers 4

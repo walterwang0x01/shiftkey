@@ -17,6 +17,7 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import i18n
@@ -96,20 +97,34 @@ class PoolCredits:
         self.api = api
         self.clock = clock
         self.lock = threading.Lock()
+        self.fresh_lock = threading.Lock()
         self.thread = None
         self._fresh = {}       # 换来的访问令牌：{刷新令牌的哈希: (访问令牌, 过期时间)}，只在内存里
 
     # ---------- 刷新全部 ----------
     def refresh_all(self):
-        """把池子里每个账号的每个区域都读一遍，结果记下来。同一时间只跑一次，在跑就返回 None。"""
+        """把池子里每个账号的每个区域都读一遍，结果记下来。同一时间只跑一次，在跑就返回 None。
+
+        各账号之间用小线程池并行（默认最多 4 个），每个账号内部保持串行；
+        顺序不影响结果，record_pool 按账号并回状态文件。
+        """
         if not self.lock.acquire(blocking=False):
             return None
         try:
             now = self.clock()
-            self._fresh = {k: v for k, v in self._fresh.items() if v[1] - now > MARGIN}
+            with self.fresh_lock:
+                self._fresh = {k: v for k, v in self._fresh.items() if v[1] - now > MARGIN}
             known = pool_state.load(self.pool_state.root)["profiles"]
-            results = [self._one(acc, known.get(acc["email"].lower()) or [])
-                       for acc in self._accounts()]
+            accounts = self._accounts()
+            workers = min(4, max(1, len(accounts)))
+            if workers == 1:
+                results = [self._one(acc, known.get(acc["email"].lower()) or [])
+                           for acc in accounts]
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results = list(pool.map(
+                        lambda acc: self._one(acc, known.get(acc["email"].lower()) or []),
+                        accounts))
             return self.pool_state.record_pool(results, self.clock())
         finally:
             self.lock.release()
@@ -274,14 +289,16 @@ class PoolCredits:
             expires = parse_time(tok.get("expires_at"))
             if tok.get("access_token") and expires and expires - now > MARGIN:
                 return tok["access_token"]
-            hit = self._fresh.get(key)
+            with self.fresh_lock:
+                hit = self._fresh.get(key)
             if hit and hit[1] - now > MARGIN:
                 return hit[0]
         got = self.api.refresh(tok.get("region") or creds.devreg.get("region"),
                                creds.devreg.get("client_id"), creds.devreg.get("client_secret"),
                                tok.get("refresh_token"))
         creds.refreshed = True
-        self._fresh[key] = (got["access_token"], now + got["expires_in"])
+        with self.fresh_lock:
+            self._fresh[key] = (got["access_token"], now + got["expires_in"])
         self._save_refreshed(creds, got, now)
         return got["access_token"]
 
@@ -300,6 +317,7 @@ class PoolCredits:
             saved = False
         if saved:
             creds.raw, creds.token = text, tok
-            self._fresh[_digest(tok.get("refresh_token"))] = (
-                got["access_token"], now + got["expires_in"])
+            with self.fresh_lock:
+                self._fresh[_digest(tok.get("refresh_token"))] = (
+                    got["access_token"], now + got["expires_in"])
         return saved
