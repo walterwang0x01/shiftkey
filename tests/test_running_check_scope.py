@@ -178,7 +178,12 @@ class AppManifestTests(unittest.TestCase):
             return json.load(handle)
 
     def at_base(self):
-        """0fe114e（发布的 v1.2.1）里的 app.json。"""
+        """0fe114e（发布的 v1.2.1）里的 app.json；本 checkout 没有这段历史就跳过。"""
+        probe = subprocess.run(["git", "cat-file", "-e", BASE_REV + "^{commit}"],
+                               cwd=ROOT, capture_output=True)
+        if probe.returncode != 0:
+            raise unittest.SkipTest(
+                "base revision %s is not in this checkout's history" % BASE_REV)
         out = subprocess.run(["git", "show", BASE_REV + ":app.json"], cwd=ROOT,
                              capture_output=True, text=True, check=True)
         return json.loads(out.stdout)

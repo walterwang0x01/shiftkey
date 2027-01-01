@@ -89,18 +89,8 @@ def main():
         return mod, rc, round(time.time() - t0, 1), text
 
     def brief(text):
-        """从模块日志里抠出 FAIL/ERROR 和断言信息，塞进 GitHub 注解。"""
-        picks = []
-        for line in text.splitlines():
-            s = line.strip()
-            if not s:
-                continue
-            if s.startswith(("FAIL:", "ERROR:")) or "AssertionError" in s \
-                    or s.startswith("Traceback") or s.startswith("subprocess."):
-                picks.append(s[:200])
-            if len(picks) >= 8:
-                break
-        return " | ".join(picks) or text[-300:]
+        """把模块日志的结尾塞进 GitHub 注解：失败的断言都在最后。"""
+        return text[-700:]
 
     results = []
     with tempfile.TemporaryDirectory(prefix="shiftkey-posix-ci-") as base_tmp:
