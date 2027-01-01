@@ -95,7 +95,7 @@ def main():
         i = max(i, j)
         if i == -1:
             return text[-700:]
-        return text[i:i + 900]
+        return text[i + 1:i + 900]
 
     results = []
     with tempfile.TemporaryDirectory(prefix="shiftkey-posix-ci-") as base_tmp:
