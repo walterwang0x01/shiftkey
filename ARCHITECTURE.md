@@ -25,7 +25,10 @@ Kiro Crew 网关
        │    └─ crew_hooks           网关 on_startup 拉起同步守护（macOS / Windows）
        ├─ backend/login_flow.py     登录新账号/重新登录（单独 HOME + 无痕窗口 + 区域选择）
        ├─ backend/export_import.py  账号备份整包导出/导入（.skex，AES-256-GCM）
-       └─ backend/pool_client.py + pool_agent.py   号池设备端（借号/续租/换号，配合 poolsvc 服务端）
+       ├─ backend/pool_client.py + pool_agent.py   号池设备端（借号/续租/换号，配合 poolsvc 服务端）
+       └─ backend/bridge_*  模型网关（P1）：账号库 bridge_accounts（DPAPI 密封凭据）、
+            厂商适配器 bridge_vendors（统一 probe/quota/checkin）、
+            MCP 服务 bridge_mcp（stdio 只读三件套）；页面入口 ui/dist/bridge.mjs
 ```
 
 ## 关键约定

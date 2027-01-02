@@ -25,6 +25,7 @@ import _support  # noqa: F401  把 backend 加进 sys.path，并装好守门
 
 import account_store
 import backup_crypto
+import bridge_accounts
 import crew_hooks
 import crew_vault
 import os_select
@@ -160,6 +161,40 @@ class PoolTokenTests(unittest.TestCase):
                 self.assertNotIn(tok.encode(), raw)
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(pool_client.load_token(root=tmp), tok)
+
+    def test_bridge_credentials_use_dpapi_path_and_roundtrip(self):
+        """bridge 账号库走真 os_windows.protect_secret（假 crypt32 模拟 DPAPI）：
+        密封进库、解回一致，库里没有明文。"""
+        import shutil
+        from test_os_windows_dpapi import FakeWindll, real
+        import ctypes
+        tmp = tempfile.mkdtemp(prefix="bridge-dpapi-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        bridge_accounts.reset_cache()
+        self.addCleanup(bridge_accounts.reset_cache)
+        root = os.path.join(tmp, "bridge")
+        win_os = SimpleNamespace(
+            PLATFORM="win32", mode_check_applies=lambda: False,
+            chmod_private=lambda p, m: None, replace_file=os.replace,
+            # real() 解开 _support 的守门包装（本用例已用假 crypt32，不会真起进程）
+            protect_secret=real("_dpapi_protect"),
+            unprotect_secret=real("_dpapi_unprotect"))
+        fake = FakeWindll()
+        with mock.patch.object(ctypes, "windll", fake, create=True), \
+                mock.patch.object(bridge_accounts.os_select, "current", return_value=win_os):
+            ok, msg, aid = bridge_accounts.add_account(
+                "workbuddy", "dpapi", identity="u",
+                credential={"accessToken": "AT", "refreshToken": "RT"}, root=root)
+            self.assertTrue(ok, msg)
+            import sqlite3 as s3
+            conn = s3.connect(bridge_accounts.db_path(root))
+            blob = conn.execute("SELECT cred FROM accounts WHERE id=?", (aid,)).fetchone()[0]
+            conn.close()
+            self.assertTrue(blob.startswith(pool_client.DPAPI_MAGIC + b"ENC:"))
+            # 假 crypt32 是「加 ENC: 前缀」的替身，能证明的是真的走到了 CryptProtectData
+            self.assertEqual([c["kind"] for c in fake.calls], ["protect"])
+            self.assertEqual(bridge_accounts.get_credential(aid, root=root),
+                             {"accessToken": "AT", "refreshToken": "RT"})
 
 
 class VaultLockAndHookTests(unittest.TestCase):

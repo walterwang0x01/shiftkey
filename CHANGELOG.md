@@ -1,6 +1,12 @@
 # Changelog
 
-所有 notable 变更记录在此。版本号与 `app.json` 一致；tag 形如 `v1.11.3`。
+所有 notable 变更记录在此。版本号与 `app.json` 一致；tag 形如 `v1.12.0`。
+
+## 1.12.0 - 2027-01-02
+
+### 新增
+
+- 模型网关 P1（测试版）：多厂商账号库 `bridge_accounts.py`（SQLite + DPAPI/Keychain 密封凭据、状态机、额度/签到记录、事件流）；厂商适配器框架 `bridge_vendors.py`（WorkBuddy / WorkBuddy AI / Loomy 骨架，端点验证前不发真实请求）；MCP stdio 服务 `bridge_mcp.py`（`bridge_status` / `bridge_list_accounts` / `bridge_checkin` 只读三件套）；页面新增「模型网关」入口（账号表、添加、巡检、签到协助、删除）。对话接入（P2）与自动切换（P3）不在本版。
 
 ## 1.11.3 - 2027-01-01
 

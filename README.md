@@ -792,6 +792,23 @@ ShiftKey 会写 `~/.shiftkey/state.json`（权限 600，里面没有令牌、邮
   没有租约的机器只在号池开了设备令牌模式后才每分钟查一次登录待办。
 - 「设备令牌模式」和「号池设备令牌」（设备调号池接口用的认证令牌）是两回事。
 
+## 模型网关（P1，测试版）
+
+页面「更多 → 模型网关」可以保存 WorkBuddy、WorkBuddy AI、Loomy 等厂商的账号
+（凭据用 DPAPI/Keychain 密封存在本机 `~/.shiftkey/bridge/bridge.db`），统一看状态、
+协助签到。P1 只做账号库、额度巡检和签到协助；把 Kiro Crew 的模型调用接到这些账号上
+（OpenAI 兼容端点）在 P2，账号用完自动切下一个在 P3。
+
+Kiro Crew 里可以把它注册成 MCP server（只读三件套）：
+
+```
+python <app目录>/backend/bridge_mcp.py
+```
+
+提供 `bridge_status`（账号/状态汇总）、`bridge_list_accounts`（账号表，不含凭据）、
+`bridge_checkin`（协助签到；`dry_run=true` 给出步骤）。厂商接口端点验证接入前，
+巡检和签到返回说明性提示，不会向猜测的地址发请求。
+
 ## 开发
 
 测试要用到 `cryptography` 包（导出文件用它加密）。Kiro Crew 自带的 Python 里有

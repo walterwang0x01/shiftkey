@@ -2,12 +2,13 @@ import { t } from "./i18n.mjs";
 import { React, h, Btn } from "./core.mjs";
 
 // 按钮行里能放的 8 个工具，顺序固定；勾上的常驻显示，没勾的收进「更多」。
-export const TOOL_IDS = ["save", "import", "export", "regions", "usage-export", "diagnose", "auto", "alerts"];
+export const TOOL_IDS = ["save", "import", "export", "regions", "usage-export", "diagnose", "auto", "alerts", "bridge"];
 export const DEFAULT_PINNED = ["save", "import", "export"];
 
 const LABELS = {
   save: "p039", import: "p041", export: "p042", regions: "p040",
   "usage-export": "usage_export.open", diagnose: "p043", auto: "tools.pin_auto", alerts: "xp06",
+  bridge: "bridge.open",
 };
 
 export function pinnedOf(cfg) {

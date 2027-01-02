@@ -16,6 +16,7 @@ import { PickMode } from "./pick.mjs";
 import { OrderList } from "./order-list.mjs";
 import { NoteModal } from "./note.mjs";
 import { CurveModal } from "./curve.mjs";
+import { BridgeModal } from "./bridge.mjs";
 import { ToolBar, PinPanel, pinnedOf } from "./tools.mjs"; import { ManualSwitchGate } from "./manual-gate.mjs";
 
 function Page() {
@@ -276,6 +277,8 @@ function Page() {
       + (autoOpen ? t("xp16") : t("xp17"))),
     alerts: h(Btn, { key: "alerts", quiet: true, onClick: () => setAlertsOpen(!alertsOpen), "data-testid": "alerts-toggle",
       "aria-expanded": alertsOpen }, t("xp06") + (alertsOpen ? t("xp16") : t("xp17"))),
+    bridge: h(Btn, { key: "bridge", quiet: true, onClick: () => setModal({ type: "bridge" }),
+      "data-testid": "bridge-open" }, t("bridge.open")),
   };
   const hasUpdate = !!(updateInfo && updateInfo.newer && updateInfo.latest);
   const updateCommands = hasUpdate
@@ -467,6 +470,7 @@ function Page() {
       ? h(ConfirmModal, { title: t("p074"), text: modal.text, notice: modal.confirmNotice,
           confirm: t("p075"), onClose: () => setModal(null), onConfirm: confirmSwitch }) : null,
     modal && modal.type === "diagnose" ? h(DiagnoseModal, { onClose: () => setModal(null) }) : null,
+    modal && modal.type === "bridge" ? h(BridgeModal, { onClose: () => setModal(null) }) : null,
     modal && modal.type === "crew"
       ? h(CrewConfirm, { reply: modal.reply, onCancel: () => setModal(null),
           onForce: forceSwitch }) : null);

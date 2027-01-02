@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
 import backup_crypto
+import bridge_accounts
+import bridge_vendors
 import pool_state
 import auto_switch
 import crew_account
@@ -878,8 +880,83 @@ def _post_import(h):
     return 200, {"ok": True, "msg": msg, **result}
 
 
+# ---------- 模型网关（bridge，P1 只读三件套 + 账号增删） ----------
+# 账号库路径；生产用默认 ~/.shiftkey/bridge，测试会把它换到临时目录
+BRIDGE_ROOT = None
+
+
+def _bridge_root():
+    return BRIDGE_ROOT
+
+
+def _get_bridge(_h):
+    view = bridge_accounts.export_for_ui(root=_bridge_root())
+    view["vendors"] = [{"name": n, "enabled": bridge_vendors.get_adapter(n).ENABLED}
+                       for n in bridge_vendors.vendor_names()]
+    return 200, view
+
+
+def _post_bridge_add(h):
+    data = h._read_json()
+    ok, msg, _aid = bridge_accounts.add_account(
+        str(data.get("vendor", "")).strip(),
+        str(data.get("label", "")).strip(),
+        identity=str(data.get("identity", "")).strip(),
+        credential=data.get("credential"),
+        root=_bridge_root())
+    return 200 if ok else 400, {"ok": ok, "msg": msg}
+
+
+def _post_bridge_remove(h):
+    data = h._read_json()
+    ok, msg = bridge_accounts.remove_account(str(data.get("id", "")).strip(),
+                                             root=_bridge_root())
+    return 200 if ok else 400, {"ok": ok, "msg": msg}
+
+
+def _post_bridge_inspect(h):
+    """对一个账号跑 probe + quota，结果写回账号库并返回给页面。"""
+    data = h._read_json()
+    aid = str(data.get("id", "")).strip()
+    probe = bridge_vendors.run_for_account(aid, "probe", root=_bridge_root())
+    quota = bridge_vendors.run_for_account(aid, "quota", root=_bridge_root())
+    why = probe.get("why") or quota.get("why") or ""
+    if not probe.get("ok") or not quota.get("ok"):
+        return 200, {"ok": False,
+                     "msg": bridge_vendors.why_text(why or "broken"),
+                     "probe": {k: v for k, v in probe.items() if k != "text"}}
+    return 200, {"ok": True, "msg": "", "probe": probe, "quota": quota}
+
+
+def _post_bridge_checkin(h):
+    data = h._read_json()
+    aid = str(data.get("id", "")).strip()
+    dry = bool(data.get("dry_run", False))
+    if dry:
+        accs = {a["id"]: a for a in bridge_accounts.list_accounts(root=_bridge_root())}
+        acc = accs.get(aid)
+        if not acc:
+            return 400, {"ok": False, "msg": i18n.t("bridge.no_account")}
+        return 200, {"ok": True, "msg": i18n.t(
+            "bridge.checkin_dry", vendor=acc["vendor"], label=acc["label"])}
+    result = bridge_vendors.run_for_account(aid, "checkin", root=_bridge_root())
+    if result.get("why") == "not_configured":
+        accs = {a["id"]: a for a in bridge_accounts.list_accounts(root=_bridge_root())}
+        acc = accs.get(aid) or {}
+        return 200, {"ok": False, "msg": i18n.t(
+            "bridge.checkin_dry", vendor=acc.get("vendor", ""), label=acc.get("label", ""))}
+    if result.get("ok"):
+        msg = i18n.t("bridge.checkin_already") if result.get("already") \
+            else i18n.t("bridge.checkin_done_ok")
+        return 200, {"ok": True, "msg": msg}
+    return 200, {"ok": False,
+                 "msg": i18n.t("bridge.checkin_done_fail",
+                               why=bridge_vendors.why_text(result.get("why", "broken")))}
+
+
 GET_ROUTES = {
     "/api/list": _get_list,
+    "/api/bridge": _get_bridge,
     "/api/profiles": _get_profiles,
     "/api/running": lambda h: (200, running_view()),
     "/api/usage": lambda h: (200, {"today": usage.today_usage()}),
@@ -897,6 +974,10 @@ GET_ROUTES = {
 
 POST_ROUTES = {
     "/api/save": _post_save,
+    "/api/bridge/account/add": _post_bridge_add,
+    "/api/bridge/account/remove": _post_bridge_remove,
+    "/api/bridge/inspect": _post_bridge_inspect,
+    "/api/bridge/checkin": _post_bridge_checkin,
     "/api/profile": _post_profile,
     "/api/login/start": _post_login_start,
     "/api/login/company-link/forget": _post_login_forget,
