@@ -10,7 +10,6 @@ from unittest import mock
 
 import _support  # noqa: F401  整进程防护
 import bridge_accounts
-import pool_client
 
 
 def fake_os(protect=True):
@@ -61,7 +60,7 @@ class BridgeAccountsTests(unittest.TestCase):
         conn.close()
         self.assertIsInstance(blob, bytes)
         # 走了密封路径（DPAPI 魔数 + 假 protect 的 ENC: 前缀）；真机上是 DPAPI 密文
-        self.assertTrue(blob.startswith(pool_client.DPAPI_MAGIC + b"ENC:"))
+        self.assertTrue(blob.startswith(bridge_accounts.DPAPI_MAGIC + b"ENC:"))
         # 取回与原样一致
         self.assertEqual(bridge_accounts.get_credential(aid, root=self.root),
                          {"accessToken": "AT", "refreshToken": "RT"})

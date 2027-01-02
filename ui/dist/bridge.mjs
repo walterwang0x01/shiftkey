@@ -5,7 +5,7 @@ import { React, h, useState, useEffect, api, Btn, Modal, Field } from "./core.mj
 
 function StatusChip(props) {
   const s = props.status;
-  return h("span", { className: "kf-chip", "data-testid": "bridge-status-" + s },
+  return h("span", { "data-testid": "bridge-status-" + s },
     t("bridge.status_" + s));
 }
 
@@ -119,5 +119,5 @@ export function BridgeModal(props) {
           h("summary", { className: "kf-fine" }, t("bridge.events")),
           events.map((e, i) => h("div", { key: i, className: "kf-fine" },
             "[" + (e.ok ? "ok" : "fail") + "] " + e.kind + ": " + e.detail)))
-      : null));
+      : null);
 }

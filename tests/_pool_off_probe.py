@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -152,7 +153,9 @@ class Env:
 
     def run(self, *argv, env=None):
         lines = []
-        with mock.patch.dict(os.environ, env or {}):
+        # sys.stdin 钉成空流：确认提示只在 tty 下打印，Windows 上 DEVNULL 也会报 isatty=True
+        with mock.patch.dict(os.environ, env or {}), \
+                mock.patch.object(sys, "stdin", io.StringIO("")):
             code = cli.run(list(argv), out=lines.append)
         return {"code": code, "lines": [self.norm(line) for line in lines]}
 

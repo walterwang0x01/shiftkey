@@ -49,7 +49,9 @@ class PoolOffSameAs193(unittest.TestCase):
         with open(GOLDEN_PATH, encoding="utf-8") as f:
             cls.golden = json.load(f)
         args = [sys.executable] + (["-s"] if sys.flags.no_user_site else []) + [PROBE]
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=300, cwd=HERE)
+        # stdin 钉成 DEVNULL：确认提示只在 tty 下打印，别让本机 tty 污染 stdout 的 JSON
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=300, cwd=HERE,
+                              stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise AssertionError("探针没跑成功：" + proc.stderr[-800:])
         cls.report = json.loads(proc.stdout)

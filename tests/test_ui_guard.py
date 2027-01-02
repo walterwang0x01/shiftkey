@@ -23,7 +23,9 @@ STATIC_TEST_IDS = {
     "app-version", "auto-card",
     "auto-check",
     "auto-reminder", "auto-result", "auto-slot", "auto-slot-error", "auto-switch-toggle",
-    "auto-toggle", "backup-locked", "crew-account-card", "crew-account-credits",
+    "auto-toggle", "backup-locked", "bridge-add", "bridge-cred", "bridge-empty",
+    "bridge-label", "bridge-open", "bridge-table", "bridge-vendor",
+    "crew-account-card", "crew-account-credits",
     "crew-account-email", "crew-account-mismatch", "crew-account-settings-link",
     "crew-confirm-cancel", "crew-confirm-force", "current-card", "current-crew-same",
     "current-meta", "current-prediction", "current-remaining", "curve-30", "curve-7",
@@ -49,13 +51,15 @@ STATIC_TEST_IDS = {
 
 # 前缀加一个变量拼出来的 10 个（后缀运行时才有）。
 SUFFIX_TEST_IDS = {
-    "detail-", "filter-", "order-down-", "order-full-", "order-handle-", "order-row-",
-    "order-skip-", "order-up-", "pin-", "relogin-reminder-",
+    "bridge-status-", "detail-", "filter-", "order-down-", "order-full-", "order-handle-",
+    "order-row-", "order-skip-", "order-up-", "pin-", "relogin-reminder-",
 }
 
 # main 上 ui/dist 里以 / 开头的字符串字面量和出现次数，按源码原样数。
 ROUTES = {
-    "/apps/shiftkey/api": 1, "/auto-switch": 1, "/auto-switch/check": 1, "/credits": 1,
+    "/apps/shiftkey/api": 1, "/auto-switch": 1, "/auto-switch/check": 1,
+    "/bridge": 1, "/bridge/account/add": 1, "/bridge/account/remove": 1,
+    "/bridge/checkin": 1, "/bridge/inspect": 1, "/credits": 1,
     "/crew-account": 1, "/diagnose": 1, "/export": 1, "/import": 1, "/list": 1,
     "/login/cancel": 2, "/login/company-link": 1, "/login/company-link/forget": 1,
     "/login/open-private": 1, "/login/start": 2, "/login/status?id=": 1, "/note": 1,
@@ -67,10 +71,12 @@ ROUTES = {
     "/use-slot": 1,
 }
 
-# 按钮行能放的 8 个工具（page.mjs 的 toolButtons，顺序固定）。哪些常驻、哪些收进「更多」
+# 按钮行能放的 9 个工具（page.mjs 的 toolButtons，顺序固定）。哪些常驻、哪些收进「更多」
 # 由设置 pinned_tools 决定，渲染在 tools.mjs。
-TOOLBAR_KEYS = ["p039", "p041", "p042", "p040", "usage_export.open", "p043", "xp05", "xp06"]
-TOOLBAR_TEST_IDS = ["usage-export-open", "diagnose-open", "auto-toggle", "alerts-toggle"]
+TOOLBAR_KEYS = ["p039", "p041", "p042", "p040", "usage_export.open", "p043", "xp05", "xp06",
+                "bridge.open"]
+TOOLBAR_TEST_IDS = ["usage-export-open", "diagnose-open", "auto-toggle", "alerts-toggle",
+                    "bridge-open"]
 
 TESTID_RE = re.compile(r'"data-testid":\s*"([^"]*)"\s*(\+)?')
 PICK_OPTION_RE = re.compile(r'option\(\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*"([^"]+)"\s*\)')

@@ -19,7 +19,11 @@ import uuid
 import atomic
 import i18n
 import os_select
-from pool_client import DPAPI_MAGIC
+
+# 必须与 pool_client.DPAPI_MAGIC 一致；这里刻意不 import pool_client——
+# 「pool 关闭时不加载 pool 模块」的守卫（test_pool_off_same_as_193）钉住了
+# server.py 的传递依赖里不许出现 pool_*。
+DPAPI_MAGIC = b"SKDPAPI1\n"
 
 STATUSES = ("ready", "expired", "short_token", "banned", "unknown")
 EVENT_KEEP = 400          # 事件表最多留多少条

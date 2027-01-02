@@ -293,23 +293,23 @@ class StyleTest(unittest.TestCase):
 
 class ToolbarQuietTest(unittest.TestCase):
     def test_only_the_first_button_is_main(self):
-        """这 8 个工具按钮里只有一个主按钮，是第 1 个（下标 0）「备份当前」。"""
+        """这 9 个工具按钮里只有一个主按钮，是第 1 个（下标 0）「备份当前」。"""
         buttons = []
         for chunk in BTN_RE.split(toolbar_block())[1:]:
             head = chunk[:chunk.index("}")]
             hit = T_KEY_RE.search(chunk)
             buttons.append((hit.group(1) if hit else "", "quiet: true" in head))
-        self.assertEqual(len(buttons), 8)
+        self.assertEqual(len(buttons), 9)
         self.assertEqual([key for key, _quiet in buttons[:2]], ["p039", "p041"])
         self.assertEqual([key for key, quiet in buttons if not quiet], ["p039"])
-        self.assertEqual([quiet for _key, quiet in buttons[1:]], [True] * 7)
+        self.assertEqual([quiet for _key, quiet in buttons[1:]], [True] * 8)
 
 
 class PageSizeTest(unittest.TestCase):
-    def test_page_has_475_lines(self):
-        """page.mjs 现在的行数（加「按钮显示可自定义」后）。"""
+    def test_page_has_479_lines(self):
+        """page.mjs 现在的行数（加「模型网关」入口后）。"""
         with open(PAGE, encoding="utf-8") as f:
-            self.assertEqual(len(f.read().splitlines()), 475)
+            self.assertEqual(len(f.read().splitlines()), 479)
 
 
 class ClassNameTest(unittest.TestCase):
